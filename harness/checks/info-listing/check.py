@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
-"""Info listing check: the product's Info_Print, which asks rust/netcode
-(netcode::info::listing, through binder/src/info.rs), against the reference body kept
-under IDT3_C_INFOPRINT in common.c.
+"""Info listing check: rust/netcode (netcode::info::listing, driven
+natively through drive.rs; E5 re-root) against the reference
+Info_Print body kept under IDT3_C_INFOPRINT in common.c.
 
-Extracts both bodies from common.c, builds driver.c around each with emcc, runs the same
-fixed and generated info strings through both (leading, doubled and trailing separators,
-keys around the 20-column pad, empty keys and values, dangling keys, values past
-Com_Printf's 4096-byte message, carets and high bytes) and compares the console byte for
-byte. --negative-test also shows a library that does nothing and each fault (faults.c) is
-caught.
+Extracts the reference body from common.c and builds driver.c
+around it with emcc; the Rust arm is a native binary whose case
+generation mirrors driver.c exactly and which replicates the
+product printing loop around the crate call. Both run the same
+fixed and generated info strings (leading, doubled and trailing
+separators, keys around the 20-column pad, empty keys and values,
+dangling keys, values past Com_Printf's 4096-byte message, carets
+and high bytes) and the console output is compared byte for byte (high bytes
+escaped as \\xNN in both arms, so node cannot mangle the C arm's stdout).
+Same cases, same faults 1-8 (faults.c semantics in drive.rs),
+same does-nothing negative (fault 9, stub.c semantics). No case
+or fault removed.
 """
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +28,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
 SOURCE = ROOT / "engine" / "code" / "qcommon" / "common.c"
 FAULTS = range(1, 9)
+STUB_FAULT = 9
 FAULT_CASES = 1500
 REFERENCE_START = "#ifdef IDT3_C_INFOPRINT"
 PRODUCT_START = "#else // idtech3-wasm: the listing's lines are rust/netcode's"
@@ -36,31 +44,53 @@ def environment():
     return env
 
 
-def bodies(out: Path) -> tuple[Path, Path]:
-    """The reference and product Info_Print, each in its own file."""
+def reference_body(out: Path) -> Path:
+    """The reference Info_Print, in its own file."""
     text = SOURCE.read_text()
     start = text.index(REFERENCE_START)
     middle = text.index(PRODUCT_START, start)
-    end = text.index("\n#endif", middle) + 1
-    reference, product = out / "reference.c", out / "product.c"
+    reference = out / "reference.c"
     reference.write_text(text[text.index("\n", start) + 1:middle])
-    product.write_text(text[text.index("\n", middle) + 1:end])
-    return reference, product
+    return reference
 
 
-def build(out: Path, name: str, body: Path, sources, env, flags=()) -> Path:
-    module = out / f"{name}.js"
+def build(out: Path, body: Path, env) -> Path:
+    module = out / "c.js"
     subprocess.run(
         ["emcc", "-O2", "-DNDEBUG", "-w", f'-DIMPL="{body}"',
-         str(HERE / "driver.c"), *map(str, sources), *flags,
+         str(HERE / "driver.c"),
          "-o", str(module), "-sALLOW_MEMORY_GROWTH", "-sENVIRONMENT=node", "-sNODERAWFS",
          "-sERROR_ON_UNDEFINED_SYMBOLS=0", "-sWARN_ON_UNDEFINED_SYMBOLS=0"],
         env=env, check=True)
     return module
 
 
+def build_rust(out: Path, env) -> Path:
+    package = out / "drive"
+    package.mkdir(exist_ok=True)
+    (package / "Cargo.toml").write_text(f"""
+[package]
+name = "drive"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "drive"
+path = "{HERE / 'drive.rs'}"
+[dependencies]
+netcode = {{ package = "idt3-netcode", path = "{ROOT / 'rust' / 'netcode'}" }}
+[workspace]
+""")
+    shutil.copyfile(ROOT / "rust" / "Cargo.lock", package / "Cargo.lock")
+    subprocess.run(["cargo", "build", "--release", "--quiet",
+                    "--manifest-path", str(package / "Cargo.toml"),
+                    "--target-dir", str(package / "target")],
+                   cwd=ROOT / "rust", env=env, check=True)
+    return package / "target" / "release" / "drive"
+
+
 def run(module: Path, cases: int, fault=0) -> list[str]:
-    r = subprocess.run(["node", str(module), str(fault), str(cases)],
+    argv = ["node", str(module)] if module.suffix == ".js" else [str(module)]
+    r = subprocess.run([*argv, str(fault), str(cases)],
                        capture_output=True, text=True, errors="surrogateescape")
     if r.returncode or not r.stdout.endswith("done\n"):
         raise SystemExit(f"{module.name} failed:\n{r.stdout[-500:]}{r.stderr[-2000:]}")
@@ -89,15 +119,11 @@ def main() -> int:
     out, env = args.out.resolve(), environment()
     out.mkdir(parents=True, exist_ok=True)
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
-    reference, product = bodies(out)
-    with ThreadPoolExecutor(3) as pool:
-        c = pool.submit(build, out, "c", reference, [], env)
-        rust = pool.submit(build, out, "rust", product,
-                           [HERE / "faults.c", out / "rust" / "libidt3_binder.a"],
-                           env, ["-Wl,--wrap=idt3_rs_info_line"])
-        stub = pool.submit(build, out, "stub", product, [HERE / "stub.c"], env)
-        c, rust, stub = c.result(), rust.result(), stub.result()
+    reference = reference_body(out)
+    with ThreadPoolExecutor(2) as pool:
+        c = pool.submit(build, out, reference, env)
+        rust = pool.submit(build_rust, out, env)
+        c, rust = c.result(), rust.result()
 
         expected, got = pool.map(lambda module: run(module, args.cases), (c, rust))
         found = differences(expected, got)
@@ -108,7 +134,7 @@ def main() -> int:
 
         if args.negative_test:
             reference_lines = run(c, FAULT_CASES)
-            nothing = run(stub, FAULT_CASES)
+            nothing = run(rust, FAULT_CASES, STUB_FAULT)
             caught = bool(differences(reference_lines, nothing))
             ok &= caught
             print("negative test, library that does nothing:", "caught" if caught else "MISSED")

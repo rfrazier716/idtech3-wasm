@@ -3,9 +3,12 @@
 Compares the Rust message codec (`rust/netcode`) with the C it replaced.
 `engine/code/qcommon/msg.c` and `huffman.c` are no longer in the product; this
 check compiles them from the tree, so expected results always come from the
-C code. `driver.c` is linked once with them and once with the product's own
-shim, `msg_rust.c`, and the Rust library. Both run under Node on Wasm, and
-print one hash per case. The outputs must be equal.
+C code. `driver.c` is linked once with them and once with `msg_rust.c`
+(reference) over the check-local shim in `shim/`, which calls the
+rust/netcode API directly. This check is already binder-free (the
+`idt3_rs_msg_*` crossings left the product at M7.3); E5 changed no code
+here, only this claim. Both run under Node on Wasm, and print one hash
+per case. The outputs must be equal.
 
 1. **Demos**: every message of every demo in the build's packs is decoded, and
    each snapshot is encoded again as a server would. Compared: all values,

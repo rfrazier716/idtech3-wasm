@@ -1,10 +1,10 @@
 /*
- * The client's identity (cl_guid): MD5 of the key file after an optional prefix.
- * Linked once with md5.c (Com_MD5File, over an in-memory file) and once with the
- * product's idt3_rs_md5_hex (rust/vfs), called the way CL_UpdateGUID calls it.
- * Every line has to be equal.
+ * The client's identity (cl_guid), C arm: MD5 of the key file after an optional
+ * prefix, linked with md5.c (Com_MD5File, over an in-memory file). The Rust arm is
+ * drive.rs, calling vfs::md5_hex natively (E5 re-root); every line
+ * has to be equal. Case generation is unchanged.
  *
- * usage: driver FAULT CASES
+ * usage: driver FAULT CASES (fault unused here)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,24 +14,12 @@
 #include "qcommon/q_shared.h"
 #include "qcommon/qcommon.h"
 
-int hostFault;
-
 static unsigned long long state = 0x9e3779b97f4a7c15ULL;
 static unsigned next32( void ) {
 	state = state * 6364136223846793005ULL + 1442695040888963407ULL;
 	return (unsigned)( state >> 33 );
 }
 
-#ifdef RUST
-void idt3_rs_md5_hex( const byte *prefix, int prefix_length, const byte *data, int data_length, byte *out );
-
-static const char *guid( const byte *data, int length, const char *prefix, int prefix_len ) {
-	static char out[33];
-	if ( !prefix || !*prefix ) prefix_len = 0;
-	idt3_rs_md5_hex( (const byte *)prefix, prefix_len, data, length, (byte *)out );
-	return out;
-}
-#else
 /* The parts of the engine md5.c needs, over one in-memory file. */
 char *Com_MD5File( const char *fn, int length, const char *prefix, int prefix_len );
 static const byte *fileData;
@@ -70,14 +58,11 @@ static const char *guid( const byte *data, int length, const char *prefix, int p
 	fileLength = length;
 	return Com_MD5File( "key", length, prefix, prefix_len );
 }
-#endif
 
 int main( int argc, char **argv ) {
 	static const char *prefixes[] = { NULL, "", "127.0.0.1:27960", "a much longer server address string that fills more than one block of the hash, 0123456789" };
 	int cases = argc > 2 ? atoi( argv[2] ) : 300;
 	unsigned char *buf = malloc( 4096 );
-
-	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 
 	// Every length up to a few blocks (an empty file has no identity), every prefix.
 	for ( int length = 1; length <= 300; length++ ) {

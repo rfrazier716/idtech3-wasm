@@ -1,10 +1,12 @@
 /*
- * Asks the renderer's R_CullBox, R_CullLocalBox, R_CullPointAndRadius(Ex) and
- * R_CullLocalPointAndRadius about many random views, boxes and balls, and
- * prints a line per hundred answers. Linked once with the C code of tr_main.c
- * (IDT3_C_CULL) and once with the Rust one; the lines have to be equal.
+ * Entity culling, C arm: asks the renderer's R_CullBox, R_CullLocalBox,
+ * R_CullPointAndRadius(Ex) and R_CullLocalPointAndRadius (the C code of
+ * tr_main.c, IDT3_C_CULL) about many random views, boxes and balls, and
+ * prints the five answers of every query. The Rust arm is drive.rs,
+ * calling rust/render natively (E5 re-root) with the same case
+ * generation; check.py compares the lines.
  *
- * usage: driver FAULT QUERIES
+ * usage: driver FAULT QUERIES (fault is for the Rust arm; ignored here)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,7 +17,6 @@ trGlobals_t		tr;
 glconfig_t		glConfig;
 glRefConfig_t	glRefConfig;
 refimport_t		ri;
-int				hostFault;
 int				qglesMajorVersion = 3;
 cvar_t			*r_nocull;
 
@@ -81,23 +82,17 @@ static float Radius( void ) {
 	}
 }
 
-static uint64_t	hash;
-static int		counts[3][5];
+static int		counts[2][3];
 
-static int verbose;
-
-static void Take( int kind, int answer ) {
-	if ( verbose ) printf( " %d", answer );
+static int Take( int kind, int answer ) {
 	counts[kind][answer]++;
-	hash = ( hash ^ ( answer + 1 ) ) * 1099511628211ull;
+	return answer;
 }
 
 int main( int argc, char **argv ) {
 	static cvar_t	noCull;
-	int				queries = argc > 2 ? atoi( argv[2] ) : 100000;
-	int				from = argc > 3 ? atoi( argv[3] ) : -1;
+	int				queries = argc > 2 ? atoi( argv[2] ) : 200000;
 
-	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 	r_nocull = &noCull;
 	for ( int q = 0; q < queries; q++ ) {
 		cplane_t	planes[5];
@@ -114,20 +109,14 @@ int main( int argc, char **argv ) {
 		for ( int i = 0; i < 3; i++ ) point[i] = Coordinate();
 		radius = Radius();
 
-		verbose = from >= 0 && q >= from && q < from + 100;
-		if ( verbose ) {
-			printf( "q%d planes %d nocull %d b %g %g %g %g %g %g pt %g %g %g r %g org %g %g %g:", q, numPlanes, noCull.integer,
-				bounds[0][0], bounds[0][1], bounds[0][2], bounds[1][0], bounds[1][1], bounds[1][2],
-				point[0], point[1], point[2], radius, tr.or.origin[0], tr.or.origin[1], tr.or.origin[2] );
-		}
-		Take( 0, R_CullBox( bounds ) );
-		Take( 0, R_CullLocalBox( bounds ) );
-		Take( 1, R_CullPointAndRadius( point, radius ) );
-		Take( 1, R_CullLocalPointAndRadius( point, radius ) );
-		Take( 1, R_CullPointAndRadiusEx( point, radius, planes, 1 + Next() % 5 ) );
-		if ( verbose ) printf( "\n" );
-		if ( q % 100 == 99 ) {
-			printf( "%d %016llx\n", q + 1, (unsigned long long)hash );
+		{
+			int a0 = Take( 0, R_CullBox( bounds ) );
+			int a1 = Take( 0, R_CullLocalBox( bounds ) );
+			int a2 = Take( 1, R_CullPointAndRadius( point, radius ) );
+			int a3 = Take( 1, R_CullLocalPointAndRadius( point, radius ) );
+			int a4 = Take( 1, R_CullPointAndRadiusEx( point, radius, planes, 1 + Next() % 5 ) );
+
+			printf( "%d %d %d %d %d %d\n", q, a0, a1, a2, a3, a4 );
 		}
 	}
 	for ( int k = 0; k < 2; k++ )

@@ -3,8 +3,10 @@
 Fix-plan 5.3. Builds two Wasm programs from the same `driver.c` and `host.c`:
 one with the C software mixer (`snd_main.c`, `snd_dma.c`, `snd_mix.c`,
 `snd_mem.c`, `snd_adpcm.c`, `snd_wavelet.c`, `snd_codec.c`, `snd_codec_wav.c`
-plus `c_tap.c` wrapping `S_PaintChannels`), and one with what the product links
-(`snd_rust.c` and `libidt3_binder.a`). Both run in Node on generated synthetic
+plus `c_tap.c` wrapping `S_PaintChannels`), and one with `snd_rust.c`
+(reference) over the check-local shim in `shim/`, which calls the
+rust/audio and rust/formats APIs directly (E5 re-root; this check never
+links the binder). Sections, faults, and the stub are unchanged. Both run in Node on generated synthetic
 WAV assets and real OpenArena `.wav` files extracted from the build's packs.
 
 At every mix step, both builds record:
@@ -49,7 +51,7 @@ are committed.
   sequential handles, but emits no tap activity and writes silence to PCM),
   must fail in every section (`register`, `spatial`, `voices`, `loops`,
   `streams`, `fmt_*`).
-- `faults.c` wraps `idt3_rs_snd_*` seams between `snd_rust.c` and the Rust
+- `faults.c` wraps `idt3_rs_snd_*` seams between `snd_rust.c` and the shim
   library, injecting 20 targeted faults one at a time (silent PCM, swapped L/R
   channels, dropped tap gain, ignored mute/volume/test_sound/doppler, broken
   loop clear/halt/merge, broken entity move/listener respatialize, broken raw

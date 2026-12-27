@@ -1,7 +1,8 @@
 /*
  * Loads picture files and prints one line for each: messages, errors, size and
- * a hash of the pixels. Linked once with the C readers and once with
- * tr_image_rust.c; the lines have to be equal.
+ * a hash of the pixels. This is the C reference arm, linked with the C
+ * readers; drive.rs mirrors its lines from rust/formats natively. The
+ * lines have to be equal.
  *
  * usage: driver FAULT LIST     (LIST is a file with one path per line)
  */

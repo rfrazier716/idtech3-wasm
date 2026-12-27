@@ -1,10 +1,11 @@
-/*
- * FloatToHalf and HalfToFloat of renderergl2/tr_extramath.c. Linked once with the C code and
- * once with the product's (IDT3_RUST_HALF, asking rust/render); every line has to be equal.
- * Floats go in and out as their bits, so NaN and signed zero are compared too.
- *
- * usage: driver FAULT CASES
- */
+/* Half float, C arm: the C FloatToHalf and HalfToFloat of
+   renderergl2/tr_extramath.c (kept unless IDT3_RUST_HALF). The Rust
+   arm is drive.rs, calling rust/render natively with the same case
+   generation. Floats go in and out as their bits, so NaN and signed
+   zero are compared too.
+
+   argv: fault cases (fault is for the Rust arm; the C arm ignores it).
+   Prints one line per float and per half, then counts and "done". */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -5,11 +5,15 @@ the light at a point (`CG_R_LIGHTFORPOINT`), the renderer lights models with it
 and adds the dynamic lights, and the vertices of a map take the direction of
 their light from it when it loads.
 
-Builds two programs from the same `driver.c`: one with the C code in
-`tr_light.c` (`IDT3_C_LIGHTING`), one with what the product links
-(`tr_light_rust.c` and the Rust library). Both are Wasm, run in node, and load
-maps with the renderer's own `RE_LoadWorldMap`. They ask the same questions and
-print a hash of each answer. The lines must be equal. There is no tolerance.
+Builds two programs. The C arm is `driver.c` with the C code in
+`tr_light.c` (`IDT3_C_LIGHTING`), Wasm run in node, loading maps with the
+renderer's own `RE_LoadWorldMap`. The Rust arm is `drive.rs`, a native
+binary calling `render::LightGrid` in `rust/render` directly (E5 re-root),
+with the case generation of `driver.c` mirrored exactly, evaluation order
+included, and the map loading and shim glue around the crate (grid bounds,
+overbright shifts, hdr colors, entity fallback, debug text) made as the C
+glue made them. They ask the same questions and print a hash of each
+answer. The lines must be equal. There is no tolerance.
 
 ```sh
 .venv/bin/python harness/checks/light-grid/check.py --negative-test
@@ -29,10 +33,12 @@ harness pack. Nothing from them is committed.
 
 `--negative-test` shows that the comparison has teeth:
 
-- `stub.c`, a library that does nothing, has to be noticed.
-- `faults.c` sits between the C shim and the Rust library and spoils one thing
-  at a time (18 faults: the grid one unit off, an exact sine table, one color
-  off by its last bit, the last lamp missing). Each has to be caught.
+- A library that does nothing (`stub.c` semantics, fault 19 in `drive.rs`)
+  has to be noticed.
+- `faults.c` semantics live in `drive.rs`, each fault in the entry point it
+  sat in, spoiling one thing at a time (18 faults: the grid one unit off, an
+  exact sine table, one color off by its last bit, the last lamp missing).
+  Each has to be caught, against a fresh C reference run.
 
 ## Where Rust differs on purpose
 

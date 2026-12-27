@@ -1,10 +1,14 @@
-/* View projection: the C R_SetupProjection / R_SetupProjectionZ of renderergl2/tr_main.c against the
-   product's, which ask rust/render (idt3_rs_projection_sides, idt3_rs_projection_depth). check.py cuts both
-   texts out of tr_main.c and tr_projection_rust.c into projection.inc (renamed c_* and rust_*). The matrices
-   (16 floats, entries the functions do not write keep a marker) and the arguments handed on to
-   R_SetupFrustum are compared bit for bit (all not-a-numbers count as equal).
+/* View projection: the C R_SetupProjection / R_SetupProjectionZ of
+   renderergl2/tr_main.c, cut out by check.py into projection.inc
+   (renamed c_*). This arm prints one line per case; drive.rs prints
+   the same lines from rust/render, and check.py compares them. The
+   matrix (16 floats, entries the functions do not write keep a
+   marker), the frustum call count and, when a frustum was asked
+   for, the arguments handed on to R_SetupFrustum print bit for
+   bit, with every not-a-number as one token.
 
-   argv: fault cases. Prints differences, what was seen, and "done". */
+   argv: fault cases (the fault is the Rust arm's; ignored here).
+   Prints what was seen, and "done". */
 #include "qcommon/q_shared.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,30 +51,25 @@ static float odd( void ) {
 	return v[ next32() % 9 ];
 }
 
-static int same( const void *a, const void *b, int n ) {
-	const float *x = a, *y = b;
-	int i;
-	for ( i = 0; i < n; i++ ) {
-		unsigned p, q;
-		memcpy( &p, x + i, 4 ); memcpy( &q, y + i, 4 );
-		if ( p != q && !( x[i] != x[i] && y[i] != y[i] ) ) return 0;
-	}
-	return 1;
+static void printFloat( float v ) {
+	unsigned bits;
+	memcpy( &bits, &v, sizeof( bits ) );
+	if ( v != v ) printf( " nan" );
+	else printf( " %08x", bits );
 }
 
 int main( int argc, char **argv ) {
 	int cases = argc > 2 ? atoi( argv[2] ) : 200000;
-	int c, i, j, differences = 0, mono = 0, stereo = 0, portal = 0, plain = 0, frustum = 0, notNumber = 0;
+	int c, i, j, mono = 0, stereo = 0, portal = 0, plain = 0, frustum = 0, notNumber = 0;
 
 	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 
 	for ( c = 0; c < cases; c++ ) {
 		unsigned k = next32();
-		viewParms_t a, b;
+		viewParms_t a;
 		float zProj = range( 0.5f, 8 ), zFar = range( 100, 20000 );
 		float sep = ( k & 2 ) ? range( -2, 2 ) : 0;
-		int computeFrustum = k & 1, ok;
-		float frustumA[8], frustumB[8];
+		int computeFrustum = k & 1;
 
 		memset( &a, 0x5a, sizeof( a ) );
 		a.fovX = range( 20, 150 ); a.fovY = range( 20, 150 );
@@ -89,31 +88,27 @@ int main( int argc, char **argv ) {
 		if ( ( k >> 9 ) % 40 == 0 ) { float *p = &a.portalPlane.normal[0] + next32() % 4; *p = odd(); }
 		if ( ( k >> 9 ) % 40 == 1 ) { float *v[] = { &a.fovX, &a.fovY, &a.zFar, &znearCvar.value, &zProj, &stereoCvar.value }; *v[ next32() % 6 ] = odd(); }
 		if ( ( k >> 9 ) % 40 == 2 ) { float *p = &a.or.axis[0][0] + next32() % 9; *p = odd(); }
-		b = a;
 		// the matrix starts as a marker, and the depth step needs the sides' entries
-		for ( i = 0; i < 16; i++ ) a.projectionMatrix[i] = b.projectionMatrix[i] = 1000.0f + i;
+		for ( i = 0; i < 16; i++ ) a.projectionMatrix[i] = 1000.0f + i;
 
 		frustumCalls = 0;
 		c_SetupProjection( &a, zProj, a.zFar, computeFrustum );
 		c_SetupProjectionZ( &a );
-		memcpy( frustumA, frustumArgs, sizeof( frustumA ) );
-		ok = frustumCalls == computeFrustum;
-		frustumCalls = 0;
-		rust_SetupProjection( &b, zProj, b.zFar, computeFrustum );
-		rust_SetupProjectionZ( &b );
-		memcpy( frustumB, frustumArgs, sizeof( frustumB ) );
-		ok &= frustumCalls == computeFrustum;
 
-		ok &= same( a.projectionMatrix, b.projectionMatrix, 16 );
-		if ( computeFrustum ) ok &= same( frustumA, frustumB, 8 );
-		if ( !ok && ++differences <= 10 ) printf( "case %d: projection differs\n", c );
+		printf( "%d %d", c, frustumCalls );
+		for ( i = 0; i < 16; i++ ) printFloat( a.projectionMatrix[i] );
+		if ( computeFrustum ) {
+			for ( i = 0; i < 8; i++ ) printFloat( frustumArgs[i] );
+		} else {
+			printf( " none" );
+		}
+		printf( "\n" );
 
 		if ( sep != 0 && a.stereoFrame != STEREO_CENTER ) stereo++; else mono++;
 		if ( a.isPortal ) portal++; else plain++;
 		if ( computeFrustum ) frustum++;
 		if ( a.projectionMatrix[10] != a.projectionMatrix[10] ) notNumber++;
 	}
-	printf( "%d cases, %d differences\n", cases, differences );
 	printf( "seen: mono, stereo, portal, plain, frustum, not a number: %d %d %d %d %d %d\n",
 		mono, stereo, portal, plain, frustum, notNumber );
 	printf( "done\n" );

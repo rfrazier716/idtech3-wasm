@@ -4,13 +4,15 @@ Fix-plan 6.2. A bullet hole or a scorch mark is a polygon that the guest
 projects onto the world (`CG_CM_MARKFRAGMENTS`). It gets back the pieces of the
 surfaces that the polygon covers, and draws them itself.
 
-Builds two programs from the same `driver.c`: one with `tr_marks.c`, one with
-what the product links (`tr_marks_rust.c` and the Rust library). Both are Wasm,
-run in node, and load maps with the renderer's own `RE_LoadWorldMap`, so patches
-are subdivided and stitched as in the game. They project the same polygons and
-print, for each, the number of pieces and a hash of both guest buffers,
-including the part that must not be touched. The lines must be equal. There is
-no tolerance.
+Builds two programs. The C arm is `driver.c` with `tr_marks.c`, Wasm run in
+node, loading maps with the renderer's own `RE_LoadWorldMap`, so patches are
+subdivided and stitched as in the game. The Rust arm is `drive.rs`, a native
+binary calling `render::MarkedWorld` in `rust/render` directly (E5 re-root),
+with the case generation of `driver.c` mirrored exactly, Vary and evaluation
+order included, and the map loading and shim glue around the crate made as
+the C glue made them. They project the same polygons and print, for each,
+the number of pieces and a hash of both guest buffers, including the part
+that must not be touched. The lines must be equal. There is no tolerance.
 
 ```sh
 .venv/bin/python harness/checks/impact-marks/check.py --negative-test
@@ -29,10 +31,12 @@ harness pack. Nothing from them is committed.
 
 `--negative-test` shows that the comparison has teeth:
 
-- `stub.c`, a library that does nothing, has to be noticed.
-- `faults.c` sits between the C shim and the Rust library and spoils one thing
-  at a time (19 faults: a surface missing, a patch taken for a mesh, one point
-  of room more, two pieces swapped). Each has to be caught.
+- A library that does nothing (`stub.c` semantics, fault 20 in `drive.rs`)
+  has to be noticed.
+- `faults.c` semantics live in `drive.rs`, each fault in the entry point it
+  sat in, spoiling one thing at a time (19 faults: a surface missing, a patch
+  taken for a mesh, one point of room more, two pieces swapped). Each has to
+  be caught, against a fresh C reference run.
 
 ## Where Rust differs on purpose
 

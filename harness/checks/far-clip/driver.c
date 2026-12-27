@@ -1,16 +1,16 @@
-/* Far clip: the C R_SetFarClip of renderergl2/tr_main.c against the product's, which asks
-   rust/render (idt3_rs_far_clip). check.py cuts the function out of tr_main.c twice into
-   clip.inc (c_R_SetFarClip with IDT3_C_FARCLIP, rust_R_SetFarClip without).
+/* Far clip, C arm: the C R_SetFarClip of renderergl2/tr_main.c. check.py cuts the
+   function out of tr_main.c into clip.inc (c_R_SetFarClip with IDT3_C_FARCLIP). The
+   Rust arm is drive.rs, calling render::far_clip natively and applying the C shim's
+   no-world case (E5 re-root); check.py compares the lines bit for
+   bit (NaN equal to NaN of any payload). Case generation is unchanged.
 
-   argv: fault cases. Prints differences, counts, and "done". zFar compares bit for bit
-   (NaN equal to NaN of any payload). */
+   argv: fault (unused here) cases. Prints one zFar per case, counts, "done". */
 #include "renderergl2/tr_local.h"
 
 trGlobals_t	tr;
 refimport_t	ri;
 backEndState_t	backEnd;
 shaderCommands_t	tess;
-int	hostFault;
 
 #include "clip.inc"
 
@@ -28,12 +28,12 @@ static float odd( void ) {
 
 int main( int argc, char **argv ) {
 	int cases = argc > 2 ? atoi( argv[2] ) : 200000;
-	int c, i, differences = 0, odds = 0, worlds = 0;
-	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
+	int c, i, odds = 0, worlds = 0;
 
 	for ( c = 0; c < cases; c++ ) {
 		unsigned k = next32();
-		float a, b;
+		float a;
+		unsigned word;
 		for ( i = 0; i < 3; i++ ) {
 			float lo = range( -5000, 5000 ), hi = range( -5000, 5000 );
 			if ( k & 1 ) { float t = lo; lo = hi; hi = t; }	/* low corner above the high one: still has to match */
@@ -52,15 +52,10 @@ int main( int argc, char **argv ) {
 		tr.viewParms.zFar = -7;
 		c_R_SetFarClip();
 		a = tr.viewParms.zFar;
-		tr.viewParms.zFar = -7;
-		rust_R_SetFarClip();
-		b = tr.viewParms.zFar;
-		if ( !( a != a && b != b ) && memcmp( &a, &b, sizeof( float ) ) ) {
-			if ( ++differences <= 10 )
-				printf( "case %d: %g against %g\n", c, a, b );
-		}
+		if ( a != a ) word = 0x7fc00000u;
+		else memcpy( &word, &a, sizeof( word ) );
+		printf( "%d %08x\n", c, word );
 	}
-	printf( "%d cases, %d differences\n", cases, differences );
 	printf( "odd values: %d\n", odds );
 	printf( "world views: %d\n", worlds );
 	printf( "done\n" );

@@ -1,7 +1,7 @@
 /* Lighting colour shift: R_ColorShiftLightingBytes and R_ColorShiftLightingFloats of
-   renderergl2/tr_bsp.c against the product's, which ask rust/render (idt3_rs_overbright_*).
-   check.py cuts them out of tr_bsp.c twice into overbright.inc (c_* without IDT3_RUST_OVERBRIGHT,
-   rust_* with).
+   renderergl2/tr_bsp.c, the C reference arm. check.py cuts them out of tr_bsp.c into
+   overbright.inc (c_*, without IDT3_RUST_OVERBRIGHT); drive.rs mirrors this case
+   generation and answers from rust/render natively. Every line has to be equal.
 
    argv: fault, extra random cases. Bytes: every red value against a spread of green, blue and
    alpha values, for steps -2 to 3 (bit for bit). Floats: a grid and random colours, same steps. */
@@ -19,7 +19,7 @@ cvar_t	*r_mapOverBrightBits = &mapBits;
 
 #include "overbright.inc"
 
-static int	cases, differences;
+static int	cases;
 static unsigned	seed = 1;
 
 static int Next( void ) {
@@ -33,36 +33,35 @@ static void Step( int shift ) {
 }
 
 static void Bytes( int r, int g, int b, int a, int shift ) {
-	byte in[4] = { r, g, b, a }, x[4], y[4];
+	byte in[4] = { r, g, b, a }, x[4];
 	Step( shift );
 	c_R_ColorShiftLightingBytes( in, x );
-	rust_R_ColorShiftLightingBytes( in, y );
 	cases++;
-	if ( memcmp( x, y, 4 ) && ++differences <= 10 )
-		printf( "bytes differ for %d %d %d %d step %d\n", r, g, b, a, shift );
+	printf( "b %d %d %d %d %d %d %d %d %d\n", r, g, b, a, shift, x[0], x[1], x[2], x[3] );
 	/* in place, as the lightmap loader uses it */
-	memcpy( x, in, 4 ); memcpy( y, in, 4 );
+	memcpy( x, in, 4 );
 	c_R_ColorShiftLightingBytes( x, x );
-	rust_R_ColorShiftLightingBytes( y, y );
 	cases++;
-	if ( memcmp( x, y, 4 ) && ++differences <= 10 )
-		printf( "in-place bytes differ for %d %d %d %d step %d\n", r, g, b, a, shift );
+	printf( "B %d %d %d %d %d %d %d %d %d\n", r, g, b, a, shift, x[0], x[1], x[2], x[3] );
+}
+
+static void ShowFloats( const char *mark, const float *in, const float *x, int shift ) {
+	unsigned ib[4], xb[4];
+	memcpy( ib, in, sizeof ib ); memcpy( xb, x, sizeof xb );
+	printf( "%s %08x %08x %08x %08x %d %08x %08x %08x %08x\n", mark,
+		ib[0], ib[1], ib[2], ib[3], shift, xb[0], xb[1], xb[2], xb[3] );
 }
 
 static void Floats( float r, float g, float b, float a, int shift ) {
-	float in[4] = { r, g, b, a }, x[4], y[4];
+	float in[4] = { r, g, b, a }, x[4];
 	Step( shift );
 	c_R_ColorShiftLightingFloats( in, x );
-	rust_R_ColorShiftLightingFloats( in, y );
 	cases++;
-	if ( memcmp( x, y, sizeof x ) && ++differences <= 10 )
-		printf( "floats differ for %g %g %g %g step %d\n", r, g, b, a, shift );
-	memcpy( x, in, sizeof x ); memcpy( y, in, sizeof y );
+	ShowFloats( "f", in, x, shift );
+	memcpy( x, in, sizeof x );
 	c_R_ColorShiftLightingFloats( x, x );
-	rust_R_ColorShiftLightingFloats( y, y );
 	cases++;
-	if ( memcmp( x, y, sizeof x ) && ++differences <= 10 )
-		printf( "in-place floats differ for %g %g %g %g step %d\n", r, g, b, a, shift );
+	ShowFloats( "F", in, x, shift );
 }
 
 int main( int argc, char **argv ) {
@@ -85,7 +84,7 @@ int main( int argc, char **argv ) {
 			Floats( Next() / 128.0f, Next() / 64.0f, Next() / 32.0f, Next() / 100.0f, shift );
 	}
 
-	printf( "%d cases, %d differences\n", cases, differences );
+	printf( "%d cases\n", cases );
 	printf( "done\n" );
 	return 0;
 }

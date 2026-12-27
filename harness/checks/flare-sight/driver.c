@@ -1,9 +1,13 @@
-/* Flare sight: the C R_FlareSighting of renderergl2/tr_flares.c against the product's, which
-   asks rust/render (idt3_rs_flare_sight). check.py cuts the function out of tr_flares.c twice
-   into sight.inc (c_ with IDT3_C_FLARE, rust_ without).
+/* Flare sight, C arm: the C R_FlareSighting of renderergl2/tr_flares.c
+   (IDT3_C_FLARE, with R_TransformModelToClip and R_TransformClipToWindow).
+   check.py cuts the function and the two helpers out of the sources into
+   sight.inc. The Rust arm is drive.rs, calling rust/render natively with
+   the same case generation.
 
-   argv: fault cases. Prints differences, counts, and "done". Answer and the four numbers compare
-   bit for bit (NaN equal to NaN). */
+   argv: fault cases (fault is for the Rust arm; the C arm ignores it).
+   Prints one line per case (answer and the four numbers as float bits,
+   NaN as "nan" whatever its payload, the sentinel when not wanted),
+   then counts and "done". */
 #include "renderergl2/tr_local.h"
 
 trGlobals_t	tr;
@@ -26,26 +30,28 @@ static float odd( void ) {
 	return v[ next32() % 8 ];
 }
 
-static int same( const float *a, const float *b, int n ) {
-	int i;
-	for ( i = 0; i < n; i++ )
-		if ( !( a[i] != a[i] && b[i] != b[i] ) && memcmp( a + i, b + i, sizeof( float ) ) ) return 0;
-	return 1;
+static void printFloat( float f ) {
+	unsigned bits;
+	if ( f != f ) {
+		printf( " nan" );
+		return;
+	}
+	memcpy( &bits, &f, sizeof( bits ) );
+	printf( " %08x", bits );
 }
 
 int main( int argc, char **argv ) {
 	int cases = argc > 2 ? atoi( argv[2] ) : 200000;
-	int c, i, differences = 0, odds = 0, seen = 0, behind = 0;
+	int c, i, odds = 0, seen = 0, behind = 0;
 	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 
 	for ( c = 0; c < cases; c++ ) {
 		unsigned k = next32();
 		vec3_t point, normal;
-		float a[4], b[4], *m = backEnd.or.modelMatrix, *p = backEnd.viewParms.projectionMatrix;
-		int ra, rb;
+		float a[4], *m = backEnd.or.modelMatrix, *p = backEnd.viewParms.projectionMatrix;
+		int ra;
 		/* two to three of four cases are seen: a view looking down -x from 'viewer' */
 		memset( a, 0x11, sizeof( a ) );
-		memset( b, 0x11, sizeof( b ) );
 		for ( i = 0; i < 16; i++ ) {
 			m[i] = ( i % 5 == 0 ) ? 1.0f : range( -0.1f, 0.1f );
 			p[i] = ( i % 5 == 0 ) ? range( 0.5f, 2.0f ) : range( -0.3f, 0.3f );
@@ -75,14 +81,12 @@ int main( int argc, char **argv ) {
 		}
 
 		ra = c_R_FlareSighting( point, ( k & 32 ) ? NULL : normal, a );
-		rb = rust_R_FlareSighting( point, ( k & 32 ) ? NULL : normal, b );
 		seen += ra;
-		if ( ra != rb || ( ra && !same( a, b, 4 ) ) ) {
-			if ( ++differences <= 10 )
-				printf( "case %d differs (%d against %d, x %g against %g)\n", c, ra, rb, a[0], b[0] );
-		} else if ( !ra ) behind++;
+		if ( !ra ) behind++;
+		printf( "%d %d", c, ra );
+		for ( i = 0; i < 4; i++ ) printFloat( a[i] );
+		printf( "\n" );
 	}
-	printf( "%d cases, %d differences\n", cases, differences );
 	printf( "odd values: %d\n", odds );
 	printf( "seen: %d, not wanted: %d\n", seen, behind );
 	printf( "done\n" );

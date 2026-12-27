@@ -1,7 +1,13 @@
-/* View-PVS check driver: asks CM_InViewPVS (cgame's trap_R_inPVS) about many
- * pairs of points on each map and prints deterministic summary lines. Points
- * on a 64-unit lattice lie on the axial splits of the map, where the
- * renderer's rule (ties go to the back) differs from CM_PointLeafnum. */
+/* View-PVS check, C arm: asks CM_InViewPVS (reference.c, the C rule of
+ * tr_world.c R_inPVS on the cm_*.c tree) about many pairs of points on
+ * each map and prints every eye's 384 answers packed as bits, byte k
+ * holding answers 8k to 8k+7. The Rust arm is drive.rs, calling
+ * rust/collision natively (E5 re-root) with the same case generation;
+ * check.py compares the lines. Points on a 64-unit lattice lie on the
+ * axial splits of the map, where the renderer's rule (ties go to the
+ * back) differs from CM_PointLeafnum.
+ *
+ * usage: driver FAULT SECTION MAP... (fault is for the Rust arm) */
 #include "host.h"
 
 static uint32_t rng_state;
@@ -67,17 +73,20 @@ static void exercise_map( const char *path, const char *label ) {
 	rng_state = 0x51CA7u ^ (uint32_t)checksum;
 	make_points( pts, mins, maxs );
 	for ( i = 0; i < POINTS; i++ ) {
-		uint32_t h = 2166136261u;
-		int row = 0;
+		unsigned char bits[POINTS / 8];
+		int row = 0, k;
+		memset( bits, 0, sizeof( bits ) );
 		for ( j = 0; j < POINTS; j++ ) {
 			int s = CM_InViewPVS( pts[i], pts[j] ) ? 1 : 0;
-			h = ( h ^ (uint32_t)s ) * 16777619u;
+			if ( s ) bits[j >> 3] |= 1 << ( j & 7 );
 			row += s;
 		}
 		seen += row;
 		self_seen += CM_InViewPVS( pts[i], pts[i] ) ? 1 : 0;
-		printf( "world %s eye%d (%.2f %.2f %.2f) sees=%d h=%08x\n", label, i,
-			pts[i][0], pts[i][1], pts[i][2], row, h );
+		printf( "world %s eye%d (%.2f %.2f %.2f) sees=%d bits=", label, i,
+			pts[i][0], pts[i][1], pts[i][2], row );
+		for ( k = 0; k < POINTS / 8; k++ ) printf( "%02x", bits[k] );
+		printf( "\n" );
 	}
 	printf( "world %s total pairs=%d seen=%d self=%d\n", label, POINTS * POINTS, seen, self_seen );
 	CM_ClearMap();

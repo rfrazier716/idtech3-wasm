@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Fog coordinates check: rust/render (render::Fog::coords, through binder/src/fog.rs)
-against the C RB_CalcFogTexCoords in renderergl2/tr_shade_calc.c (IDT3_C_FOG).
+"""Fog coordinates check: rust/render (render::Fog::coords, driven
+natively through drive.rs; E5 re-root) against the C
+RB_CalcFogTexCoords in renderergl2/tr_shade_calc.c (IDT3_C_FOG).
 
-Cuts the function out of tr_shade_calc.c, builds it twice (the C reference, and the
-product's text, which asks Rust) with emcc into one module with the Rust library, and
-compares the coordinates bit for bit for 200,000 random cases (infinity, NaN, no fog).
---negative-test also shows that a library that writes zeros is
-caught, and each of a list of faults (faults.c).
+Cuts the C function out of tr_shade_calc.c and builds that arm with
+emcc; the Rust arm is a native binary whose case generation mirrors
+driver.c exactly. Both print the coordinates and the sentinel past
+the batch bit for bit (NaN as "nan") for 200,000 random cases
+(infinity, NaN, no surface). Same cases, same faults 1-10
+(faults.c semantics in drive.rs), same does-nothing negative
+(fault 11, stub.c semantics). No case or fault removed.
 """
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -20,6 +24,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
 CODE = ROOT / "engine" / "code"
 FAULTS = range(1, 11)
+STUB_FAULT = 11
 FAULT_CASES = 20000
 
 
@@ -36,39 +41,63 @@ def environment():
 def extract() -> str:
     src = (CODE / "renderergl2" / "tr_shade_calc.c").read_text()
     func = re.search(r"void RB_CalcFogTexCoords\(.*?\n}\n", src, re.S)
-    decl = re.search(r"#if defined\( __wasm__ \) && !defined\( IDT3_C_FOG \)[^\n]*\nvoid idt3_rs_fog_coords.*?#endif\n", src, re.S)
-    if not (func and decl):
-        sys.exit("RB_CalcFogTexCoords or the declaration not found in tr_shade_calc.c")
+    if not func:
+        sys.exit("RB_CalcFogTexCoords not found in tr_shade_calc.c")
     body = func.group(0)
     if "IDT3_C_FOG" not in body:
         sys.exit("RB_CalcFogTexCoords does not ask Rust")
     return "\n".join([
-        decl.group(0),
-        "#define IDT3_C_FOG", body.replace("RB_CalcFogTexCoords", "c_RB_CalcFogTexCoords", 1), "#undef IDT3_C_FOG",
-        body.replace("RB_CalcFogTexCoords", "rust_RB_CalcFogTexCoords", 1)])
+        "#define IDT3_C_FOG", body.replace("RB_CalcFogTexCoords", "c_RB_CalcFogTexCoords", 1)])
 
 
-def build(out: Path, name: str, sources, env, flags=()) -> Path:
-    module = out / f"{name}.js"
+def build(out: Path, env) -> Path:
+    module = out / "c.js"
     subprocess.run(
         ["emcc", "-O2", "-DNDEBUG", "-w", "-I", str(CODE), "-I", str(out), "-sUSE_SDL=2",
          *map(str, [HERE / "driver.c", CODE / "qcommon" / "q_math.c",
-                    CODE / "qcommon" / "q_shared.c", CODE / "renderergl2" / "tr_extramath.c", *sources]),
-         *flags, "-o", str(module), "-sALLOW_MEMORY_GROWTH", "-sENVIRONMENT=node", "-sNODERAWFS",
+                    CODE / "qcommon" / "q_shared.c", CODE / "renderergl2" / "tr_extramath.c"]),
+         "-o", str(module), "-sALLOW_MEMORY_GROWTH", "-sENVIRONMENT=node", "-sNODERAWFS",
          "-sERROR_ON_UNDEFINED_SYMBOLS=0", "-sWARN_ON_UNDEFINED_SYMBOLS=0"],
         env=env, check=True)
     return module
 
 
-def run(module: Path, cases: int, fault=0) -> str:
-    r = subprocess.run(["node", str(module), str(fault), str(cases)], capture_output=True, text=True)
+def build_rust(out: Path, env) -> Path:
+    package = out / "drive"
+    package.mkdir(exist_ok=True)
+    (package / "Cargo.toml").write_text(f"""
+[package]
+name = "drive"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "drive"
+path = "{HERE / 'drive.rs'}"
+[dependencies]
+render = {{ package = "idt3-render", path = "{ROOT / 'rust' / 'render'}" }}
+[workspace]
+""")
+    shutil.copyfile(ROOT / "rust" / "Cargo.lock", package / "Cargo.lock")
+    subprocess.run(["cargo", "build", "--release", "--quiet",
+                    "--manifest-path", str(package / "Cargo.toml"),
+                    "--target-dir", str(package / "target")],
+                   cwd=ROOT / "rust", env=env, check=True)
+    return package / "target" / "release" / "drive"
+
+
+def run(module: Path, cases: int, fault=0) -> list[str]:
+    argv = ["node", str(module)] if module.suffix == ".js" else [str(module)]
+    r = subprocess.run([*argv, str(fault), str(cases)], capture_output=True, text=True)
     if r.returncode or not r.stdout.endswith("done\n"):
         raise SystemExit(f"{module.name} failed:\n{r.stdout[-500:]}{r.stderr[-2000:]}")
-    return r.stdout
+    return r.stdout.splitlines()
 
 
-def differences(output: str) -> int:
-    return int(re.search(r"(\d+) differences", output).group(1))
+def differences(expected: list[str], got: list[str]) -> list[str]:
+    found = [f"{a}  !=  {b}" for a, b in zip(expected, got) if a != b]
+    if len(expected) != len(got):
+        found.append(f"{len(expected)} lines != {len(got)} lines")
+    return found
 
 
 def main() -> int:
@@ -82,28 +111,31 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     (out / "fog.inc").write_text(extract())
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
     with ThreadPoolExecutor(2) as pool:
-        rust = pool.submit(build, out, "rust", [HERE / "faults.c", out / "rust" / "libidt3_binder.a"],
-                           env, ["-Wl,--wrap=idt3_rs_fog_coords"])
-        stub = pool.submit(build, out, "stub", [HERE / "stub.c"], env)
-        rust, stub = rust.result(), stub.result()
+        c = pool.submit(build, out, env)
+        rust = pool.submit(build_rust, out, env)
+        c, rust = c.result(), rust.result()
 
-        result = run(rust, args.cases)
-        print(result, end="")
-        ok = differences(result) == 0
-        seen = int(result.splitlines()[-3].split(":")[1])
-        if not seen or not int(result.splitlines()[-2].split(":")[1]):  # odd values and surfaces have to occur
+        expected, got = pool.map(lambda module: run(module, args.cases), (c, rust))
+        found = differences(expected, got)
+        print(f"{args.cases} cases, {len(found)} differences")
+        for line in found[:10]:
+            print("  ", line)
+        print(expected[-3])
+        print(expected[-2])
+        ok = not found
+        if not int(expected[-3].split(":")[1]) or not int(expected[-2].split(":")[1]):
             print("not enough was tested")
             ok = False
 
         if args.negative_test:
-            nothing = run(stub, FAULT_CASES)
-            caught = differences(nothing) > 0
+            reference = run(c, FAULT_CASES)
+            nothing = run(rust, FAULT_CASES, STUB_FAULT)
+            caught = bool(differences(reference, nothing))
             ok &= caught
             print("negative test, library that writes zeros:", "caught" if caught else "MISSED")
             results = pool.map(lambda fault: run(rust, FAULT_CASES, fault), FAULTS)
-            missed = [f for f, r in zip(FAULTS, results) if differences(r) == 0]
+            missed = [f for f, r in zip(FAULTS, results) if not differences(reference, r)]
             print(f"negative test, faults: {len(FAULTS) - len(missed)} of {len(FAULTS)} caught"
                   + (f", missed {missed}" if missed else ""))
             ok &= not missed

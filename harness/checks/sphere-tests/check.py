@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Sphere check: rust/render (render::Ball, through binder/src/sphere.rs)
-against the C SpheresIntersect and BoundingSphereOfSpheres in
-renderergl2/tr_extramath.c (kept unless IDT3_RUST_SPHERES).
+"""Sphere check: rust/render (render::Ball::touches/around, driven
+natively through drive.rs; E5 re-root) against the C SpheresIntersect
+and BoundingSphereOfSpheres in renderergl2/tr_extramath.c (kept unless
+IDT3_RUST_SPHERES).
 
-Builds tr_extramath.c twice with emcc, once as is (the C) and once with IDT3_RUST_SPHERES and the
-Rust library, runs the same random cases through both and compares the answer of
-each. Cases: near and far balls, touching exactly, one inside the other, places and
-reaches that are not numbers, zero and negative reaches. --negative-test also shows
-that a library that does nothing is caught, and each of a list of faults
-(faults.c).
+Builds the C arm with emcc; the Rust arm is a native binary whose case
+generation mirrors driver.c exactly. Both print the answer of each of
+100,000 cases, floats as bits (NaN as "nan"). Same cases, same faults
+1-8 (faults.c semantics in drive.rs), same does-nothing negative
+(fault 9, stub.c semantics). No case or fault removed.
 """
 import argparse
 import os
-import re
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -23,6 +23,7 @@ ROOT = HERE.parent.parent.parent
 CODE = ROOT / "engine" / "code"
 GL2 = CODE / "renderergl2"
 FAULTS = range(1, 9)
+STUB_FAULT = 9
 FAULT_CASES = 20000
 
 
@@ -36,21 +37,45 @@ def environment():
     return env
 
 
-def build(out: Path, name: str, sources, env, flags=()) -> Path:
-    module = out / f"{name}.js"
+def build(out: Path, env) -> Path:
+    module = out / "c.js"
     # Symbols nobody calls here, such as OpenGL's, may be missing.
     subprocess.run(
         ["emcc", "-O2", "-DNDEBUG", "-w", "-I", str(CODE), "-sUSE_SDL=2",
          *map(str, [HERE / "driver.c", GL2 / "tr_extramath.c",
-                    CODE / "qcommon" / "q_math.c", CODE / "qcommon" / "q_shared.c", *sources]),
-         *flags, "-o", str(module), "-sALLOW_MEMORY_GROWTH", "-sENVIRONMENT=node", "-sNODERAWFS",
+                    CODE / "qcommon" / "q_math.c", CODE / "qcommon" / "q_shared.c"]),
+         "-o", str(module), "-sALLOW_MEMORY_GROWTH", "-sENVIRONMENT=node", "-sNODERAWFS",
          "-sERROR_ON_UNDEFINED_SYMBOLS=0", "-sWARN_ON_UNDEFINED_SYMBOLS=0"],
         env=env, check=True)
     return module
 
 
+def build_rust(out: Path, env) -> Path:
+    package = out / "drive"
+    package.mkdir(exist_ok=True)
+    (package / "Cargo.toml").write_text(f"""
+[package]
+name = "drive"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "drive"
+path = "{HERE / 'drive.rs'}"
+[dependencies]
+render = {{ package = "idt3-render", path = "{ROOT / 'rust' / 'render'}" }}
+[workspace]
+""")
+    shutil.copyfile(ROOT / "rust" / "Cargo.lock", package / "Cargo.lock")
+    subprocess.run(["cargo", "build", "--release", "--quiet",
+                    "--manifest-path", str(package / "Cargo.toml"),
+                    "--target-dir", str(package / "target")],
+                   cwd=ROOT / "rust", env=env, check=True)
+    return package / "target" / "release" / "drive"
+
+
 def run(module: Path, cases: int, fault=0) -> list[str]:
-    r = subprocess.run(["node", str(module), str(fault), str(cases)], capture_output=True, text=True)
+    argv = ["node", str(module)] if module.suffix == ".js" else [str(module)]
+    r = subprocess.run([*argv, str(fault), str(cases)], capture_output=True, text=True)
     if r.returncode or not r.stdout.endswith("done\n"):
         raise SystemExit(f"{module.name} failed:\n{r.stdout[-500:]}{r.stderr[-2000:]}")
     return r.stdout.splitlines()
@@ -73,16 +98,10 @@ def main() -> int:
     out, env = args.out.resolve(), environment()
     out.mkdir(parents=True, exist_ok=True)
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
-    wraps = [f"-Wl,--wrap={name}" for name in
-             sorted(set(re.findall(r"__wrap_(idt3_\w+)", (HERE / "faults.c").read_text())))]
-    assert len(wraps) == 2
-    with ThreadPoolExecutor(3) as pool:
-        c = pool.submit(build, out, "c", [], env)
-        rust = pool.submit(build, out, "rust", [HERE / "faults.c", out / "rust" / "libidt3_binder.a"], env,
-                           ["-DIDT3_RUST_SPHERES", *wraps])
-        stub = pool.submit(build, out, "stub", [HERE / "stub.c"], env, ["-DIDT3_RUST_SPHERES"])
-        c, rust, stub = c.result(), rust.result(), stub.result()
+    with ThreadPoolExecutor(2) as pool:
+        c = pool.submit(build, out, env)
+        rust = pool.submit(build_rust, out, env)
+        c, rust = c.result(), rust.result()
 
         expected, got = pool.map(lambda module: run(module, args.cases), (c, rust))
         found = differences(expected, got)
@@ -97,8 +116,8 @@ def main() -> int:
             ok = False
 
         if args.negative_test:
-            reference = expected[:FAULT_CASES] + expected[-2:]
-            nothing = run(stub, FAULT_CASES)
+            reference = run(c, FAULT_CASES)
+            nothing = run(rust, FAULT_CASES, STUB_FAULT)
             caught = bool(differences(reference, nothing))
             ok &= caught
             print("negative test, library that does nothing:", "caught" if caught else "MISSED")

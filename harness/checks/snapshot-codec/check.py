@@ -5,8 +5,8 @@ Links driver.c with each of the two and compares what they print, case by
 case. The Rust arm is msg_rust.c (reference) over the check-local shim
 in shim/, which calls the rust/netcode domain API directly: the
 idt3_rs_msg_* binder crossings left the product at M7.3, and this
-re-root keeps case volume and fault count unchanged.
-case. The cases are generated messages, states, commands, texts and connect
+re-root keeps case volume and fault count unchanged, and this check
+never links the binder. The cases are generated messages, states, commands, texts and connect
 packets, intact and damaged, and every message of the demos in the build's
 packs, decoded and encoded again.
 --negative-test also shows that a codec that does nothing is caught, and one
@@ -60,8 +60,8 @@ def build_shim(out: Path, env) -> Path:
          "--manifest-path", str(HERE / "shim" / "Cargo.toml")],
         env=env, check=True)
     lib = target_dir / "wasm32-unknown-emscripten" / "release" / "libidt3_snapshot_codec_shim.a"
-    # Same compiler_builtins strip as binder/build.sh: both languages
-    # use Emscripten's memcpy and friends.
+    # Strip compiler_builtins: both languages use Emscripten's
+    # memcpy and friends.
     members = subprocess.run(["emar", "t", str(lib)], env=env,
                              capture_output=True, text=True, check=True).stdout.split()
     builtins = [m for m in members if m.startswith("compiler_builtins-")]

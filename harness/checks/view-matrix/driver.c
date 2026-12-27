@@ -1,10 +1,14 @@
-/* View matrix: the C R_RotateForViewer (with myGlMultMatrix and s_flipMatrix) of
-   renderergl2/tr_main.c against the product's, which asks rust/render
-   (idt3_rs_view_matrix). check.py cuts the function out of tr_main.c twice into view.inc
-   (c_RotateForViewer with IDT3_C_VIEWPOINT, rust_RotateForViewer without).
+/* View matrix: the C R_RotateForViewer (with myGlMultMatrix and
+   s_flipMatrix) of renderergl2/tr_main.c, cut out by check.py into
+   view.inc (c_RotateForViewer with IDT3_C_VIEWPOINT). This arm
+   prints one line per case; drive.rs prints the same lines from
+   rust/render, and check.py compares them.
 
-   argv: fault cases. Prints differences, counts, and "done". tr.or and
-   tr.viewParms.world compare bit for bit (NaN equal to NaN of any payload). */
+   argv: fault cases (the fault is the Rust arm's; ignored here).
+   The line carries the view origin and model matrix bit for bit
+   (every not-a-number as one token), and whether the reset origin,
+   identity axes and zero transform matrix are as the function left
+   them and the view's world orientation is the same copy. */
 #include "renderergl2/tr_local.h"
 
 trGlobals_t	tr;
@@ -25,6 +29,13 @@ static float odd( void ) {
 	return v[ next32() % 8 ];
 }
 
+static void printFloat( float v ) {
+	unsigned bits;
+	memcpy( &bits, &v, sizeof( bits ) );
+	if ( v != v ) printf( " nan" );
+	else printf( " %08x", bits );
+}
+
 static int same( const float *a, const float *b, int n ) {
 	int i;
 	for ( i = 0; i < n; i++ ) {
@@ -36,12 +47,13 @@ static int same( const float *a, const float *b, int n ) {
 
 int main( int argc, char **argv ) {
 	int cases = argc > 2 ? atoi( argv[2] ) : 200000;
-	int c, i, differences = 0, odds = 0;
+	int c, i, odds = 0;
 	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 
 	for ( c = 0; c < cases; c++ ) {
 		unsigned k = next32();
-		orientationr_t a, aw, b, bw;
+		orientationr_t a, aw;
+		int originZero = 1, axisIdentity = 1, transformZero = 1;
 
 		Com_Memset( &tr, 0x5a, sizeof( tr ) );
 		for ( i = 0; i < 3; i++ ) tr.viewParms.or.origin[i] = range( -4000, 4000 );
@@ -60,16 +72,16 @@ int main( int argc, char **argv ) {
 
 		c_RotateForViewer();
 		a = tr.or; aw = tr.viewParms.world;
-		{ viewParms_t keep = tr.viewParms; Com_Memset( &tr.or, 0x5a, sizeof( tr.or ) ); tr.viewParms = keep; }
-		rust_RotateForViewer();
-		b = tr.or; bw = tr.viewParms.world;
-		if ( !same( (float *)&a, (float *)&b, sizeof( a ) / sizeof( float ) ) ||
-			!same( (float *)&aw, (float *)&bw, sizeof( aw ) / sizeof( float ) ) ) {
-			if ( ++differences <= 10 )
-				printf( "case %d: orientation differs\n", c );
-		}
+		for ( i = 0; i < 3; i++ ) { unsigned b; memcpy( &b, &a.origin[i], 4 ); if ( b != 0 ) originZero = 0; }
+		for ( i = 0; i < 9; i++ )
+			{ unsigned b, wantBits; float want = i / 3 == i % 3 ? 1 : 0; memcpy( &b, &a.axis[i / 3][i % 3], 4 ); memcpy( &wantBits, &want, 4 ); if ( b != wantBits ) axisIdentity = 0; }
+		for ( i = 0; i < 16; i++ ) { unsigned b; memcpy( &b, &a.transformMatrix[i], 4 ); if ( b != 0 ) transformZero = 0; }
+		printf( "%d", c );
+		for ( i = 0; i < 3; i++ ) printFloat( a.viewOrigin[i] );
+		for ( i = 0; i < 16; i++ ) printFloat( a.modelMatrix[i] );
+		printf( " %d %d %d %d\n", originZero, axisIdentity, transformZero,
+			same( (float *)&a, (float *)&aw, sizeof( a ) / sizeof( float ) ) );
 	}
-	printf( "%d cases, %d differences\n", cases, differences );
 	printf( "odd values: %d\n", odds );
 	printf( "done\n" );
 	return 0;

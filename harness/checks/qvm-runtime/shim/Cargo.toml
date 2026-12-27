@@ -1,0 +1,24 @@
+[package]
+name = "idt3-qvm-runtime-shim"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+description = "Check-only domain shim for harness/checks/qvm-runtime; never shipped"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+abi = { package = "idt3-abi", path = "../../../../rust/abi" }
+qvm = { package = "idt3-qvm", path = "../../../../rust/qvm" }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+lto = "fat"
+codegen-units = 1
+
+[workspace]

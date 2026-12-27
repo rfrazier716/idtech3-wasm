@@ -1,9 +1,10 @@
-/* Model level of detail: the C R_ComputeLOD/ProjectRadius of renderergl2/tr_mesh.c
-   against the product's R_ComputeLOD, which asks rust/render (idt3_rs_model_detail).
-   check.py cuts both texts out of tr_mesh.c into lod.inc (renamed c_ComputeLOD and
-   rust_ComputeLOD) and builds this with emcc, so ri.ftol is the Wasm build's lrintf.
+/* Model level of detail: the C R_ComputeLOD/ProjectRadius of renderergl2/tr_mesh.c,
+   the C reference arm. check.py cuts both texts out of tr_mesh.c into lod.inc
+   (renamed c_ComputeLOD) and builds this with emcc, so ri.ftol is the Wasm build's
+   lrintf; drive.rs mirrors this case generation and answers from rust/render
+   natively. Every line has to be equal.
 
-   argv: fault cases. Prints differences, a histogram of answers, and "done". */
+   argv: fault cases. Prints each answer, a histogram of answers, and "done". */
 #include "renderergl2/tr_local.h"
 
 trGlobals_t	tr;
@@ -50,7 +51,7 @@ static void randomBounds( vec3_t bounds[2] ) {
 
 int main( int argc, char **argv ) {
 	int cases = argc > 2 ? atoi( argv[2] ) : 200000;
-	int c, i, differences = 0, behind = 0, nearPlane = 0, histogram[ 8 ] = { 0 };
+	int c, i, behind = 0, nearPlane = 0, histogram[ 8 ] = { 0 };
 	cvar_t scale, bias;
 	trRefEntity_t ent;
 
@@ -67,7 +68,7 @@ int main( int argc, char **argv ) {
 		mdrHeader_t *mdr = (mdrHeader_t *)mdrData;
 		vec3_t lateral, *eye = &tr.viewParms.or.origin, *forward = &tr.viewParms.or.axis[0];
 		float *m = tr.viewParms.projectionMatrix, depth;
-		int frameSize, a, b;
+		int frameSize, a;
 
 		Com_Memset( &model, 0, sizeof( model ) );
 		Com_Memset( &ent, 0, sizeof( ent ) );
@@ -122,19 +123,16 @@ int main( int argc, char **argv ) {
 		if ( ( k >> 18 ) % 64 == 0 ) ent.e.origin[ next32() % 3 ] = odd();
 
 		a = c_ComputeLOD( &ent );
-		b = rust_ComputeLOD( &ent );
-		if ( DotProduct( *forward, ent.e.origin ) - DotProduct( *forward, *eye ) <= 0 ) behind++;
-		if ( a != b ) {
-			if ( ++differences <= 10 )
-				printf( "case %d: levels %d %s scale %g bias %d: C %d, Rust %d\n", c, model.numLods,
-					model.type == MOD_MDR ? "mdr" : "md3", scale.value, bias.integer, a, b );
-		} else if ( a >= 0 && a < 8 ) {
-			histogram[ a ]++;
+		{
+			int isBehind = DotProduct( *forward, ent.e.origin ) - DotProduct( *forward, *eye ) <= 0;
+			behind += isBehind;
+			if ( a >= 0 && a < 8 ) histogram[ a ]++;
+			printf( "%d %d %d\n", c, a, isBehind );
 		}
 	}
-	printf( "%d cases, %d differences\n", cases, differences );
+	printf( "%d cases\n", cases );
 	printf( "answers at levels 0, 1, 2, 3+, and behind the eye: %d %d %d %d %d\n", histogram[0], histogram[1], histogram[2],
-		cases - differences - histogram[0] - histogram[1] - histogram[2], behind );
+		cases - histogram[0] - histogram[1] - histogram[2], behind );
 	printf( "done\n" );
 	(void)nearPlane;
 	return 0;

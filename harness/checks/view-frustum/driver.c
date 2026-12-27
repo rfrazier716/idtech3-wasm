@@ -1,8 +1,12 @@
-/* View frustum: the C R_SetupFrustum of renderergl2/tr_main.c against the product's, which asks
-   rust/render (idt3_rs_view_planes). check.py cuts both texts out of tr_main.c and tr_frustum_rust.c into frustum.inc
-   (renamed c_* and rust_*). Planes are compared bit for bit (all not-a-numbers count as equal).
+/* View frustum: the C R_SetupFrustum of renderergl2/tr_main.c, cut
+   out by check.py into frustum.inc (renamed c_SetupFrustum). This
+   arm prints one line per case; drive.rs prints the same lines from
+   rust/render, and check.py compares them. Planes print bit for
+   bit, with every not-a-number as one token, plus type, sign bits,
+   pad bytes and the flags.
 
-   argv: fault cases. Prints differences, what was seen, and "done". */
+   argv: fault cases (the fault is the Rust arm's; ignored here).
+   Prints what was seen, and "done". */
 #include "qcommon/q_shared.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,31 +34,22 @@ static float odd( void ) {
 	return v[ next32() % 9 ];
 }
 
-static int same( const void *a, const void *b, int n ) {
-	const float *x = a, *y = b;
-	int i;
-	for ( i = 0; i < n; i++ ) {
-		unsigned p, q;
-		memcpy( &p, x + i, 4 ); memcpy( &q, y + i, 4 );
-		if ( p != q && !( x[i] != x[i] && y[i] != y[i] ) ) return 0;
-	}
-	return 1;
-}
-
-static int samePlane( const cplane_t *a, const cplane_t *b ) {
-	return same( a->normal, b->normal, 3 ) && same( &a->dist, &b->dist, 1 )
-		&& a->type == b->type && a->signbits == b->signbits;
+static void printFloat( float v ) {
+	unsigned bits;
+	memcpy( &bits, &v, sizeof( bits ) );
+	if ( v != v ) printf( " nan" );
+	else printf( " %08x", bits );
 }
 
 int main( int argc, char **argv ) {
 	int cases = argc > 2 ? atoi( argv[2] ) : 200000;
-	int c, i, differences = 0, symmetric = 0, offCenter = 0, stereo = 0, far = 0, noFar = 0, notNumber = 0;
+	int c, i, symmetric = 0, offCenter = 0, stereo = 0, far = 0, noFar = 0, notNumber = 0;
 
 	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 
 	for ( c = 0; c < cases; c++ ) {
 		unsigned k = next32();
-		viewParms_t a, b;
+		viewParms_t a;
 		float xmax = range( 0.1f, 8 ), xmin = -xmax, ymax = range( 0.1f, 8 ), zProj = range( 0.5f, 8 );
 		float zFar = ( k & 1 ) ? range( 100, 20000 ) : 0, sep = 0;
 		int j;
@@ -71,26 +66,23 @@ int main( int argc, char **argv ) {
 		if ( ( k >> 4 ) % 32 == 1 ) { for ( i = 0; i < 3; i++ ) for ( j = 0; j < 3; j++ ) a.or.axis[i][j] = -( i == j ); }
 		if ( ( k >> 9 ) % 40 == 0 ) { float *p = &a.or.axis[0][0] + next32() % 9; *p = odd(); }
 		if ( ( k >> 9 ) % 40 == 1 ) { float *v[] = { &xmin, &xmax, &ymax, &zProj, &zFar, &sep }; *v[ next32() % 6 ] = odd(); }
-		b = a;
-		a.flags = b.flags = 0x1;
+		a.flags = 0x1;
 		c_SetupFrustum( &a, xmin, xmax, ymax, zProj, zFar, sep );
-		rust_SetupFrustum( &b, xmin, xmax, ymax, zProj, zFar, sep );
 
-		{
-			int ok = a.flags == b.flags;
-			for ( i = 0; i < 5; i++ ) {
-				if ( i == 4 && zFar == 0 ) ok &= !memcmp( &a.frustum[4], &b.frustum[4], sizeof( cplane_t ) );
-				else ok &= samePlane( &a.frustum[i], &b.frustum[i] );
-			}
-			if ( !ok && ++differences <= 10 ) printf( "case %d: frustum differs\n", c );
+		printf( "%d %d", c, a.flags );
+		for ( i = 0; i < 5; i++ ) {
+			for ( j = 0; j < 3; j++ ) printFloat( a.frustum[i].normal[j] );
+			printFloat( a.frustum[i].dist );
+			printf( " %d %d %d %d", a.frustum[i].type, a.frustum[i].signbits,
+				a.frustum[i].pad[0], a.frustum[i].pad[1] );
 		}
+		printf( "\n" );
 		if ( sep != 0 ) stereo++;
 		else if ( xmin == -xmax ) symmetric++;
 		else offCenter++;
 		if ( zFar != 0 ) far++; else noFar++;
 		if ( a.frustum[0].dist != a.frustum[0].dist ) notNumber++;
 	}
-	printf( "%d cases, %d differences\n", cases, differences );
 	printf( "seen: symmetric, off center, stereo, far, no far, not a number: %d %d %d %d %d %d\n",
 		symmetric, offCenter, stereo, far, noFar, notNumber );
 	printf( "done\n" );

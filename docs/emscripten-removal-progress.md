@@ -4118,3 +4118,48 @@ each measured before adoption: strip name section and
 custom sections, wasm-opt -Oz pass, split rarely used
 subsystems (codecs, AVI) into lazy modules, compress
 host.js. Size stays report-only until Ryan sets a budget.
+
+## E5 check re-rooting, second slice (2026-12-26)
+
+All 45 binder-linked differential checks from the first
+slice list are re-rooted. No check.py builds or links
+libidt3_binder.a (grep verified). 41 checks use a native
+drive.rs calling the subsystem crate directly, C arm
+printing per-case answers bit-exact (float bits, NaN one
+token as the old comparison had it), generation mirrored
+including C evaluation-order quirks, faults.c semantics
+in drive.rs, stub.c does-nothing as the next fault,
+negative reference a fresh C run at fault-case count so
+seen counters cannot mask a missed fault. Three checks
+(world-visibility, qvm-runtime, sound) use check-local
+shim crates over the subsystem crate, snapshot-codec
+pattern, drivers and reference shims byte-unchanged,
+faults wrapping the same seam symbols; a native drive
+there would replicate BSP/draw-list, JS differential
+host, or mixer driver with loosening risk. snapshot-codec
+was already binder-free; docs only. Every check passed
+--negative-test, 0 differences, all faults and stubs
+caught, no case, fault, coverage gate, or negative
+removed, no tolerance loosened. qvm-runtime differential
+18,597 cases 0 failures, mutants 56 of 56, replay
+identical; its recording leg failed under parallel load
+and /tmp exhaustion in one run, untouched by this change.
+
+Corpus sessions do not move to the raw artifact in this
+slice, honestly: harness/smoke.py requires ioquake3.html
+and the in-engine harness_ledger taps, and bot-match,
+ctf, lifecycle, netsched, scenes, and synthvm sessions
+drive the harness dist through those taps. Raw equivalents
+exist for menu, seeded pairs, and scenes only. Corpus
+re-rooting needs ledger/tap equivalents in the raw
+composition or session rewrites against raw evidence;
+that is the named remainder with the harness/reference
+build itself (316 seams), guardrail manifests, and
+gen-rewrite-stats. Binder deletes whole only when those
+reach zero. Forced AAS reachability and real-origin
+quota behavior remain named remainders.
+
+Divergencies: none new. Side-by-side sheets for all
+prior divergencies stand: raw-divergencies-sbs-1.jpg,
+raw-divergencies-sbs-2.jpg, flip-menu-sbs.jpg,
+flip-demo-sbs.jpg.

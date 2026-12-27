@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Client guid check: rust/vfs (vfs::md5_hex, through idt3_rs_md5_hex in
-binder/src/vfs.rs, asked by CL_UpdateGUID in cl_main.c) against Com_MD5File in
-qcommon/md5.c, which has left the product.
+"""Client guid check: rust/vfs (vfs::md5_hex, driven natively through
+drive.rs; E5 re-root, asked by CL_UpdateGUID in cl_main.c) against
+Com_MD5File in qcommon/md5.c, which has left the product.
 
-Builds driver.c twice with emcc, with md5.c and with the Rust library, runs every
-length up to 300 bytes with four prefixes and random 2048-byte keys through both, and
-compares the hex digests. --negative-test also shows a library that does nothing and
-each fault (faults.c) is caught.
+Builds the C arm with emcc and md5.c; the Rust arm is a native binary
+whose case generation mirrors driver.c exactly. Runs every length up
+to 300 bytes with four prefixes and random 2048-byte keys through
+both, and compares the hex digests. Same cases, same faults 1-5
+(faults.c semantics in drive.rs), same does-nothing negative (fault
+6, stub.c semantics). No case or fault removed.
 """
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -20,8 +23,8 @@ ROOT = HERE.parent.parent.parent
 CODE = ROOT / "engine" / "code"
 QCOMMON = CODE / "qcommon"
 FAULTS = range(1, 6)
+STUB_FAULT = 6
 FAULT_CASES = 40
-
 
 def environment():
     """PATH with emcc and cargo; the gate does not source emsdk for checks."""
@@ -32,32 +35,58 @@ def environment():
     env["PATH"] = os.pathsep.join([*map(str, extra), env["PATH"]])
     return env
 
-
-def build(out: Path, name: str, sources, env, flags=()) -> Path:
-    module = out / f"{name}.js"
+def build(out: Path, env) -> Path:
+    module = out / "c.js"
     subprocess.run(
         ["emcc", "-O2", "-DNDEBUG", "-w", "-I", str(CODE),
-         str(HERE / "driver.c"), *map(str, sources), *flags,
+         str(HERE / "driver.c"), str(QCOMMON / "md5.c"),
          "-o", str(module), "-sALLOW_MEMORY_GROWTH", "-sENVIRONMENT=node", "-sNODERAWFS",
          "-sERROR_ON_UNDEFINED_SYMBOLS=0", "-sWARN_ON_UNDEFINED_SYMBOLS=0"],
         env=env, check=True)
     return module
 
+def build_rust(out: Path, env) -> Path:
+    package = out / "drive"
+    package.mkdir(exist_ok=True)
+    (package / "Cargo.toml").write_text(f"""
+[package]
+name = "drive"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "drive"
+path = "{HERE / 'drive.rs'}"
+[dependencies]
+vfs = {{ package = "idt3-vfs", path = "{ROOT / 'rust' / 'vfs'}" }}
+[workspace]
+""")
+    shutil.copyfile(ROOT / "rust" / "Cargo.lock", package / "Cargo.lock")
+    subprocess.run(["cargo", "build", "--release", "--quiet",
+                    "--manifest-path", str(package / "Cargo.toml"),
+                    "--target-dir", str(package / "target")],
+                   cwd=ROOT / "rust", env=env, check=True)
+    return package / "target" / "release" / "drive"
 
 def run(module: Path, cases: int, fault=0) -> list[str]:
-    r = subprocess.run(["node", str(module), str(fault), str(cases)],
-                       capture_output=True, text=True)
+    argv = ["node", str(module)] if module.suffix == ".js" else [str(module)]
+    r = subprocess.run([*argv, str(fault), str(cases)], capture_output=True, text=True)
     if r.returncode or not r.stdout.endswith("done\n"):
         raise SystemExit(f"{module.name} failed:\n{r.stdout[-500:]}{r.stderr[-2000:]}")
     return r.stdout.splitlines()
 
 
-def differences(expected: list[str], got: list[str]) -> list[str]:
-    found = [f"{a}  !=  {b}" for a, b in zip(expected, got) if a != b]
+def differences(expected: list[str], got: list[str]) -> tuple[int, list[str]]:
+    found = []
+    count = 0
+    for a, b in zip(expected, got):
+        if a != b:
+            count += 1
+            if len(found) < 10:
+                found.append(f"{a[:160]}  !=  {b[:160]}")
     if len(expected) != len(got):
+        count += 1
         found.append(f"{len(expected)} lines != {len(got)} lines")
-    return found
-
+    return count, found
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
@@ -68,29 +97,26 @@ def main() -> int:
     out, env = args.out.resolve(), environment()
     out.mkdir(parents=True, exist_ok=True)
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
-    with ThreadPoolExecutor(3) as pool:
-        c = pool.submit(build, out, "c", [QCOMMON / "md5.c"], env)
-        rust = pool.submit(build, out, "rust", [HERE / "faults.c", out / "rust" / "libidt3_binder.a"],
-                           env, ["-DRUST", "-Wl,--wrap=idt3_rs_md5_hex"])
-        stub = pool.submit(build, out, "stub", [HERE / "stub.c"], env, ["-DRUST"])
-        c, rust, stub = c.result(), rust.result(), stub.result()
+    with ThreadPoolExecutor(2) as pool:
+        c = pool.submit(build, out, env)
+        rust = pool.submit(build_rust, out, env)
+        c, rust = c.result(), rust.result()
 
         expected, got = pool.map(lambda module: run(module, args.cases), (c, rust))
-        found = differences(expected, got)
-        print(f"{len(expected) - 1} digests, {len(found)} differences")
-        for line in found[:10]:
+        count, found = differences(expected, got)
+        print(f"{len(expected) - 1} digests, {count} differences")
+        for line in found:
             print("  ", line)
-        ok = not found
+        ok = count == 0
 
         if args.negative_test:
             reference = run(c, FAULT_CASES)
-            nothing = run(stub, FAULT_CASES)
-            caught = bool(differences(reference, nothing))
+            nothing = run(rust, FAULT_CASES, STUB_FAULT)
+            caught = differences(reference, nothing)[0] > 0
             ok &= caught
             print("negative test, library that does nothing:", "caught" if caught else "MISSED")
             results = pool.map(lambda fault: run(rust, FAULT_CASES, fault), FAULTS)
-            missed = [f for f, r in zip(FAULTS, results) if not differences(reference, r)]
+            missed = [f for f, r in zip(FAULTS, results) if differences(reference, r)[0] == 0]
             print(f"negative test, faults: {len(FAULTS) - len(missed)} of {len(FAULTS)} caught"
                   + (f", missed {missed}" if missed else ""))
             ok &= not missed

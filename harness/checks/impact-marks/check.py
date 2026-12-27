@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Impact mark check: rust/render against tr_marks.c.
+"""Impact mark check: rust/render (render::MarkedWorld,
+driven natively through drive.rs; E5 re-root) against the C
+code in renderergl2/tr_marks.c (kept under IDT3_C_MARKS).
 
-Links driver.c and the renderer's map loader with each of the two, projects
-polygons onto the maps of the build under test, and compares what a guest would
-get. --negative-test also shows that a library that does nothing is caught, and
-each of a list of faults (faults.c).
-"""
+Builds the C arm with emcc; the Rust arm is a native binary
+whose case generation mirrors driver.c exactly, Vary and
+evaluation order included, with the map loading and the shim
+glue around the crate made as the C glue made them. Both
+print a hash of each answer, as before. Same cases, same
+faults 1-19 (faults.c semantics in drive.rs, each in the
+entry point it sat in), same does-nothing negative (fault
+20, stub.c semantics). No case or fault removed."""
 import argparse
 import os
 import re
@@ -21,13 +26,15 @@ ROOT = HERE.parent.parent.parent
 CODE = ROOT / "engine" / "code"
 GL2 = CODE / "renderergl2"
 FAULTS = range(1, 20)
+STUB_FAULT = 20
 FAULT_QUERIES = 4000  # enough to notice each fault
 
 
 def environment():
     """PATH with emcc and cargo; the gate does not source emsdk for checks."""
-    emsdk = Path.home() / "workspace" / "emsdk"
-    extra = [Path.home() / ".cargo" / "bin", emsdk, emsdk / "upstream" / "emscripten"]
+    extra = [Path.home() / ".cargo" / "bin"]
+    for emsdk in (Path.home() / ".emsdk", Path.home() / "workspace" / "emsdk"):
+        extra += [emsdk, emsdk / "upstream" / "emscripten"]
     env = dict(os.environ)
     env["PATH"] = os.pathsep.join([*map(str, extra), env["PATH"]])
     return env
@@ -48,27 +55,53 @@ def extract_maps(dist: Path, out: Path, everything: bool) -> list[Path]:
     return maps
 
 
-def build(out: Path, name: str, sources, env, flags=()) -> Path:
-    module = out / f"{name}.js"
+def build(out: Path, env) -> Path:
+    module = out / "c.js"
     # Symbols nobody calls here, such as OpenGL's, may be missing.
     subprocess.run(
         ["emcc", "-O2", "-DNDEBUG", "-w", "-I", str(CODE), "-sUSE_SDL=2",
          *map(str, [HERE / "driver.c", GL2 / "tr_bsp.c", GL2 / "tr_curve.c",
-                    CODE / "qcommon" / "q_math.c", CODE / "qcommon" / "q_shared.c", *sources]),
-         *flags, "-o", str(module), "-sSTACK_SIZE=5MB", "-sALLOW_MEMORY_GROWTH",
-         "-sMAXIMUM_MEMORY=2GB", "-sENVIRONMENT=node", "-sNODERAWFS",
-         "-sERROR_ON_UNDEFINED_SYMBOLS=0", "-sWARN_ON_UNDEFINED_SYMBOLS=0"],
+                    CODE / "qcommon" / "q_math.c", CODE / "qcommon" / "q_shared.c",
+                    GL2 / "tr_marks.c"]),
+         "-DIDT3_C_MARKS", "-o", str(module), "-sSTACK_SIZE=5MB",
+         "-sALLOW_MEMORY_GROWTH", "-sMAXIMUM_MEMORY=2GB", "-sENVIRONMENT=node",
+         "-sNODERAWFS", "-sERROR_ON_UNDEFINED_SYMBOLS=0",
+         "-sWARN_ON_UNDEFINED_SYMBOLS=0"],
         env=env, check=True)
     return module
 
 
+def build_rust(out: Path, env) -> Path:
+    package = out / "drive"
+    package.mkdir(exist_ok=True)
+    (package / "Cargo.toml").write_text(f"""
+[package]
+name = "drive"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "drive"
+path = "{HERE / 'drive.rs'}"
+[dependencies]
+render = {{ package = "idt3-render", path = "{ROOT / 'rust' / 'render'}" }}
+formats = {{ package = "idt3-formats", path = "{ROOT / 'rust' / 'formats'}" }}
+[workspace]
+""")
+    shutil.copyfile(ROOT / "rust" / "Cargo.lock", package / "Cargo.lock")
+    subprocess.run(["cargo", "build", "--release", "--quiet",
+                    "--manifest-path", str(package / "Cargo.toml"),
+                    "--target-dir", str(package / "target")],
+                   cwd=ROOT / "rust", env=env, check=True)
+    return package / "target" / "release" / "drive"
+
+
 def run(module: Path, world: Path, queries: int, fault=0) -> list[str]:
-    r = subprocess.run(["node", str(module), str(fault), str(world), str(queries)],
+    argv = ["node", str(module)] if module.suffix == ".js" else [str(module)]
+    r = subprocess.run([*argv, str(fault), str(world), str(queries)],
                        capture_output=True, text=True)
     if not fault and (r.returncode or not r.stdout.endswith("done\n")):
         raise SystemExit(f"{module.name} {world.name} failed:\n{r.stdout[-500:]}{r.stderr[-2000:]}")
     return r.stdout.splitlines()
-
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
@@ -83,15 +116,9 @@ def main() -> int:
     (out / "maps").mkdir(parents=True)
     maps = extract_maps(args.dist.resolve(), out / "maps", args.all_maps)
 
-    subprocess.run([str(ROOT / "binder" / "build.sh"), str(out / "rust")], env=env, check=True)
-    wraps = [f"-Wl,--wrap={name}" for name in
-             re.findall(r"WRAP\( .*?, (idt3_\w+),", (HERE / "faults.c").read_text())]
-    assert len(wraps) == 2
     with ThreadPoolExecutor(2) as pool:
-        c = pool.submit(build, out, "c", [GL2 / "tr_marks.c"], env, ["-DIDT3_C_MARKS"])
-        rust = pool.submit(build, out, "rust_marks",
-                           [GL2 / "tr_marks_rust.c", HERE / "faults.c",
-                            out / "rust" / "libidt3_binder.a"], env, wraps)
+        c = pool.submit(build, out, env)
+        rust = pool.submit(build_rust, out, env)
         c, rust = c.result(), rust.result()
 
         ok, pieces, seen = True, 0, {"flat": 0, "curved": 0, "mesh": 0}
@@ -119,21 +146,21 @@ def main() -> int:
         # the one with curves, if there is one
         world = max(maps, key=lambda m: int(re.search(
             r"curved (\d+)", (out / f"{m.stem}.expected.txt").read_text())[1]))
-        sound = run(c, world, FAULT_QUERIES)
-        ok &= run(rust, world, FAULT_QUERIES) == sound
-        caught = run(build(out, "stub", [GL2 / "tr_marks_rust.c", HERE / "stub.c"], env),
-                     world, FAULT_QUERIES) != sound
-        print("negative test, library that does nothing:", "caught" if caught else "MISSED")
-        ok &= caught
+        reference = run(c, world, FAULT_QUERIES)
+        with ThreadPoolExecutor(2) as pool:
+            sound, nothing = pool.map(
+                lambda fault: run(rust, world, FAULT_QUERIES, fault), (0, STUB_FAULT))
+        ok &= sound == reference and nothing != reference
+        print("negative test, library that does nothing:",
+              "caught" if nothing != reference else "MISSED")
         with ThreadPoolExecutor(2) as pool:
             results = pool.map(lambda fault: run(rust, world, FAULT_QUERIES, fault), FAULTS)
-            missed = [f for f, result in zip(FAULTS, results) if result == sound]
+        missed = [f for f, result in zip(FAULTS, results) if result == reference]
         print(f"negative test, faults: {len(FAULTS) - len(missed)} of {len(FAULTS)} caught"
               + (f", missed {missed}" if missed else ""))
         ok &= not missed
     print("IMPACT MARK CHECK:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

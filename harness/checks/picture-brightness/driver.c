@@ -1,12 +1,12 @@
 /* Picture brightness: the C tables, R_GammaCorrect, R_LightScaleTexture and R_SetColorMappings of
-   renderergl2/tr_image.c against the product's, which ask rust/render (idt3_rs_brightness_*).
-   check.py cuts them out of tr_image.c twice into brightness.inc (c_* with IDT3_C_BRIGHTNESS,
-   rust_* without).
+   renderergl2/tr_image.c, the C reference arm. check.py cuts them out of tr_image.c into
+   brightness.inc (c_* with IDT3_C_BRIGHTNESS); drive.rs mirrors this case generation and
+   answers from rust/render natively. Every line has to be equal.
 
    argv: fault, extra random settings. For each r_gamma/r_intensity setting (a fixed list with
-   out-of-range values, then random ones) both sides set their mappings; then the hardware ramp,
+   out-of-range values, then random ones) the mappings are set; then a hash of the hardware ramp,
    the picture pixels in all four cases (mipmapped or not, display gamma or not) and screenshot
-   gamma are compared bit for bit. */
+   gamma is printed. */
 #include "renderergl2/tr_local.h"
 
 trGlobals_t	tr;
@@ -49,43 +49,42 @@ static void Fill( byte *rgba, int salt ) {
 	}
 }
 
-static int	cases, differences;
+static int	cases;
 
-static void Differs( int same, const char *what, float g, float in ) {
-	cases++;
-	if ( !same && ++differences <= 10 ) {
-		printf( "%s differs at r_gamma %g r_intensity %g\n", what, g, in );
-	}
+static unsigned long long Hash( const unsigned char *bytes, int count ) {
+	unsigned long long h = 14695981039346656037ULL;
+	int i;
+	for ( i = 0; i < count; i++ ) h = ( h ^ bytes[i] ) * 1099511628211ULL;
+	return h;
 }
 
 static void Setting( float g, float in, int salt ) {
-	byte a[PIXELS * 4], b[PIXELS * 4], rampC[256];
+	byte a[PIXELS * 4];
 	int mip, dev;
+	unsigned gb, ib;
 
 	glConfig.deviceSupportsGamma = 1;
 	overBright.integer = 1; mapOverBright.integer = 2;
 	gammaVar.value = g; intensityVar.value = in;
 	c_R_SetColorMappings();
-	memcpy( rampC, ramp, 256 );
-	gammaVar.value = g; intensityVar.value = in;
-	rust_R_SetColorMappings();
-	Differs( !memcmp( rampC, ramp, 256 ), "hardware ramp", g, in );
+	memcpy( &gb, &gammaVar.value, 4 ); memcpy( &ib, &intensityVar.value, 4 );
+	printf( "%d %08x %08x %016llx", salt, gb, ib, Hash( ramp, 256 ) );
+	cases++;
 
 	for ( dev = 0; dev < 2; dev++ ) {
 		glConfig.deviceSupportsGamma = dev;
 		for ( mip = 0; mip < 2; mip++ ) {
-			Fill( a, salt ); Fill( b, salt );
+			Fill( a, salt );
 			c_R_LightScaleTexture( a, 16, PIXELS / 16, !mip );
-			rust_R_LightScaleTexture( b, 16, PIXELS / 16, !mip );
-			Differs( !memcmp( a, b, sizeof( a ) ), mip ? ( dev ? "mipmapped picture, display gamma" : "mipmapped picture" )
-				: ( dev ? "picture, display gamma" : "picture" ), g, in );
+			printf( " %016llx", Hash( a, sizeof( a ) ) );
+			cases++;
 		}
 	}
 
-	Fill( a, salt ); Fill( b, salt );
+	Fill( a, salt );
 	c_R_GammaCorrect( a + 1, sizeof( a ) - 2 );
-	rust_R_GammaCorrect( b + 1, sizeof( b ) - 2 );
-	Differs( !memcmp( a, b, sizeof( a ) ), "screenshot", g, in );
+	printf( " %016llx\n", Hash( a, sizeof( a ) ) );
+	cases++;
 }
 
 int main( int argc, char **argv ) {
@@ -104,8 +103,8 @@ int main( int argc, char **argv ) {
 	for ( i = 0; i < extra; i++ )
 		Setting( 0.4f + 2.7f * rand() / RAND_MAX, 0.8f + 3.0f * rand() / RAND_MAX, salt++ );
 
-	printf( "%d cases, %d differences\n", cases, differences );
-	printf( "settings: %d\n", ramps / 2 );
+	printf( "%d cases\n", cases );
+	printf( "settings: %d\n", ramps );
 	printf( "done\n" );
 	return 0;
 }

@@ -1,9 +1,12 @@
-/* Triangle surface frames: the C R_CalcTexDirs and R_CalcTangentSpace of renderergl2/tr_main.c
-   against the product's, which ask rust/render (idt3_rs_picture_axes, idt3_rs_vertex_frame).
-   check.py cuts both texts out of tr_main.c into tangent.inc (renamed c_* and rust_*).
-   Results are compared bit for bit (all not-a-numbers count as equal).
+/* Triangle surface frames: the C R_CalcTexDirs and R_CalcTangentSpace
+   of renderergl2/tr_main.c, cut out by check.py into tangent.inc
+   (renamed c_*). This arm prints one line per case; drive.rs prints
+   the same lines from rust/render, and check.py compares them.
+   Results print bit for bit, with every not-a-number as one token;
+   a bitangent nobody asked for prints its marker.
 
-   argv: fault cases. Prints differences, what was seen, and "done". */
+   argv: fault cases (the fault is the Rust arm's; ignored here).
+   Prints what was seen, and "done". */
 #include "qcommon/q_shared.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,14 +27,11 @@ static float odd( void ) {
 	return v[ next32() % 9 ];
 }
 
-static int same( const float *a, const float *b, int n ) {
-	int i;
-	for ( i = 0; i < n; i++ ) {
-		unsigned x, y;
-		memcpy( &x, a + i, 4 ); memcpy( &y, b + i, 4 );
-		if ( x != y && !( a[i] != a[i] && b[i] != b[i] ) ) return 0;
-	}
-	return 1;
+static void printFloat( float v ) {
+	unsigned bits;
+	memcpy( &bits, &v, sizeof( bits ) );
+	if ( v != v ) printf( " nan" );
+	else printf( " %08x", bits );
 }
 
 static void maybeOdd( float *v, int n ) {
@@ -40,7 +40,7 @@ static void maybeOdd( float *v, int n ) {
 
 int main( int argc, char **argv ) {
 	int cases = argc > 2 ? atoi( argv[2] ) : 200000;
-	int c, i, differences = 0, noArea = 0, mirrored = 0, unmirrored = 0, noTangent = 0, notNumber = 0, nobitangent = 0;
+	int c, i, noArea = 0, mirrored = 0, unmirrored = 0, noTangent = 0, notNumber = 0, nobitangent = 0;
 
 	hostFault = argc > 1 ? atoi( argv[1] ) : 0;
 
@@ -48,9 +48,8 @@ int main( int argc, char **argv ) {
 		unsigned k = next32();
 		vec3_t v[3], sdir[2], tdir[2], normal;
 		vec2_t w[3];
-		vec3_t tan[2], bi[2];
-		float h[2];
-		int ok;
+		vec3_t tan, bi;
+		float h;
 
 		for ( i = 0; i < 3; i++ ) {
 			v[i][0] = range( -2000, 2000 ); v[i][1] = range( -2000, 2000 ); v[i][2] = range( -2000, 2000 );
@@ -66,11 +65,6 @@ int main( int argc, char **argv ) {
 		}
 		memset( sdir, 0, sizeof( sdir ) ); memset( tdir, 0, sizeof( tdir ) );
 		c_CalcTexDirs( sdir[0], tdir[0], v[0], v[1], v[2], w[0], w[1], w[2] );
-		rust_CalcTexDirs( sdir[1], tdir[1], v[0], v[1], v[2], w[0], w[1], w[2] );
-		ok = same( sdir[0], sdir[1], 3 ) && same( tdir[0], tdir[1], 3 );
-		if ( !ok ) {
-			if ( ++differences <= 10 ) printf( "case %d: texture directions differ\n", c );
-		}
 		if ( sdir[0][0] == 0 && sdir[0][1] == 0 && sdir[0][2] == 0 ) noArea++;
 		if ( sdir[0][0] != sdir[0][0] ) notNumber++;
 
@@ -84,20 +78,22 @@ int main( int argc, char **argv ) {
 		maybeOdd( normal, 3 ); maybeOdd( sdir[1], 3 ); maybeOdd( tdir[1], 3 );
 		memset( tan, 0x55, sizeof( tan ) ); memset( bi, 0x55, sizeof( bi ) );
 		if ( ( k >> 8 ) % 4 == 0 ) {	// no bitangent wanted
-			h[0] = c_CalcTangentSpace( tan[0], NULL, normal, sdir[1], tdir[1] );
-			h[1] = rust_CalcTangentSpace( tan[1], NULL, normal, sdir[1], tdir[1] );
-			ok = same( tan[0], tan[1], 3 ) && same( h, h + 1, 1 );
+			h = c_CalcTangentSpace( tan, NULL, normal, sdir[1], tdir[1] );
 			nobitangent++;
 		} else {
-			h[0] = c_CalcTangentSpace( tan[0], bi[0], normal, sdir[1], tdir[1] );
-			h[1] = rust_CalcTangentSpace( tan[1], bi[1], normal, sdir[1], tdir[1] );
-			ok = same( tan[0], tan[1], 3 ) && same( bi[0], bi[1], 3 ) && same( h, h + 1, 1 );
+			h = c_CalcTangentSpace( tan, bi, normal, sdir[1], tdir[1] );
 		}
-		if ( !ok && ++differences <= 10 ) printf( "case %d: frame differs\n", c );
-		if ( h[0] < 0 ) mirrored++; else unmirrored++;
-		if ( tan[0][0] == 0 && tan[0][1] == 0 && tan[0][2] == 0 ) noTangent++;
+		if ( h < 0 ) mirrored++; else unmirrored++;
+		if ( tan[0] == 0 && tan[1] == 0 && tan[2] == 0 ) noTangent++;
+
+		printf( "%d", c );
+		for ( i = 0; i < 3; i++ ) printFloat( sdir[0][i] );
+		for ( i = 0; i < 3; i++ ) printFloat( tdir[0][i] );
+		for ( i = 0; i < 3; i++ ) printFloat( tan[i] );
+		for ( i = 0; i < 3; i++ ) printFloat( bi[i] );
+		printFloat( h );
+		printf( "\n" );
 	}
-	printf( "%d cases, %d differences\n", cases, differences );
 	printf( "seen: no area, mirrored, not mirrored, no tangent, not a number, no bitangent: %d %d %d %d %d %d\n",
 		noArea, mirrored, unmirrored, noTangent, notNumber, nobitangent );
 	printf( "done\n" );

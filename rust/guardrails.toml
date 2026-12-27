@@ -116,6 +116,22 @@ path = "harness/checks/collision/shim"
 deps = ["collision", "formats", "vfs"]
 unsafe = true
 
+# E5 check re-roots: same check-only shim shape as above.
+[crate.world-visibility-shim]
+path = "harness/checks/world-visibility/shim"
+deps = ["render"]
+unsafe = true
+
+[crate.qvm-runtime-shim]
+path = "harness/checks/qvm-runtime/shim"
+deps = ["abi", "qvm"]
+unsafe = true
+
+[crate.sound-shim]
+path = "harness/checks/sound/shim"
+deps = ["audio", "formats"]
+unsafe = true
+
 # Botlib campaign M1 headless match runner, never shipped:
 # same host-link shape as bot-dry-run, driving the product
 # frame path; nothing may depend on it. The bots edge is the

@@ -1,0 +1,23 @@
+[package]
+name = "idt3-world-visibility-shim"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+description = "Check-only domain shim for harness/checks/world-visibility; never shipped"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+render = { package = "idt3-render", path = "../../../../rust/render" }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+lto = "fat"
+codegen-units = 1
+
+[workspace]

@@ -1,7 +1,7 @@
 /*
  * The checksum a map is known by (Com_BlockChecksum, qcommon/md4.c), which CM_LoadMap
- * reports and servers compare. Linked once with md4.c and once with the product's
- * (RUST: idt3_rs_block_checksum, rust/vfs); every line has to be equal.
+ * reports and servers compare. This is the C reference arm; drive.rs mirrors its
+ * case generation and answers from rust/vfs natively. Every line has to be equal.
  *
  * usage: driver FAULT CASES [map.bsp ...]
  */
@@ -12,12 +12,7 @@
 #include "qcommon/q_shared.h"
 #include "qcommon/qcommon.h"
 
-#ifdef RUST
-unsigned idt3_rs_block_checksum( const void *data, int length );
-#define CHECKSUM idt3_rs_block_checksum
-#else
 #define CHECKSUM Com_BlockChecksum
-#endif
 
 int hostFault;
 

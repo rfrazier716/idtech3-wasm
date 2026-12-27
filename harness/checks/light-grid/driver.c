@@ -1,13 +1,13 @@
-/*
- * Asks the renderer for the light at many points and prints one line for each:
- * a hash of every value that comes back. Linked once with the C code of
- * tr_light.c (IDT3_C_LIGHTING) and once with the Rust one; the lines have to be
- * equal.
- *
- * usage: driver FAULT QUERIES MAP...
- * Each map is loaded by the renderer's own RE_LoadWorldMap. Generated grids
- * follow, which go through its R_LoadLightGrid.
- */
+/* Light grid, C arm: the C light code of renderergl2/tr_light.c
+   (IDT3_C_LIGHTING), asked for the light at many points. The
+   Rust arm is drive.rs, calling rust/render natively with the
+   same case generation.
+
+   argv: fault queries map... (fault is for the Rust arm; the
+   C arm ignores it). Each map is loaded by the renderer's own
+   RE_LoadWorldMap. Generated grids follow, which go through
+   its R_LoadLightGrid. Prints one line for each question: a
+   hash of every value that comes back. Then "done". */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

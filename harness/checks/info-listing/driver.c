@@ -1,12 +1,14 @@
 /*
- * Info listing: what the console prints when an info string is listed for the
- * operator (Info_Print, behind serverinfo, systeminfo, dumpuser and clientinfo).
- * Built once around the reference body (the IDT3_C_INFOPRINT body of common.c)
- * and once around the product's, which asks rust/netcode through
- * idt3_rs_info_line. check.py extracts both bodies; IMPL names the one to
- * include. Every printed byte has to be equal.
+ * Info listing, C arm: what the console prints when an info string is
+ * listed for the operator (Info_Print, behind serverinfo, systeminfo,
+ * dumpuser and clientinfo). Built around the reference body (the
+ * IDT3_C_INFOPRINT body of common.c); check.py extracts it and IMPL
+ * names the file to include. The Rust arm is drive.rs, calling
+ * rust/netcode natively with the same case generation. Every printed
+ * byte has to be equal.
  *
- * usage: driver FAULT CASES
+ * usage: driver FAULT CASES (fault is for the Rust arm; the C arm
+ * ignores it)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,14 +23,21 @@
 
 int hostFault;
 
-/* common.c's Com_Printf formats into a MAXPRINTMSG buffer, so each call is cut there. */
+/* common.c's Com_Printf formats into a MAXPRINTMSG buffer, so each call is cut there.
+   High bytes print as \xNN escapes (keys and values hold no backslash, so the
+   encoding is one to one): node would otherwise mangle them in the C arm's
+   stdout, and the native Rust arm prints the same escapes. */
 static void Com_Printf( const char *fmt, ... ) {
 	char msg[MAXPRINTMSG];
+	const unsigned char *o;
 	va_list ap;
 	va_start( ap, fmt );
 	vsnprintf( msg, sizeof( msg ), fmt, ap );
 	va_end( ap );
-	fputs( msg, stdout );
+	for ( o = (const unsigned char *)msg; *o; o++ ) {
+		if ( *o >= 0x80 ) printf( "\\x%02x", *o );
+		else putchar( *o );
+	}
 }
 
 #include IMPL

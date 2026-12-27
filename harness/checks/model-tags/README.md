@@ -4,11 +4,18 @@ Fix-plan 6.4. A model file says where other models are attached to it (tags:
 the head on the torso, the weapon in the hand) and how large it is. Guests ask
 for both: `CG_R_LERPTAG`, `CG_R_MODELBOUNDS`, and the same for the ui.
 
-Builds two programs from the same `driver.c`: one with the C code in
-`tr_model.c` (`IDT3_C_TAGS`), one with what the product links
-(`tr_model_rust.c` and the Rust library). Both are Wasm, run in node, and load
-models with the renderer's own `RE_RegisterModel`. They ask the same questions
-and print a hash of each answer. The lines must be equal. There is no tolerance.
+`check.py` builds the C arm with emcc (`driver.c` with the C code of
+`tr_model.c`, `IDT3_C_TAGS`, as the reference) and the Rust arm with cargo:
+`drive.rs` calls `render::Rig` in `rust/render` natively (E5 re-root), with
+`formats::model::Model` opening the file. The registry,
+loaders and shim glue around the crate (`RE_RegisterModel`, the MD3 and MDR
+loaders, `R_PlaceOfTag`, `R_SizeOfModel`, and the answers for brush models
+and hand-built IQM models) are made in `drive.rs` as the C glue made them,
+warnings included. Case generation in `drive.rs` mirrors `driver.c` exactly,
+including the rows `VectorClear(axis[Random(3)])` clears: the macro writes
+its argument three times, in component order 2, 1, 0. Both arms ask the same
+questions and print a hash of each answer, as before. The lines must be
+equal. There is no tolerance.
 
 ```sh
 .venv/bin/python harness/checks/model-tags/check.py --negative-test
@@ -27,12 +34,13 @@ the harness pack. Nothing from them is committed.
 
 ## Negative test
 
-`--negative-test` shows that the comparison has teeth:
+`--negative-test` shows that the comparison has teeth, against a fresh C run:
 
-- `stub.c`, a library that does nothing, has to be noticed.
-- `faults.c` sits between the C shim and the Rust library and spoils one thing
-  at a time (17 faults: the tags of the model before, names in any case, rows
-  for columns, one number off by its last bit). Each has to be caught.
+- A library that does nothing (fault 18, `stub.c` semantics in `drive.rs`)
+  has to be noticed.
+- 17 faults (`faults.c` semantics in `drive.rs`, each in the entry point it
+  sat in: the tags of the model before, names in any case, rows for columns,
+  one number off by its last bit). Each has to be caught.
 
 ## Where Rust differs on purpose
 
