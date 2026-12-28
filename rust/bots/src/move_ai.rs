@@ -551,13 +551,10 @@ pub trait MoveWorld: MovementWorld {
 // Small vector helpers (q_math.c / l_utils.h semantics)
 // ---------------------------------------------------------------------------
 
-/// Deterministic `sqrt` for `no_std`, clamping non-positive inputs to 0.
+/// Deterministic `f32` Newton `sqrt` through the shared math
+/// crate, preserving the exact bot trajectory rounding.
 fn sqrt(value: f32) -> f32 {
-    if value <= 0.0 {
-        0.0
-    } else {
-        math::sqrt_f32(value)
-    }
+    math::sqrt_f32_newton(value)
 }
 
 fn dot(a: Vec3, b: Vec3) -> f32 {
@@ -594,9 +591,10 @@ fn normalize2(v: Vec3) -> Vec3 {
     out
 }
 
-/// `atan2` in radians through the shared deterministic math crate.
+/// `atan2` in radians through the shared deterministic math crate,
+/// preserving exact `f32` bot aim/angle rounding.
 fn atan2(y: f32, x: f32) -> f32 {
-    math::atan2_f64(f64::from(y), f64::from(x)) as f32
+    math::atan2_f32(y, x)
 }
 
 /// `Vector2Angles` / `vectoangles` (q_math.c:376-413): direction to
@@ -3420,6 +3418,113 @@ mod tests {
         assert_eq!(reachability_time(&r(TRAVEL_ELEVATOR)), 10);
         assert_eq!(reachability_time(&r(TRAVEL_GRAPPLEHOOK)), 8);
         assert_eq!(reachability_time(&r(TRAVEL_INVALID)), 8);
+    }
+
+    #[test]
+    fn move_ai_math_bit_matches_pre_unification_formulas() {
+        fn ref_sqrt(value: f32) -> f32 {
+            if value <= 0.0 {
+                return 0.0;
+            }
+            let mut guess = f32::from_bits((value.to_bits() >> 1) + 0x1fc0_0000);
+            for _ in 0..6 {
+                guess = 0.5 * (guess + value / guess);
+            }
+            guess
+        }
+        fn ref_atan_series(x: f32) -> f32 {
+            let x2 = x * x;
+            x * (1.0
+                + x2 * (-1.0 / 3.0
+                    + x2 * (0.2
+                        + x2 * (-1.0 / 7.0
+                            + x2 * (1.0 / 9.0 + x2 * (-1.0 / 11.0 + x2 * (1.0 / 13.0)))))))
+        }
+        fn ref_atan(x: f32) -> f32 {
+            if x > 1.0 {
+                return core::f32::consts::FRAC_PI_2 - ref_atan(1.0 / x);
+            }
+            if x < -1.0 {
+                return -core::f32::consts::FRAC_PI_2 - ref_atan(1.0 / x);
+            }
+            if x > 0.41421357 {
+                return core::f32::consts::FRAC_PI_4 + ref_atan_series((x - 1.0) / (x + 1.0));
+            }
+            if x < -0.41421357 {
+                return -core::f32::consts::FRAC_PI_4 + ref_atan_series((x + 1.0) / (1.0 - x));
+            }
+            ref_atan_series(x)
+        }
+        fn ref_atan2(y: f32, x: f32) -> f32 {
+            if x > 0.0 {
+                ref_atan(y / x)
+            } else if x < 0.0 {
+                if y >= 0.0 {
+                    ref_atan(y / x) + core::f32::consts::PI
+                } else {
+                    ref_atan(y / x) - core::f32::consts::PI
+                }
+            } else if y > 0.0 {
+                core::f32::consts::FRAC_PI_2
+            } else if y < 0.0 {
+                -core::f32::consts::FRAC_PI_2
+            } else {
+                0.0
+            }
+        }
+        fn ref_vector2angles(v: Vec3) -> Vec3 {
+            let (yaw, pitch);
+            if v[1] == 0.0 && v[0] == 0.0 {
+                yaw = 0.0;
+                pitch = if v[2] > 0.0 { 90.0 } else { 270.0 };
+            } else {
+                let mut y = if v[0] != 0.0 {
+                    ref_atan2(v[1], v[0]) * 180.0 / core::f32::consts::PI
+                } else if v[1] > 0.0 {
+                    90.0
+                } else {
+                    270.0
+                };
+                if y < 0.0 {
+                    y += 360.0;
+                }
+                yaw = y;
+                let forward = ref_sqrt(v[0] * v[0] + v[1] * v[1]);
+                let mut p = ref_atan2(v[2], forward) * 180.0 / core::f32::consts::PI;
+                if p < 0.0 {
+                    p += 360.0;
+                }
+                pitch = p;
+            }
+            [-pitch, yaw, 0.0]
+        }
+
+        let vals = [-320.5f32, -41.25, -1.7, -0.35, 0.0, 0.35, 1.7, 41.25, 320.5];
+        for &x in &vals {
+            for &y in &vals {
+                for &z in &vals {
+                    let v = [x, y, z];
+                    let got = vector2angles(v);
+                    let want = ref_vector2angles(v);
+                    for axis in 0..3 {
+                        assert_eq!(
+                            got[axis].to_bits(),
+                            want[axis].to_bits(),
+                            "vector2angles({v:?})[{axis}]"
+                        );
+                    }
+                    let mut nv = v;
+                    let len = normalize(&mut nv);
+                    let sq = dot(v, v);
+                    let want_len = if sq != 0.0 {
+                        sq * (1.0 / ref_sqrt(sq))
+                    } else {
+                        0.0
+                    };
+                    assert_eq!(len.to_bits(), want_len.to_bits(), "normalize({v:?})");
+                }
+            }
+        }
     }
 
     #[test]
