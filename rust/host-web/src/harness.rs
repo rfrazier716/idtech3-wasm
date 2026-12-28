@@ -17,10 +17,16 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use runtime::server_host::{GuestAccess, HarnessTick, Trap};
+use runtime::ClientCore;
+use runtime::bots::dispatch::BotDispatch;
+use runtime::client_host::{CgameCall, UiCall};
+use runtime::server_host::{GameCall, GuestAccess, HarnessTick, Trap};
 
-pub const NS_CLIENT: i32 = 0;
-pub const NS_SERVER: i32 = 1;
+use crate::instrument::{Drained, FileChunk, Guest, Instrument};
+use crate::settings::Settings;
+use crate::transcript::VmKind;
+
+pub use crate::instrument::{NS_CLIENT, NS_SERVER};
 
 const SNAP_TICKS: i32 = 20;
 const MAX_HANDLES: i32 = 65;
@@ -1164,10 +1170,6 @@ pub struct DemoEntity {
     pub event: i32,
 }
 
-/// Shared harness state: one observer set, cloned into
-/// composition, guest services, and the server engine.
-pub type SharedHarness = alloc::rc::Rc<core::cell::RefCell<Harness>>;
-
 #[derive(Default)]
 pub struct Harness {
     pub match_ledger: MatchLedger,
@@ -1185,13 +1187,6 @@ pub struct Harness {
     pub vclock_step: i32,
     /// Transcript recorder (vm_transcript.c port).
     pub transcript: crate::transcript::Transcript,
-    /// Startup cvars composition latches before first
-    /// guest load, in set order. Values stay strings so
-    /// presence (harness_vclock) is distinct from zero.
-    pub cvars: alloc::collections::BTreeMap<String, String>,
-    pub cvar_order: Vec<(String, String)>,
-    pub configured: bool,
-    pub fatal: Option<String>,
     pub cgame_depth: usize,
     pub ui_depth: usize,
     pub demo_server_time: i32,
@@ -1199,9 +1194,445 @@ pub struct Harness {
     pub transcript_file_written: usize,
 }
 
-impl Harness {
-    pub fn shared() -> SharedHarness {
-        alloc::rc::Rc::new(core::cell::RefCell::new(Harness::default()))
+fn vm_kind(guest: Guest) -> VmKind {
+    match guest {
+        Guest::Game => VmKind::Game,
+        Guest::Cgame => VmKind::Cgame,
+        Guest::Ui => VmKind::Ui,
+    }
+}
+
+fn trap_args(trap: &Trap) -> [i32; 16] {
+    let mut args = [0i32; 16];
+    args[0] = trap.number;
+    args[1..].copy_from_slice(&trap.args);
+    args
+}
+
+impl Instrument for Harness {
+    const ON: bool = true;
+
+    fn setting(&mut self, name: &str, value: &str) {
+        if name == "harness_ledger" {
+            self.demo.set_on(value != "0");
+        }
+    }
+
+    fn configure(&mut self, settings: &Settings) {
+        let seed: i32 = settings.parse("harness_seed").unwrap_or(0);
+        let fixed: i32 = settings.parse("fixedtime").unwrap_or(0);
+        let transcript_step: i32 = settings.parse("harness_transcript_vclock").unwrap_or(0);
+        // Presence, not value, selects harness_vclock: a set
+        // "0" turns the clock off even with a seed.
+        let step = if settings.contains("harness_vclock") {
+            settings.parse("harness_vclock").unwrap_or(0)
+        } else if transcript_step > 0 {
+            transcript_step
+        } else if seed != 0 {
+            if fixed > 0 { fixed } else { 50 }
+        } else {
+            0
+        };
+        self.vclock_step = step;
+        self.vclock_active = step > 0;
+        self.vclock_ms = if settings.contains("harness_seed") {
+            1000 + seed.rem_euclid(60000)
+        } else {
+            1000
+        };
+        self.transcript.vclock_step = step;
+        let target = settings.get("harness_transcript").unwrap_or_default();
+        let out = settings.get("harness_transcript_out").unwrap_or_default();
+        let debug = settings.flag("harness_transcript_debug").unwrap_or(false);
+        let fault_trap: i32 = settings
+            .parse("harness_transcript_fault_trap")
+            .unwrap_or(-1);
+        self.transcript.configure(target, out, debug, fault_trap);
+        if let Some(on) = settings.flag("harness_ledger") {
+            self.demo.set_on(on);
+        }
+    }
+
+    fn configure_match(&mut self, settings: &Settings) {
+        if self.match_ledger.checked {
+            return;
+        }
+        let seed: i32 = settings.parse("harness_seed").unwrap_or(0);
+        let ticks: i32 = settings.parse("harness_match").unwrap_or(0);
+        let fault = settings.get("harness_match_fault").unwrap_or_default();
+        let fault_tick: i32 = settings.parse("harness_match_fault_tick").unwrap_or(0);
+        let out = settings.get("harness_match_out").unwrap_or_default();
+        self.match_ledger
+            .configure(seed, ticks, fault, fault_tick, out);
+    }
+
+    fn configure_net(&mut self, settings: &Settings, real_now_ms: u32) -> Option<String> {
+        if self.net.checked {
+            return None;
+        }
+        let spec = settings.get("harness_net").unwrap_or_default();
+        let ticks = self.match_ledger.ticks;
+        let active = self.vclock_active;
+        // Clock fault wall seed: C reads gettimeofday in
+        // Configure, not the engine rand stream. Drawing
+        // host rand here shifted every later seeded leg in
+        // ordinary matches with no harness_net schedule.
+        let clock_seed =
+            (real_now_ms / 1000).wrapping_mul(1_000_000) ^ ((real_now_ms % 1000) * 1000);
+        self.net
+            .configure(spec, ticks, clock_seed, active)
+            .err()
+            .map(|e| format!("ERROR: {e}"))
+    }
+
+    fn clock_active(&self) -> bool {
+        self.vclock_active
+    }
+
+    fn clock(&mut self, advance: bool) -> Option<i32> {
+        if !self.vclock_active {
+            return None;
+        }
+        if advance {
+            self.vclock_ms = self.vclock_ms.wrapping_add(self.vclock_step);
+        }
+        Some(self.vclock_ms)
+    }
+
+    fn loopback_send(&mut self, settings: &Settings, sock: i32, packet: &[u8], now: i32) -> bool {
+        if !self.match_ledger.packet(sock, packet) {
+            return false;
+        }
+        let tick = self.match_ledger.tick;
+        let net_off = settings.flag("harness_net_off").unwrap_or(false);
+        let step = if self.vclock_step > 0 {
+            self.vclock_step
+        } else {
+            50
+        };
+        let held = self.net.send(
+            &mut self.match_ledger.out,
+            tick,
+            sock,
+            packet,
+            net_off,
+            now,
+            step,
+        );
+        !held
+    }
+
+    fn loopback_due(&mut self, sock: i32, now: i32) -> Option<Vec<u8>> {
+        self.net.receive_one(sock, now).map(|held| held.data)
+    }
+
+    fn rewinds_held_sequence(&self) -> bool {
+        self.net.fault() == NetFault::Old
+    }
+
+    fn observe_client(&mut self, core: &ClientCore) {
+        // connstate_t: uninitialized 0, disconnected 1,
+        // authorizing 2, connecting 3, challenging 4,
+        // connected 5, loading 6, primed 7, active 8,
+        // cinematic 9 (q_shared.h).
+        let state = match core.state {
+            runtime::client::SessionState::Disconnected => 1,
+            runtime::client::SessionState::Connecting => 3,
+            runtime::client::SessionState::Challenging => 4,
+            runtime::client::SessionState::Connected => 5,
+            runtime::client::SessionState::Loading => 6,
+            runtime::client::SessionState::Primed => 7,
+            runtime::client::SessionState::Active => 8,
+            runtime::client::SessionState::Demo => 9,
+        };
+        let mut entities_hash = 0u64;
+        for e in &core.snap.entities {
+            for w in e {
+                entities_hash = harness_hash(entities_hash, &w.as_i32().to_le_bytes());
+            }
+        }
+        let mut strings_hash = 0u64;
+        if core.state == runtime::client::SessionState::Active && core.snap.summary.valid {
+            for i in 0..1024 {
+                if let Some(cs) = core.configstrings.get(i) {
+                    strings_hash = harness_hash(strings_hash, cs);
+                }
+                strings_hash = harness_hash(strings_hash, &[0]);
+            }
+        }
+        let p = &core.snap.player;
+        let word = |i: usize| p[i].as_i32();
+        let float = |i: usize| p[i].as_f32();
+        let row = |base: usize| {
+            let mut r = [0i32; 16];
+            for (j, v) in r.iter_mut().enumerate() {
+                *v = word(base + j);
+            }
+            r
+        };
+        self.client_net = Some(ClientNetState {
+            state,
+            incoming_seq: core.incoming.sequence,
+            server_cmd_seq: core.server_command_sequence,
+            reliable_seq: core.reliable_sequence,
+            reliable_ack: core.reliable_acknowledge,
+            snap_valid: core.snap.summary.valid,
+            snap_time: core.snap.summary.server_time_ms,
+            snap_number: core.snap.summary.message_num,
+            num_entities: core.snap.entities.len() as i32,
+            entities_hash,
+            strings_hash,
+            ps_origin: [float(5), float(6), float(7)],
+            ps_velocity: [float(8), float(9), float(10)],
+            ps_angles: [float(38), float(39), float(40)],
+            ps_command_time: word(0),
+            ps_pm_type: word(1),
+            ps_ground: word(17),
+            ps_weapon: word(36),
+            ps_viewheight: word(41),
+            ps_stats: row(46),
+            ps_persistant: row(62),
+            ps_ammo: row(94),
+            ps_powerups: row(78),
+        });
+        self.demo_server_time = core.server_time_ms;
+    }
+
+    fn demo_snapshot(&mut self, core: &ClientCore, first: bool) -> Option<u32> {
+        if first {
+            self.demo.reset_frame();
+        }
+        if !self.demo.on {
+            return None;
+        }
+        self.demo.frame += 1;
+        let frame = self.demo.frame;
+        if frame == 0 || frame % 30 != 0 {
+            return None;
+        }
+        let p = &core.snap.player;
+        let w = |i: usize| p[i].as_i32();
+        let f = |i: usize| p[i].as_f32();
+        let snap = DemoSnap {
+            snap_time: core.snap.summary.server_time_ms,
+            client_num: w(35),
+            origin: [f(5), f(6), f(7)],
+            velocity: [f(8), f(9), f(10)],
+            viewangles: [f(38), f(39), f(40)],
+            health: w(46),
+            armor: w(49),
+            weapon: w(36),
+            team: w(65),
+            score: w(62),
+            pm_type: w(1),
+            entities: core
+                .snap
+                .entities
+                .iter()
+                .map(|e| DemoEntity {
+                    id: e[0].as_i32(),
+                    e_type: e[1].as_i32(),
+                    client_num: e[42].as_i32(),
+                    origin: [e[23].as_f32(), e[24].as_f32(), e[25].as_f32()],
+                    traj_base: [e[6].as_f32(), e[7].as_f32(), e[8].as_f32()],
+                    traj_delta: [e[9].as_f32(), e[10].as_f32(), e[11].as_f32()],
+                    tr_type: e[3].as_i32(),
+                    weapon: e[48].as_i32(),
+                    model_index: e[40].as_i32(),
+                    event: e[45].as_i32(),
+                })
+                .collect(),
+        };
+        self.demo.state_sample(core.server_time_ms, &snap);
+        Some(frame as u32)
+    }
+
+    fn drain(&mut self, out: &mut Drained) {
+        // Buffer ledger output: an OPFS append per frame
+        // paces the whole match in the browser. Flush at
+        // 256 KiB or when DONE is queued, in request order
+        // before the DONE line.
+        let match_done = self
+            .match_ledger
+            .console
+            .iter()
+            .any(|l| l.contains("HARNESS_MATCH_DONE") || l.contains("HARNESS_MATCH_FAULT"));
+        let transcript_done = self
+            .transcript
+            .console
+            .iter()
+            .any(|l| l.contains("HARNESS_TRANSCRIPT_DONE"));
+        let pending = self.match_ledger.out.len() - self.match_file_written;
+        if pending > 0 && (match_done || pending >= 262144) {
+            let start = self.match_file_written;
+            out.files.push(FileChunk {
+                path: self.match_ledger.out_path.clone(),
+                text: String::from(&self.match_ledger.out[start..]),
+                first: start == 0,
+            });
+            self.match_file_written = self.match_ledger.out.len();
+        }
+        let pending = self.transcript.out.len() - self.transcript_file_written;
+        if pending > 0 && (transcript_done || pending >= 262144) {
+            let start = self.transcript_file_written;
+            out.files.push(FileChunk {
+                path: self.transcript.out_path.clone(),
+                text: String::from(&self.transcript.out[start..]),
+                first: start == 0,
+            });
+            self.transcript_file_written = self.transcript.out.len();
+        }
+        out.lines.append(&mut self.demo.lines);
+        out.lines.append(&mut self.match_ledger.console);
+        out.lines.append(&mut self.transcript.console);
+    }
+
+    fn flush_transcript(&mut self) {
+        self.transcript.flush();
+    }
+
+    fn guest_load(
+        &mut self,
+        guest: Guest,
+        memory: &[u8],
+        restart: bool,
+        code_len: i32,
+        stack: i32,
+    ) {
+        self.transcript
+            .on_load(vm_kind(guest), memory, restart, code_len, stack);
+    }
+
+    fn guest_free(&mut self, guest: Guest) {
+        self.transcript.on_free(vm_kind(guest));
+    }
+
+    fn ui_call(&mut self, after: bool, call: UiCall, memory: &[u8], value: i32) {
+        if after {
+            self.ui_depth = self.ui_depth.saturating_sub(1);
+            self.transcript
+                .after_call(VmKind::Ui, value, self.ui_depth, memory);
+        } else {
+            let (id, args, arity) = call.export();
+            self.transcript
+                .before_call(VmKind::Ui, id, &args[..arity], self.ui_depth, memory);
+            self.ui_depth += 1;
+        }
+    }
+
+    fn cgame_call(&mut self, after: bool, call: CgameCall, memory: &[u8], value: i32) {
+        if after {
+            self.cgame_depth = self.cgame_depth.saturating_sub(1);
+            self.transcript
+                .after_call(VmKind::Cgame, value, self.cgame_depth, memory);
+            self.cgame_memory_hash = hash_guest(memory);
+            self.cgame_memory_valid = true;
+        } else {
+            let (id, args, arity) = call.export();
+            self.transcript.before_call(
+                VmKind::Cgame,
+                id,
+                &args[..arity],
+                self.cgame_depth,
+                memory,
+            );
+            self.cgame_depth += 1;
+        }
+    }
+
+    fn game_call(&mut self, after: bool, call: GameCall, depth: usize, memory: &[u8], value: i32) {
+        let depth = depth.saturating_sub(1);
+        if after {
+            self.transcript
+                .after_call(VmKind::Game, value, depth, memory);
+        } else {
+            let (id, args, arity) = call.export();
+            self.transcript
+                .before_call(VmKind::Game, id, &args[..arity], depth, memory);
+        }
+    }
+
+    fn trap(&mut self, guest: Guest, trap: &Trap, memory: &[u8]) {
+        self.transcript
+            .before_trap(vm_kind(guest), trap.number, &trap_args(trap), memory);
+    }
+
+    fn trap_answered(&mut self, guest: Guest, _trap: &Trap, memory: &[u8], value: i32) {
+        self.transcript.after_trap(vm_kind(guest), value, memory);
+    }
+
+    fn cgame_trap_answered(&mut self, trap: &Trap, guest: &dyn GuestAccess, value: i32) {
+        let demo_time = self.demo_server_time;
+        match trap.number {
+            34 => {
+                let name = String::from_utf8_lossy(&guest.string(trap.arg(1) as u32)).into_owned();
+                self.demo.register_sound(value, &name);
+            }
+            28 => self
+                .demo
+                .sound_handle("start", trap.arg(2), trap.arg(3), trap.arg(4), demo_time),
+            29 => self
+                .demo
+                .sound_handle("local", -1, trap.arg(2), trap.arg(1), demo_time),
+            30 => self
+                .demo
+                .sound_handle("looping", trap.arg(1), 0, trap.arg(4), demo_time),
+            35 => {
+                let file = String::from_utf8_lossy(&guest.string(trap.arg(2) as u32)).into_owned();
+                self.demo.sound("background", -1, 0, &file, demo_time);
+            }
+            _ => {}
+        }
+        self.match_ledger
+            .cgame_trap(trap, value, guest, &mut self.net);
+    }
+
+    fn game_trap(
+        &mut self,
+        trap: &Trap,
+        ret: i32,
+        guest: &dyn GuestAccess,
+        bots: &mut BotDispatch,
+    ) {
+        self.match_ledger.game_trap(trap, ret, guest);
+        if ret == 0 || (trap.number != 535 && trap.number != 536) {
+            return;
+        }
+        let handle = trap.arg(1);
+        let Some(goal) = bots.top_goal(handle) else {
+            return;
+        };
+        let candidate = trap.number == 535 && bots.spoil_candidate(handle);
+        let row = GoalRow {
+            origin: goal.origin,
+            areanum: goal.areanum,
+            entitynum: goal.entitynum,
+            number: goal.number,
+            flags: goal.flags,
+        };
+        let taken = self
+            .match_ledger
+            .goal_line_rust(trap.number == 536, handle, &row, candidate);
+        if trap.number == 535 {
+            bots.spoil_goal_gated(handle, taken);
+        }
+    }
+
+    fn usercmd(&mut self, seat: usize, loopback: bool, cmd: &mut runtime::server::UserCmd) {
+        self.match_ledger
+            .usercmd(seat, cmd, &mut self.net, loopback);
+    }
+
+    fn entity_fault(&mut self, bots_in_play: &[usize]) -> Option<usize> {
+        self.match_ledger.entity_fault(bots_in_play)
+    }
+
+    fn tick(&mut self, tick: &HarnessTick) -> (i32, i32) {
+        if self.cgame_memory_valid {
+            self.match_ledger.cgame_memory_hash = self.cgame_memory_hash;
+        }
+        self.match_ledger
+            .tick(tick, &mut self.net, self.client_net.as_ref())
     }
 }
 

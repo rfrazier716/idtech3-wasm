@@ -60,8 +60,7 @@ use runtime::server_host::{
 use runtime::{ClientCore, Cvars, Fault, GuestCopy, Output};
 
 use crate::composition::CompositionHost;
-use crate::harness::{GoalRow, SharedHarness};
-use crate::transcript::VmKind;
+use crate::instrument::{self, Guest, Instrument};
 
 /// Input arrives as host events settled in composition;
 /// the client host poll leg has nothing to pull.
@@ -179,14 +178,18 @@ pub struct GuestServices<G: Gpu> {
     pub space: Space,
     scratch: Scratch,
     pub script: SourceSet,
-    pub harness: SharedHarness,
+    pub instruments: instrument::Shared,
 }
 
 impl<G: Gpu> GuestServices<G> {
     pub fn new(host: CompositionHost, mixer: Mixer) -> Self {
-        Self::with_harness(host, mixer, crate::harness::Harness::shared())
+        Self::with_instruments(host, mixer, instrument::shared())
     }
-    pub fn with_harness(host: CompositionHost, mixer: Mixer, harness: SharedHarness) -> Self {
+    pub fn with_instruments(
+        host: CompositionHost,
+        mixer: Mixer,
+        instruments: instrument::Shared,
+    ) -> Self {
         Self {
             renderer: None,
             host,
@@ -203,7 +206,7 @@ impl<G: Gpu> GuestServices<G> {
             space: Space::new(),
             scratch: Scratch::default(),
             script: SourceSet::new(),
-            harness,
+            instruments,
         }
     }
 
@@ -1122,7 +1125,9 @@ impl<G: Gpu> GuestServices<G> {
 
 /// Slice-backed GuestAccess so harness scene records
 /// reuse the guest layout parsers verbatim.
+#[cfg(feature = "harness")]
 struct SliceGuest<'a>(&'a [u8]);
+#[cfg(feature = "harness")]
 impl GuestAccess for SliceGuest<'_> {
     fn size(&self) -> u32 {
         self.0.len() as u32
@@ -1139,6 +1144,7 @@ impl GuestAccess for SliceGuest<'_> {
     }
 }
 
+#[cfg(feature = "harness")]
 impl<G: Gpu> GuestServices<G> {
     /// Harness scene leg (cl_harness.c Harness_DrawScene
     /// port): records of op, size, data in 32-bit words;
@@ -1280,7 +1286,9 @@ impl<G: Gpu> GuestServices<G> {
         }
         Ok(pieces)
     }
+}
 
+impl<G: Gpu> GuestServices<G> {
     /// Renderer load_world leg for the map command, so
     /// harness scenes and cgame draw the world geometry.
     pub fn load_world(&mut self, name: &str) -> Result<(), String> {
@@ -1465,30 +1473,16 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
         guest: &dyn GuestAccess,
         value: i32,
     ) {
-        let (id, args, arity) = call.export();
-        let mut h = self.harness.borrow_mut();
-        if after {
-            h.ui_depth = h.ui_depth.saturating_sub(1);
-            let depth = h.ui_depth;
-            h.transcript
-                .after_call(VmKind::Ui, value, depth, guest.data());
-        } else {
-            let depth = h.ui_depth;
-            h.transcript
-                .before_call(VmKind::Ui, id, &args[..arity], depth, guest.data());
-            h.ui_depth += 1;
-        }
+        self.instruments
+            .borrow_mut()
+            .ui_call(after, call, guest.data(), value);
     }
     fn ui_trap_hook(&mut self, after: bool, trap: &Trap, guest: &dyn GuestAccess, value: i32) {
-        let mut args = [0i32; 16];
-        args[0] = trap.number;
-        args[1..].copy_from_slice(&trap.args);
-        let mut h = self.harness.borrow_mut();
+        let mut instruments = self.instruments.borrow_mut();
         if after {
-            h.transcript.after_trap(VmKind::Ui, value, guest.data());
+            instruments.trap_answered(Guest::Ui, trap, guest.data(), value);
         } else {
-            h.transcript
-                .before_trap(VmKind::Ui, trap.number, &args, guest.data());
+            instruments.trap(Guest::Ui, trap, guest.data());
         }
     }
     fn cgame_call_hook(
@@ -1498,63 +1492,17 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
         guest: &dyn GuestAccess,
         value: i32,
     ) {
-        let (id, args, arity) = call.export();
-        let mut h = self.harness.borrow_mut();
-        if after {
-            h.cgame_depth = h.cgame_depth.saturating_sub(1);
-            let depth = h.cgame_depth;
-            h.transcript
-                .after_call(VmKind::Cgame, value, depth, guest.data());
-            h.cgame_memory_hash = crate::harness::hash_guest(guest.data());
-            h.cgame_memory_valid = true;
-        } else {
-            let depth = h.cgame_depth;
-            h.transcript
-                .before_call(VmKind::Cgame, id, &args[..arity], depth, guest.data());
-            h.cgame_depth += 1;
-        }
+        self.instruments
+            .borrow_mut()
+            .cgame_call(after, call, guest.data(), value);
     }
     fn cgame_trap_hook(&mut self, after: bool, trap: &Trap, guest: &dyn GuestAccess, value: i32) {
-        let mut args = [0i32; 16];
-        args[0] = trap.number;
-        args[1..].copy_from_slice(&trap.args);
-        let mut h = self.harness.borrow_mut();
+        let mut instruments = self.instruments.borrow_mut();
         if after {
-            h.transcript.after_trap(VmKind::Cgame, value, guest.data());
-            // Match ledger cgame observer. Split borrows by
-            // taking net out briefly is unnecessary: fields
-            // are disjoint through raw split below.
-            let demo_time = h.demo_server_time;
-            match trap.number {
-                34 => {
-                    let name =
-                        String::from_utf8_lossy(&guest.string(trap.arg(1) as u32)).into_owned();
-                    h.demo.register_sound(value, &name);
-                }
-                28 => {
-                    h.demo
-                        .sound_handle("start", trap.arg(2), trap.arg(3), trap.arg(4), demo_time)
-                }
-                29 => h
-                    .demo
-                    .sound_handle("local", -1, trap.arg(2), trap.arg(1), demo_time),
-                30 => h
-                    .demo
-                    .sound_handle("looping", trap.arg(1), 0, trap.arg(4), demo_time),
-                35 => {
-                    let file =
-                        String::from_utf8_lossy(&guest.string(trap.arg(2) as u32)).into_owned();
-                    h.demo.sound("background", -1, 0, &file, demo_time);
-                }
-                _ => {}
-            }
-            // cgame_trap needs &mut net; move it out and back.
-            let mut net = core::mem::take(&mut h.net);
-            h.match_ledger.cgame_trap(trap, value, guest, &mut net);
-            h.net = net;
+            instruments.trap_answered(Guest::Cgame, trap, guest.data(), value);
+            instruments.cgame_trap_answered(trap, guest, value);
         } else {
-            h.transcript
-                .before_trap(VmKind::Cgame, trap.number, &args, guest.data());
+            instruments.trap(Guest::Cgame, trap, guest.data());
         }
     }
     fn guest_load_hook(
@@ -1565,17 +1513,14 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
         code_len: i32,
         stack: i32,
     ) {
-        let vm = if kind == 0 { VmKind::Cgame } else { VmKind::Ui };
-        self.harness
+        let which = if kind == 0 { Guest::Cgame } else { Guest::Ui };
+        self.instruments
             .borrow_mut()
-            .transcript
-            .on_load(vm, guest, restart, code_len, stack);
+            .guest_load(which, guest, restart, code_len, stack);
     }
-    fn guest_free_hook(&mut self, kind: i32, guest: &[u8]) {
-        let vm = if kind == 0 { VmKind::Cgame } else { VmKind::Ui };
-        let mut h = self.harness.borrow_mut();
-        h.transcript.on_free(vm);
-        let _ = guest;
+    fn guest_free_hook(&mut self, kind: i32, _guest: &[u8]) {
+        let which = if kind == 0 { Guest::Cgame } else { Guest::Ui };
+        self.instruments.borrow_mut().guest_free(which);
     }
 
     fn cgame_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
@@ -2106,13 +2051,13 @@ pub struct CompositionEngine {
     pub checksums: PakChecksums,
     pub bots: BotDispatch,
     pub c_backend: NoCBackend,
-    pub harness: SharedHarness,
+    pub instruments: instrument::Shared,
 }
 
 impl CompositionEngine {
-    pub fn with_harness(harness: SharedHarness) -> Self {
+    pub fn with_instruments(instruments: instrument::Shared) -> Self {
         let mut engine = Self::default();
-        engine.harness = harness;
+        engine.instruments = instruments;
         engine
     }
 }
@@ -2137,7 +2082,7 @@ impl Default for CompositionEngine {
                 alloc::vec![true; 64],
             ),
             c_backend: NoCBackend::default(),
-            harness: crate::harness::Harness::shared(),
+            instruments: instrument::shared(),
         }
     }
 }
@@ -2462,73 +2407,39 @@ impl Engine for CompositionEngine {
         }
     }
     fn harness_game_trap(&mut self, trap: &Trap, ret: i32, guest: &dyn GuestAccess) -> Option<i32> {
-        {
-            let mut h = self.harness.borrow_mut();
-            h.match_ledger.game_trap(trap, ret, guest);
-        }
-        if ret != 0 && (trap.number == 535 || trap.number == 536) {
-            let guest_handle = trap.arg(1);
-            if let Some(goal) = self.bots.top_goal(guest_handle) {
-                let candidate = trap.number == 535 && self.bots.spoil_candidate(guest_handle);
-                let row = GoalRow {
-                    origin: goal.origin,
-                    areanum: goal.areanum,
-                    entitynum: goal.entitynum,
-                    number: goal.number,
-                    flags: goal.flags,
-                };
-                let taken = {
-                    let mut h = self.harness.borrow_mut();
-                    h.match_ledger
-                        .goal_line_rust(trap.number == 536, guest_handle, &row, candidate)
-                };
-                if trap.number == 535 {
-                    self.bots.spoil_goal_gated(guest_handle, taken);
-                }
-            }
-        }
+        self.instruments
+            .borrow_mut()
+            .game_trap(trap, ret, guest, &mut self.bots);
         None
     }
     fn bot_spoil_goal(&mut self, handle: i32) {
         self.bots.spoil_goal(handle, &mut self.c_backend);
     }
     fn harness_usercmd(&mut self, seat: usize, loopback: bool, cmd: &mut runtime::server::UserCmd) {
-        let mut h = self.harness.borrow_mut();
-        let mut net = core::mem::take(&mut h.net);
-        h.match_ledger.usercmd(seat, cmd, &mut net, loopback);
-        h.net = net;
+        self.instruments.borrow_mut().usercmd(seat, loopback, cmd);
     }
     fn harness_entity_fault(&mut self, bots_in_play: &[usize]) -> Option<usize> {
-        self.harness
-            .borrow_mut()
-            .match_ledger
-            .entity_fault(bots_in_play)
+        self.instruments.borrow_mut().entity_fault(bots_in_play)
     }
     fn harness_tick(&mut self, tick: &HarnessTick) -> (i32, i32) {
+        if !instrument::Instruments::ON {
+            return (0, 0);
+        }
         let mut tick = tick.clone();
-        if tick.net.present {
-            if let Some(Some(chan)) = self.channels.get(tick.net.seat) {
-                tick.net.incoming_sequence = chan.receiving.sequence;
-            }
+        if tick.net.present
+            && let Some(Some(chan)) = self.channels.get(tick.net.seat)
+        {
+            tick.net.incoming_sequence = chan.receiving.sequence;
         }
-        let mut h = self.harness.borrow_mut();
-        if h.cgame_memory_valid {
-            h.match_ledger.cgame_memory_hash = h.cgame_memory_hash;
-        }
-        let client = h.client_net.clone();
-        let mut net = core::mem::take(&mut h.net);
-        let fault = h.match_ledger.tick(&tick, &mut net, client.as_ref());
-        h.net = net;
-        fault
+        self.instruments.borrow_mut().tick(&tick)
     }
     fn transcript_load(&mut self, guest: &[u8], restart: bool, code_len: i32, stack: i32) {
-        self.harness
+        self.instruments
             .borrow_mut()
-            .transcript
-            .on_load(VmKind::Game, guest, restart, code_len, stack);
+            .guest_load(Guest::Game, guest, restart, code_len, stack);
     }
     fn transcript_free(&mut self, _guest: &[u8]) {
-        self.harness.borrow_mut().transcript.on_free(VmKind::Game);
+        self.instruments.borrow_mut().guest_free(Guest::Game);
     }
     fn transcript_before_call(
         &mut self,
@@ -2536,14 +2447,9 @@ impl Engine for CompositionEngine {
         depth: usize,
         guest: &[u8],
     ) {
-        let (id, args, arity) = call.export();
-        self.harness.borrow_mut().transcript.before_call(
-            VmKind::Game,
-            id,
-            &args[..arity],
-            depth.saturating_sub(1),
-            guest,
-        );
+        self.instruments
+            .borrow_mut()
+            .game_call(false, call, depth, guest, 0);
     }
     fn transcript_after_call(
         &mut self,
@@ -2552,29 +2458,17 @@ impl Engine for CompositionEngine {
         depth: usize,
         guest: &[u8],
     ) {
-        let _ = call;
-        self.harness.borrow_mut().transcript.after_call(
-            VmKind::Game,
-            value,
-            depth.saturating_sub(1),
-            guest,
-        );
+        self.instruments
+            .borrow_mut()
+            .game_call(true, call, depth, guest, value);
     }
     fn transcript_before_trap(&mut self, trap: &Trap, guest: &[u8]) {
-        let mut args = [0i32; 16];
-        args[0] = trap.number;
-        args[1..].copy_from_slice(&trap.args);
-        self.harness
-            .borrow_mut()
-            .transcript
-            .before_trap(VmKind::Game, trap.number, &args, guest);
+        self.instruments.borrow_mut().trap(Guest::Game, trap, guest);
     }
     fn transcript_after_trap(&mut self, trap: &Trap, value: i32, guest: &[u8]) {
-        let _ = trap;
-        self.harness
+        self.instruments
             .borrow_mut()
-            .transcript
-            .after_trap(VmKind::Game, value, guest);
+            .trap_answered(Guest::Game, trap, guest, value);
     }
     fn bot_debug_polygon_create(&mut self, _color: i32, _points: &[[f32; 3]]) -> i32 {
         0
