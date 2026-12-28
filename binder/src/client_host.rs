@@ -33,7 +33,7 @@ use alloc::vec::Vec;
 use core::ffi::{c_char, c_void};
 
 use runtime::client_host::{
-    CgameCall, CgameGuest, CgameTrapSink, CgameTrapStep, FrameArgs, HostAction, InputService,
+    CgameCall, CgameGuest, CgameSink, CgameTrapSink, CgameTrapStep, FrameArgs, HostAction, InputService,
     Request, RetainedServices, Resume, UiCall, UiFileLoader,
 };
 use runtime::cinematics::{CinRequest, CinStatus};
@@ -557,7 +557,7 @@ impl CgameGuest for ShimGuest {
     /// Rust host frame live (M7.1b). This path must never run in
     /// the flipped product; fail loudly instead of aliasing the
     /// host through a sink slot during VM_Call.
-    fn call(&mut self, _sink: &mut dyn CgameTrapSink, _call: CgameCall) -> Result<i32, Fault> {
+    fn call(&mut self, _sink: &mut dyn CgameSink, _call: CgameCall) -> Result<i32, Fault> {
         Err(Fault::Drop(alloc::string::String::from(
             "product cgame call bypassed settle",
         )))
