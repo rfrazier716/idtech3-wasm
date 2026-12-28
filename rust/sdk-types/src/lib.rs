@@ -727,6 +727,22 @@ pub mod entity_state {
         set_vec3(state, 18, value)
     }
 
+    /// `time`: a game-defined timestamp (stock: event and
+    /// effect start). SDK games use it for animation start
+    /// times; the engine carries it without interpretation.
+    pub fn time(state: &EntityState) -> i32 {
+        i32_at(state, 21)
+    }
+    pub fn set_time(state: &mut EntityState, value: i32) {
+        set_i32(state, 21, value)
+    }
+    /// `time2`, likewise game-defined.
+    pub fn time2(state: &EntityState) -> i32 {
+        i32_at(state, 22)
+    }
+    pub fn set_time2(state: &mut EntityState, value: i32) {
+        set_i32(state, 22, value)
+    }
     pub fn origin(state: &EntityState) -> Vec3 {
         vec3_at(state, 23)
     }
@@ -738,6 +754,14 @@ pub mod entity_state {
     }
     pub fn set_angles(state: &mut EntityState, value: Vec3) {
         set_vec3(state, 29, value)
+    }
+    /// `angles2`: three game-defined floats on the wire
+    /// (stock: mover and portal parameters).
+    pub fn angles2(state: &EntityState) -> Vec3 {
+        vec3_at(state, 32)
+    }
+    pub fn set_angles2(state: &mut EntityState, value: Vec3) {
+        set_vec3(state, 32, value)
     }
     pub fn ground_entity_num(state: &EntityState) -> i32 {
         i32_at(state, 37)
@@ -768,6 +792,13 @@ pub mod entity_state {
     }
     pub fn set_weapon(state: &mut EntityState, value: i32) {
         set_i32(state, 48, value)
+    }
+    /// `generic1`: 8 bits on the wire, game-defined.
+    pub fn generic1(state: &EntityState) -> i32 {
+        i32_at(state, 51)
+    }
+    pub fn set_generic1(state: &mut EntityState, value: i32) {
+        set_i32(state, 51, value)
     }
 }
 

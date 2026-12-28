@@ -65,8 +65,11 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | `pushcube-game` | Push-cube game module as a safe Rust SDK crate (Tier 1 game): `NativeWorld` split from private state, cube-push slide hook |
 | `pushcube-cgame` | Push-cube cgame module as a safe Rust SDK crate (Tier 1 cgame): snapshots only, naive prediction, scene submission and HUD |
 | `pushcube-ui` | Push-cube UI scaffold as a safe Rust SDK crate (Tier 1 UI) |
+| `range-shared` | Target-range values and the dummy hit-box derivation (Tier 1 shared): boxes from entity state plus time, the one function game and cgame both run |
+| `range-game` | Target-range game module (Tier 1 game): scripted dummies whose bodies are posed and linked every frame, a crate with no hit boxes, hitscan over `trace_hits` with the multi-hit policy |
+| `range-cgame` | Target-range cgame module (Tier 1 cgame): draws hit boxes and hull outlines with `add_poly`, names the part hit |
 | `template-game` | Template SDK game module (Tier 1 game): copy this crate to start a game; entity manifest beside it |
-| `apps/pushcube` | Push-cube SDK app (Tier 3, wiring only): registers the native modules in a `ModuleSpec`, names the asset-only pk3 overlay, carries the recording-host parity tests |
+| `apps/pushcube` | Push-cube SDK app (Tier 3, wiring only): registers the native modules in a `ModuleSpec`, names the asset-only pk3 overlay, carries the recording-host parity tests; the `range` feature makes the wasm entry compose the target range instead, whose tests drive it over a real server |
 
 The binder is a separate package in `binder/`, outside this workspace,
 because it has its own target and build profile. A crate is created
@@ -149,6 +152,11 @@ Tier 1  <game>-game, <game>-cgame, <game>-ui, <game>-shared
   composition driving registered modules through the frame loop is
   the remaining cutover, so parity is proven by direct module drive
   against recording hosts in the app crate's tests.
+- The target range (`range-shared`/`range-game`/`range-cgame`) is
+  the second SDK game, the hull/hitbox split made playable. It
+  registers through the same app (`range_module_spec`,
+  `IDT3_SDK_APP=range`) with the push-cube UI; its asset pack is
+  `range/pak0.pk3` from `examples/target-range/build-assets.py`.
 - Nondeterministic crates (entropy, wall clocks, randomized hashing,
   global-state helpers) are banned in `guardrails.toml`. Time and
   randomness are inputs the host passes in.

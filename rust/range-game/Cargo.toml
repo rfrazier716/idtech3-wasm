@@ -1,0 +1,15 @@
+[package]
+name = "idt3-range-game"
+version = "0.0.0"
+description = "Target-range game module: scripted dummies with hit boxes, a crate, hitscan weapons over trace_hits"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "range_game"
+
+[dependencies]
+game-api = { package = "idt3-game-api", path = "../game-api" }
+movement = { package = "idt3-movement", path = "../movement" }
+range-shared = { package = "idt3-range-shared", path = "../range-shared" }

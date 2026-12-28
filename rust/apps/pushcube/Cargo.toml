@@ -16,6 +16,9 @@ default = ["legacy-qvm"]
 # native ones, for differential testing. Dropping the
 # feature drops the adapter constructors from this app.
 legacy-qvm = []
+# The wasm entry composes the target range (S3 of #116)
+# instead of push-cube: same app, other registered spec.
+range = []
 
 [dependencies]
 # Tier 3 entry: the app links the Tier 2 web host and
@@ -25,6 +28,8 @@ engine = { package = "idt3-engine", path = "../../engine" }
 pushcube-cgame = { package = "idt3-pushcube-cgame", path = "../../pushcube-cgame" }
 pushcube-game = { package = "idt3-pushcube-game", path = "../../pushcube-game" }
 pushcube-ui = { package = "idt3-pushcube-ui", path = "../../pushcube-ui" }
+range-cgame = { package = "idt3-range-cgame", path = "../../range-cgame" }
+range-game = { package = "idt3-range-game", path = "../../range-game" }
 template-game = { package = "idt3-template-game", path = "../../template-game" }
 
 [dev-dependencies]
@@ -36,3 +41,8 @@ netcode = { package = "idt3-netcode", path = "../../netcode" }
 pushcube-shared = { package = "idt3-pushcube-shared", path = "../../pushcube-shared" }
 sdk-types = { package = "idt3-sdk-types", path = "../../sdk-types" }
 ui-api = { package = "idt3-ui-api", path = "../../ui-api" }
+# Range scenario tests and the frame-cost bench drive the
+# range game over a real server and collision space.
+collision = { package = "idt3-collision", path = "../../collision" }
+range-shared = { package = "idt3-range-shared", path = "../../range-shared" }
+server = { package = "idt3-server", path = "../../server" }
