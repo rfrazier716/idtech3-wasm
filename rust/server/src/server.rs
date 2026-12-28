@@ -545,7 +545,11 @@ pub enum UserinfoOutcome {
 /// per query, because C records them once (`SV_LinkEntity`,
 /// sv_world.c:458) and the game may move the entity afterwards
 /// without relinking.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// It also holds the linked copy of the entity's hit boxes
+/// (`body`), which no C structure had: traces read boxes only
+/// from here, never from the game's body.
+#[derive(Clone, Debug, PartialEq)]
 pub struct EntityData {
     /// The entity is filed in the sectors. Mirrors the guest
     /// `r.linked` the world writes; kept here so snapshot
@@ -573,6 +577,13 @@ pub struct EntityData {
     /// this entity, against double-adding from portal views
     /// (`snapshotCounter`, sv_snapshot.c:358).
     pub snapshot_counter: i32,
+    /// The entity's hit boxes as last linked, in world space.
+    /// Every link replaces it (a link with no body, or of a
+    /// brush entity, clears it); unlink, `clear_world` (map
+    /// load), and `clear_level` (restart) clear it, so a
+    /// reused entity number never inherits boxes. Empty means
+    /// the stock hull-only path.
+    pub body: crate::link::LinkedBody,
 }
 
 impl Default for EntityData {
@@ -585,6 +596,7 @@ impl Default for EntityData {
             last_cluster: 0,
             baseline: [abi::Word::default(); 52],
             snapshot_counter: 0,
+            body: crate::link::LinkedBody::default(),
         }
     }
 }

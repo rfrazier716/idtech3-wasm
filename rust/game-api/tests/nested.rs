@@ -46,6 +46,16 @@ impl GameHost for Host {
             ..Trace::default()
         }
     }
+    fn trace_hits(
+        &mut self,
+        world: &dyn WorldEntities,
+        _query: &game_api::TraceQuery,
+        out: &mut game_api::HitList,
+    ) {
+        self.log
+            .push(format!("trace_hits:entities={}", world.count()));
+        out.clear();
+    }
     fn drop_client(&mut self, seat: Seat, reason: &str) -> Result<GameStep, ModuleFault> {
         self.log.push(format!("drop:{}:{reason}", seat.get()));
         self.pending_drop = Some(seat);
