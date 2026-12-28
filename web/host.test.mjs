@@ -1624,3 +1624,26 @@ test("audio, capture, random, and endpoint requests settle", async () => {
   assert.ok(closing.includes("AudioOutputClosed"), closing.join(","));
   host.detach();
 });
+
+test("a panic logs its message and location, even out of memory", async () => {
+  const lines = [];
+  const host = await loadHost(await readFile(wasmPath), {
+    log: {
+      write(ptr, len) {
+        const bytes = new Uint8Array(host.memory.buffer, ptr, len);
+        lines.push(new TextDecoder().decode(bytes));
+      },
+    },
+  });
+  // Use up the heap, down to blocks smaller than a step needs.
+  for (let size = 2 ** 30; size >= 16; size /= 2) {
+    try {
+      for (;;) host.alloc(size);
+    } catch {
+      // Refused: try the next smaller size.
+    }
+  }
+  assert.throws(() => host.stepEngine(0), WebAssembly.RuntimeError);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^host-web: panicked at \S+:\d+:\d+:\nmemory allocation of \d+ bytes failed$/);
+});

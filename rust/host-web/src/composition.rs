@@ -3670,8 +3670,6 @@ impl<G: Gpu> EngineComposition<G> {
         }
     }
 
-    /// One composed step. Returns host requests in settle
-    /// order and the settled leg count.
     /// `step` over an owned frame: storage completions are
     /// consumed instead of cloned, so a pack's bytes move from
     /// the decoded frame into its mount with no copy. The wasm
@@ -3683,6 +3681,8 @@ impl<G: Gpu> EngineComposition<G> {
         self.step(&frame)
     }
 
+    /// One composed step. Returns host requests in settle
+    /// order and the settled leg count.
     pub fn step(&mut self, frame: &FrameInput) -> (usize, Vec<HostRequest>) {
         let mut requests = Vec::new();
         self.scan_startup_cvars();
