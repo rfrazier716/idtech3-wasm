@@ -78,17 +78,17 @@
 }
 {
 "classname" "target_dummy"
-"origin" "200 -28 24"
+"origin" "200 -25 24"
 "angle" "180"
-"lean" "-35"
-"lean_period" "4000"
+"lean" "-55"
+"lean_period" "0"
 "turn_rate" "0"
 }
 {
 "classname" "target_dummy"
-"origin" "0 200 24"
+"origin" "300 200 24"
 "angle" "180"
-"lean" "35"
+"lean" "45"
 "lean_period" "0"
 "turn_rate" "0"
 }
@@ -102,17 +102,25 @@
 }
 {
 "classname" "target_dummy"
-"origin" "64 -200 24"
+"origin" "50 -200 24"
 "angle" "180"
-"lean" "0"
+"lean" "-55"
 "lean_period" "0"
-"turn_rate" "20"
+"turn_rate" "0"
 }
 {
 "classname" "target_dummy"
-"origin" "-64 120 24"
+"origin" "-150 120 24"
 "angle" "180"
-"lean" "-35"
+"lean" "-55"
+"lean_period" "0"
+"turn_rate" "0"
+}
+{
+"classname" "target_dummy"
+"origin" "60 -64 24"
+"angle" "180"
+"lean" "0"
 "lean_period" "0"
 "turn_rate" "0"
 }
@@ -120,4 +128,9 @@
 "classname" "target_crate"
 "origin" "-128 -64 24"
 "half" "24 24 24"
+}
+{
+"classname" "target_crate"
+"origin" "-20 200 24"
+"half" "20 80 24"
 }

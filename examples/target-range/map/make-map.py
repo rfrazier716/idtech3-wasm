@@ -74,16 +74,19 @@ def main():
     out += entity([("classname", "info_player_deathmatch"), ("origin", "-384 64 24"), ("angle", "0")])
     # Dummy origins are hull centers: hull z -24..32 over the floor.
     dummies = [
-        ("A lean around the corner", "200 -28 24", 180, -35, 4000, 0),
-        ("B held lean, empty hull corner", "0 200 24", 180, 35, 0, 0),
+        ("A lean around the corner", "200 -25 24", 180, -55, 0, 0),
+        ("B held lean, empty hull corner", "300 200 24", 180, 45, 0, 0),
         ("C pierce, near", "0 -200 24", 180, 0, 0, 0),
-        ("D pierce, far", "64 -200 24", 180, 0, 0, 20),
-        ("E movement lane", "-64 120 24", 180, -35, 0, 0),
+        ("D pierce, far, head leaned into the line", "50 -200 24", 180, -55, 0, 0),
+        ("E movement lane", "-150 120 24", 180, -55, 0, 0),
+        ("F behind the crate", "60 -64 24", 180, 0, 0, 0),
     ]
     for _note, origin, angle, lean, period, turn in dummies:
         out += entity([("classname", "target_dummy"), ("origin", origin), ("angle", angle),
                        ("lean", lean), ("lean_period", period), ("turn_rate", turn)])
     out += entity([("classname", "target_crate"), ("origin", "-128 -64 24"), ("half", "24 24 24")])
+    # A wide crate across the movement lane, past E.
+    out += entity([("classname", "target_crate"), ("origin", "-20 200 24"), ("half", "20 80 24")])
     (HERE / "range.map").write_text("\n".join(out) + "\n")
     print(f"wrote {HERE / 'range.map'}")
 

@@ -177,7 +177,7 @@ fn server_frame_cost_pose_and_link() {
 }
 
 #[test]
-#[ignore = "timing, and S3 fill: fire"]
+#[ignore = "timing: run with --release --ignored --nocapture"]
 fn server_frame_cost_with_shots() {
     for count in [16, 64] {
         measure(count, true);

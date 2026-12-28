@@ -103,7 +103,8 @@ pub struct RangeCgame {
     view_angles: Vec3,
     have_view_angles: bool,
     last_cmd_num: i32,
-    feedback: Option<ShownFeedback>,
+    /// Every result of the last shot (a piercing shot has several).
+    feedback: Vec<ShownFeedback>,
     /// Reused per-frame buffers.
     boxes: Vec<HitBox>,
     verts: Vec<(Vec3, [f32; 2], [u8; 4])>,
@@ -131,7 +132,7 @@ impl RangeCgame {
             view_angles: [0.0; 3],
             have_view_angles: false,
             last_cmd_num: 0,
-            feedback: None,
+            feedback: Vec::new(),
             boxes: Vec::new(),
             verts: Vec::new(),
         }
@@ -194,15 +195,17 @@ impl RangeCgame {
 
     /// Remember a shot result for the HUD line and the flash.
     fn show_feedback(&mut self, feedback: Feedback, now_ms: i32) {
-        let _ = (
+        if self
+            .feedback
+            .last()
+            .is_none_or(|last| last.since_ms != now_ms)
+        {
+            self.feedback.clear();
+        }
+        self.feedback.push(ShownFeedback {
             feedback,
-            now_ms,
-            ShownFeedback {
-                feedback,
-                since_ms: now_ms,
-            },
-        );
-        todo!("S3 fill: keep the feedback for FEEDBACK_MS and name the part on the HUD")
+            since_ms: now_ms,
+        });
     }
 
     fn lerp_frac(&self, render_time: i32) -> f32 {
@@ -383,7 +386,7 @@ impl RangeCgame {
         }
     }
 
-    fn draw_hud(&self, host: &mut dyn CgameHost, weapon: Weapon) {
+    fn draw_hud(&self, host: &mut dyn CgameHost, weapon: Weapon, now_ms: i32) {
         host.set_color(Some([1.0; 4]));
         if !self.crosshair_shader.is_none() {
             self.draw_pic(
@@ -397,9 +400,25 @@ impl RangeCgame {
             );
         }
         self.draw_text(host, 16.0, 16.0, 12.0, weapon.name());
-        // S3 fill: name the part from `self.feedback` while it
-        // is younger than FEEDBACK_MS.
-        let _ = &self.feedback;
+        for (row, shown) in self.feedback.iter().enumerate() {
+            if now_ms - shown.since_ms >= FEEDBACK_MS {
+                continue;
+            }
+            let line = match shown.feedback {
+                Feedback::Hit {
+                    part,
+                    damage,
+                    health,
+                    ..
+                } => alloc::format!(
+                    "HIT {} -{damage} HP {health}",
+                    range_shared::part_name(part).to_ascii_uppercase()
+                ),
+                Feedback::Crate { .. } => String::from("CRATE (NO HIT BOXES)"),
+                Feedback::Miss => String::from("MISS"),
+            };
+            self.draw_text(host, 16.0, 36.0 + 14.0 * row as f32, 12.0, &line);
+        }
         host.set_color(None);
     }
 
@@ -446,7 +465,7 @@ impl RangeCgame {
             time_ms: render_time,
             areamask,
         });
-        self.draw_hud(host, weapon);
+        self.draw_hud(host, weapon, render_time);
     }
 }
 

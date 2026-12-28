@@ -49,6 +49,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 BEATS = 5
 WALK_BEAT = 5
+SLIDE_FRAMES = 5
 
 
 def free_port():
@@ -126,6 +127,11 @@ def main():
         def run(line):
             page.evaluate("(line) => window.__rawHost.exec(line)", line)
 
+        def wait_frames(n):
+            start = page.evaluate("() => window.__rawHost.frames()")
+            while page.evaluate("() => window.__rawHost.frames()") - start < n:
+                time.sleep(0.005)
+
         deadline = time.time() + args.boot_timeout
         while time.time() < deadline and not any("range cgame: initialized" in l for l in logs()):
             time.sleep(1)
@@ -147,20 +153,31 @@ def main():
             time.sleep(args.settle)
             page.screenshot(path=str(frames / f"beat-{beat}-before.png"))
             if beat == WALK_BEAT:
-                # Into the dummy's hull (stops), sidestep into the
-                # lane its leaned head reaches (passes), into the
-                # crate (stops). The executor tunes durations to BEATS.
-                for cmd, hold in (("+forward", 2.0), ("+moveright", 0.6), ("+forward", 2.5)):
-                    run(cmd)
-                    time.sleep(hold)
-                    run("-" + cmd[1:])
-                    page.screenshot(path=str(frames / f"beat-{beat}-{cmd[1:]}.png"))
+                # Into E's hull (stops), a short slide to the left past
+                # its leaned head (the boxes do not stop it), then
+                # forward into the wide crate (stops). Holds are counted
+                # in raw host frames (about 48 ms of game time each), not
+                # wall seconds: software GL frame times vary, so wall
+                # sleeps do not reproduce the walk.
+                run("+forward")
+                wait_frames(14)
+                page.screenshot(path=str(frames / f"beat-{beat}-hull.png"))
+                run("+moveleft")
+                wait_frames(SLIDE_FRAMES)
+                run("-moveleft")
+                page.screenshot(path=str(frames / f"beat-{beat}-past-boxes.png"))
+                wait_frames(30)
+                page.screenshot(path=str(frames / f"beat-{beat}-crate.png"))
+                run("-forward")
             else:
                 run("+attack")
                 time.sleep(0.15)
                 run("-attack")
-                time.sleep(1.0)
+                # Game time runs ahead of wall time under software GL,
+                # so the HUD line (FEEDBACK_MS) is shot immediately.
             page.screenshot(path=str(frames / f"beat-{beat}-after.png"))
+            if beat != WALK_BEAT:
+                time.sleep(1.0)
         time.sleep(1)
         video = page.video.path() if page.video else None
         context.close()

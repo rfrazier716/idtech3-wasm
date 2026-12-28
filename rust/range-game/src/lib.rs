@@ -40,10 +40,10 @@ use movement::{MoveConfig, MoveState, Pmove, World};
 use range_shared::{
     BUTTON_ATTACK, CRATE_CONTENTS, CS_GAME_VERSION, CS_LEVEL_START_TIME, CS_MESSAGE,
     DEFAULT_VIEWHEIGHT, DUMMY_CONTENTS, DUMMY_HULL_CONTENTS, DummyScript, ENTITYNUM_MAX_NORMAL,
-    ENTITYNUM_NONE, ET_CRATE, ET_DUMMY, ET_INVISIBLE, ET_PLAYER, Feedback, GAME_VERSION, HULL_MAXS,
-    HULL_MINS, MASK_MOVE, MAX_CLIENTS, PART_CHEST, PART_HEAD, PART_LEFT_ARM, PART_LEFT_LEG,
-    PART_PELVIS, PART_RIGHT_ARM, PART_RIGHT_LEG, PM_NORMAL, STAT_HEALTH, STAT_MAX_HEALTH,
-    TR_INTERPOLATE, TR_STATIONARY, Weapon,
+    ENTITYNUM_NONE, ENTITYNUM_WORLD, ET_CRATE, ET_DUMMY, ET_INVISIBLE, ET_PLAYER, Feedback,
+    GAME_VERSION, HULL_MAXS, HULL_MINS, MASK_MOVE, MASK_SHOT, MAX_CLIENTS, PART_CHEST, PART_HEAD,
+    PART_LEFT_ARM, PART_LEFT_LEG, PART_PELVIS, PART_RIGHT_ARM, PART_RIGHT_LEG, PM_NORMAL,
+    SHOT_RANGE, STAT_HEALTH, STAT_MAX_HEALTH, STOP_SHOT, TR_INTERPOLATE, TR_STATIONARY, Weapon,
 };
 
 /// Classnames this module spawns. Mirror of `entities.json`;
@@ -110,15 +110,43 @@ pub enum ShotEnd {
 ///
 /// `out` is cleared first and its buffer kept.
 pub fn resolve_shot(hits: &[Hit], weapon: Weapon, out: &mut Vec<ShotDamage>) -> ShotEnd {
-    let _ = (hits, weapon, out);
-    todo!("S3 fill: multi-hit policy over the sorted hit list")
+    out.clear();
+    for hit in hits {
+        if hit.entity == ENTITYNUM_WORLD {
+            return ShotEnd::World;
+        }
+        if hit.hit_box.is_none() {
+            // An entity without hit boxes (a crate): hit, and
+            // nothing behind it is reachable.
+            out.push(ShotDamage {
+                entity: hit.entity,
+                part: None,
+                damage: 0,
+            });
+            return ShotEnd::Blocker(hit.entity);
+        }
+        if out.iter().any(|d| d.entity == hit.entity) {
+            continue;
+        }
+        let part = hit.hit_box.map(|b| b.part);
+        out.push(ShotDamage {
+            entity: hit.entity,
+            part,
+            damage: part_damage(part),
+        });
+        if out.len() >= weapon.max_targets() {
+            return ShotEnd::Spent;
+        }
+    }
+    ShotEnd::Clear
 }
 
 // ------------------------------------------------------------ capture beats
 
 /// One scripted beat of the E2E capture: where the player
-/// stands, where it looks, and what it holds. `range_beat N`
-/// puts the player there; the capture script then fires or
+/// stands (the hull's origin, [`BEAT_LIFT`] below where it is
+/// put), where it looks, and what it holds. `range_beat N`
+/// puts the player at `BEATS[N - 1]`; the capture script then fires or
 /// walks. Coordinates are in `examples/target-range/map/
 /// range.map` space.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -130,36 +158,51 @@ pub struct Beat {
     pub weapon: Weapon,
 }
 
+/// How far above a beat's origin the player is stood.
+pub const BEAT_LIFT: f32 = 1.0;
+
 /// The five exit-gate beats of #125, in capture order. The
 /// executor tunes origins and angles against the built map.
 pub const BEATS: [Beat; 5] = [
+    // From the north side of the corner wall, at the head of A
+    // leaning out past its edge: the line clears the wall by
+    // two units and A's hull is hidden behind it.
     Beat {
         name: "lean headshot around the corner",
         origin: [-384.0, 64.0, 24.0],
-        angles: [0.0, 0.0, 0.0],
+        angles: [1.14, -6.69, 0.0],
         weapon: Weapon::Rifle,
     },
+    // Along +x at B's upper +y hull corner, which B's lean
+    // toward -y has emptied.
     Beat {
         name: "miss through the empty hull corner",
-        origin: [-128.0, 160.0, 24.0],
-        angles: [0.0, 0.0, 0.0],
+        origin: [200.0, 213.0, 24.0],
+        angles: [-1.72, 0.0, 0.0],
         weapon: Weapon::Rifle,
     },
+    // Through C's chest and D's leaned head, which lines up
+    // with it while D's body stands to the side.
     Beat {
         name: "rail pierces two dummies",
-        origin: [-128.0, -160.0, 24.0],
-        angles: [0.0, 0.0, 0.0],
+        origin: [-200.0, -282.0, 24.0],
+        angles: [2.47, 22.30, 0.0],
         weapon: Weapon::Rail,
     },
+    // At the crate with a dummy standing behind it: the crate
+    // stops even the rail.
     Beat {
         name: "crate hit",
-        origin: [-256.0, -32.0, 24.0],
-        angles: [0.0, 0.0, 0.0],
-        weapon: Weapon::Rifle,
+        origin: [-384.0, -64.0, 24.0],
+        angles: [4.47, 0.0, 0.0],
+        weapon: Weapon::Rail,
     },
+    // Facing E down the movement lane: walking stops at its
+    // hull, slides past through its leaned head, and stops at
+    // the wide crate beyond.
     Beat {
         name: "blocked by hull and crate, not by boxes",
-        origin: [-256.0, 160.0, 24.0],
+        origin: [-330.0, 120.0, 24.0],
         angles: [0.0, 0.0, 0.0],
         weapon: Weapon::Rifle,
     },
@@ -188,6 +231,7 @@ struct ClientPrivate {
     spawned: bool,
     need_spawn_angles: bool,
     spawn_yaw: f32,
+    spawn_pitch: f32,
     /// Attack held on the last command, so a shot fires on the
     /// press, not every frame it is held.
     attack_held: bool,
@@ -504,17 +548,42 @@ impl Private {
         dir: Vec3,
         weapon: Weapon,
     ) -> Feedback {
-        let _ = (
-            world,
-            host,
-            shooter,
+        let end = [
+            start[0] + dir[0] * SHOT_RANGE,
+            start[1] + dir[1] * SHOT_RANGE,
+            start[2] + dir[2] * SHOT_RANGE,
+        ];
+        let query = TraceQuery {
             start,
-            dir,
-            weapon,
-            TraceQuery::ALL_HITS,
-        );
-        let _ = (&mut self.hits, &mut self.damage, Self::apply_damage);
-        todo!("S3 fill: trace_hits query, resolve_shot, apply_damage, feedback")
+            end,
+            mins: [0.0; 3],
+            maxs: [0.0; 3],
+            pass_entity: shooter,
+            content_mask: MASK_SHOT,
+            stop_mask: STOP_SHOT,
+            max_hits: TraceQuery::ALL_HITS,
+        };
+        host.trace_hits(world, &query, &mut self.hits);
+        let mut damage = core::mem::take(&mut self.damage);
+        let end = resolve_shot(&self.hits.hits, weapon, &mut damage);
+        let mut feedback = None;
+        for d in &damage {
+            if self.kinds.get(d.entity as usize) != Some(&Kind::Dummy) {
+                continue;
+            }
+            let health = self.apply_damage(world, host, *d);
+            feedback.get_or_insert(Feedback::Hit {
+                entity: d.entity,
+                part: d.part,
+                damage: d.damage,
+                health,
+            });
+        }
+        self.damage = damage;
+        feedback.unwrap_or(match end {
+            ShotEnd::Blocker(entity) => Feedback::Crate { entity },
+            _ => Feedback::Miss,
+        })
     }
 
     /// Damage one dummy; at zero it goes down (entity contents
@@ -526,8 +595,36 @@ impl Private {
         host: &mut dyn GameHost,
         hit: ShotDamage,
     ) -> i32 {
-        let _ = (world, host, hit);
-        todo!("S3 fill: health, down, and respawn")
+        let i = hit.entity as usize;
+        let Some(dummy) = self.dummies.get_mut(i).and_then(Option::as_mut) else {
+            return 0;
+        };
+        if dummy.down_since.is_some() {
+            return dummy.health;
+        }
+        dummy.health = (dummy.health - hit.damage).max(0);
+        let health = dummy.health;
+        if health == 0 {
+            dummy.down_since = Some(self.level_time);
+            // Invisible to movement and shots, and not drawn.
+            entity_state::set_e_type(&mut world.entities[i].state, ET_INVISIBLE);
+            world.entities[i].contents = 0;
+            world.bodies[i].clear();
+            host.link_entity(world, i);
+        }
+        health
+    }
+
+    /// Stand a downed dummy back up at full health: contents,
+    /// hull contents, and type restored; the caller poses it.
+    fn stand_up(&mut self, world: &mut NativeWorld, i: usize) {
+        self.dummies[i] = Some(Dummy {
+            health: DUMMY_HEALTH,
+            down_since: None,
+        });
+        entity_state::set_e_type(&mut world.entities[i].state, ET_DUMMY);
+        world.entities[i].contents = DUMMY_CONTENTS;
+        world.bodies[i].hull_contents = DUMMY_HULL_CONTENTS;
     }
 
     fn run_frame(&mut self, world: &mut NativeWorld, host: &mut dyn GameHost, level_time: i32) {
@@ -538,9 +635,11 @@ impl Private {
                     down_since: Some(since),
                     ..
                 }) = self.dummies[i]
-                    && level_time - since >= DUMMY_RESPAWN_MS
                 {
-                    todo!("S3 fill: stand a downed dummy back up")
+                    if level_time - since < DUMMY_RESPAWN_MS {
+                        continue;
+                    }
+                    self.stand_up(world, i);
                 }
                 self.pose_dummy(world, host, i);
             }
@@ -557,13 +656,47 @@ impl Private {
         match argv.first().map(String::as_str) {
             // `weapon rifle|rail`: switch weapons.
             Some("weapon") => {
-                let _ = world;
-                todo!("S3 fill: weapon switch into the player state")
+                let weapon = match argv.get(1).map(String::as_str) {
+                    Some("rifle") => Weapon::Rifle,
+                    Some("rail") => Weapon::Rail,
+                    _ => return,
+                };
+                let i = seat.index();
+                if i < MAX_CLIENTS && self.clients[i].spawned {
+                    player_state::set_weapon(&mut world.players[i], weapon.word());
+                    self.sync_player_entity(world, host, i);
+                }
             }
             // `range_beat N`: stand at capture beat N (BEATS).
             Some("range_beat") => {
-                let _ = (seat, BEATS);
-                todo!("S3 fill: teleport, set view angles and weapon")
+                let i = seat.index();
+                let Some(beat) = argv
+                    .get(1)
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .and_then(|n| BEATS.get(n.checked_sub(1)?))
+                else {
+                    return;
+                };
+                if i >= MAX_CLIENTS || !self.clients[i].spawned {
+                    return;
+                }
+                // One unit up, so the hull does not start touching
+                // the floor (a touching start falls through it).
+                let mut origin = beat.origin;
+                origin[2] += BEAT_LIFT;
+                let ps = &mut world.players[i];
+                player_state::set_origin(ps, origin);
+                player_state::set_velocity(ps, [0.0; 3]);
+                player_state::set_ground_entity_num(ps, ENTITYNUM_NONE);
+                player_state::set_viewangles(ps, beat.angles);
+                player_state::set_weapon(ps, beat.weapon.word());
+                // The next command's delta angles land the view
+                // on the beat's angles.
+                let client = &mut self.clients[i];
+                client.need_spawn_angles = true;
+                client.spawn_yaw = beat.angles[movement::YAW];
+                client.spawn_pitch = beat.angles[movement::PITCH];
+                self.sync_player_entity(world, host, i);
             }
             _ => {}
         }
@@ -625,7 +758,9 @@ fn client_think(
     let mut state = MoveState::from_player_state(&world.players[i]);
     if private.clients[i].need_spawn_angles {
         let spawn_yaw = private.clients[i].spawn_yaw;
-        state.delta_angles[movement::PITCH] = -cmd.angles[movement::PITCH];
+        let spawn_pitch = private.clients[i].spawn_pitch;
+        state.delta_angles[movement::PITCH] =
+            movement::angle2short(spawn_pitch) - cmd.angles[movement::PITCH];
         state.delta_angles[movement::YAW] =
             movement::angle2short(spawn_yaw) - cmd.angles[movement::YAW];
         state.delta_angles[movement::ROLL] = -cmd.angles[movement::ROLL];
@@ -663,6 +798,23 @@ fn client_think(
         let weapon = Weapon::from_word(player_state::weapon(ps));
         let feedback = private.fire(world, host, i as i32, eye, forward, weapon);
         let _ = host.send_server_command(Some(seat), &feedback.encode());
+        // A piercing shot damaged more than one dummy: one more
+        // command for each, so the HUD can name every part.
+        if let Feedback::Hit { entity: first, .. } = feedback {
+            for k in 0..private.damage.len() {
+                let d = private.damage[k];
+                let health = private.dummies.get(d.entity as usize).copied().flatten();
+                if let (true, Some(dummy)) = (d.entity != first, health) {
+                    let more = Feedback::Hit {
+                        entity: d.entity,
+                        part: d.part,
+                        damage: d.damage,
+                        health: dummy.health,
+                    };
+                    let _ = host.send_server_command(Some(seat), &more.encode());
+                }
+            }
+        }
     }
 }
 
@@ -891,7 +1043,6 @@ mod tests {
     // apps/pushcube/tests/range.rs.
 
     #[test]
-    #[ignore = "S3 fill: resolve_shot"]
     fn damage_once_per_entity_nearest_part_wins() {
         // Arm then chest of one dummy: one damage, the arm.
         let hits = [
@@ -912,7 +1063,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "S3 fill: resolve_shot"]
     fn rifle_stops_at_the_first_entity_rail_pierces() {
         let hits = [
             box_hit(70, PART_CHEST, 1, 0.2),
@@ -926,7 +1076,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "S3 fill: resolve_shot"]
     fn world_and_crates_stop_even_the_rail() {
         let crate_then_dummy = [
             plain_hit(80, range_shared::CONTENTS_BODY, 0.2),

@@ -410,7 +410,6 @@ fn add(a: Vec3, b: Vec3) -> Vec3 {
 const SHOOTER: i32 = 0;
 
 #[test]
-#[ignore = "S3 fill: fire, resolve_shot, apply_damage"]
 fn lean_headshot_around_a_corner() {
     // A pillar (a tall crate) hides the dummy's hull from the
     // shooter; the dummy leans its head out past the pillar's
@@ -419,8 +418,10 @@ fn lean_headshot_around_a_corner() {
     host.set_entities(&[]);
     let mut game = init(&mut host);
     let origin = [256.0, 0.0, 0.0];
-    // Pillar covers y in [-20, 40] in front of the dummy.
-    game.spawn_crate(&mut host, [200.0, 10.0, 0.0], [8.0, 30.0, 64.0])
+    // Pillar covers y in [-10, 50] in front of the dummy. The
+    // head leans to -y (head box reaches y -19), so the line to
+    // it passes the pillar's -y edge.
+    game.spawn_crate(&mut host, [200.0, 20.0, 0.0], [8.0, 30.0, 64.0])
         .unwrap();
     let n = game
         .spawn_dummy(
@@ -449,7 +450,6 @@ fn lean_headshot_around_a_corner() {
 }
 
 #[test]
-#[ignore = "S3 fill: fire"]
 fn miss_through_the_empty_hull_corner() {
     // Leaning left empties the hull's upper right corner. A shot
     // through it is inside the hull's bounds and meets nothing.
@@ -479,7 +479,6 @@ fn miss_through_the_empty_hull_corner() {
 }
 
 #[test]
-#[ignore = "S3 fill: fire, piercing"]
 fn rail_pierces_two_dummies_rifle_does_not() {
     let mut host = ServerHost::new();
     host.set_entities(&[]);
@@ -513,7 +512,6 @@ fn rail_pierces_two_dummies_rifle_does_not() {
 }
 
 #[test]
-#[ignore = "S3 fill: fire"]
 fn crate_hit_and_crates_stop_the_rail() {
     let mut host = ServerHost::new();
     host.set_entities(&[]);
@@ -545,7 +543,6 @@ fn crate_hit_and_crates_stop_the_rail() {
 }
 
 #[test]
-#[ignore = "S3 fill: fire, resolve_shot"]
 fn damage_once_per_entity_nearest_part_wins() {
     // A shot from the dummy's left side at chest height crosses
     // the left arm, then the chest, then the right arm: one
@@ -578,4 +575,40 @@ fn damage_once_per_entity_nearest_part_wins() {
         game.dummy_health(n),
         Some(100 - range_game::part_damage(Some(PART_LEFT_ARM)))
     );
+}
+
+#[test]
+fn a_downed_dummy_leaves_the_world_and_stands_back_up() {
+    let mut host = ServerHost::new();
+    host.set_entities(&[]);
+    let mut game = init(&mut host);
+    let n = game
+        .spawn_dummy(
+            &mut host,
+            [200.0, 0.0, 0.0],
+            DummyScript {
+                start_ms: START,
+                ..DummyScript::default()
+            },
+        )
+        .unwrap();
+    run_frame(&mut game, &mut host, START + FRAME_MS);
+    let eye = [0.0, 0.0, 25.0];
+    for _ in 0..2 {
+        game.fire(&mut host, SHOOTER, eye, [1.0, 0.0, 0.0], Weapon::Rifle);
+    }
+    assert_eq!(game.dummy_health(n), Some(0), "head shots: 60 + 60 >= 100");
+    let t = START + 2 * FRAME_MS;
+    run_frame(&mut game, &mut host, t);
+    assert_eq!(
+        game.fire(&mut host, SHOOTER, eye, [1.0, 0.0, 0.0], Weapon::Rifle),
+        Feedback::Miss,
+        "a downed dummy is not hit"
+    );
+    run_frame(&mut game, &mut host, t + range_game::DUMMY_RESPAWN_MS);
+    assert_eq!(game.dummy_health(n), Some(100));
+    assert!(matches!(
+        game.fire(&mut host, SHOOTER, eye, [1.0, 0.0, 0.0], Weapon::Rifle),
+        Feedback::Hit { .. }
+    ));
 }
