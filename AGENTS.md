@@ -119,6 +119,7 @@ emcc/em++ scoped to the engine configure.
 | Smoke: demo timedemo | `.venv/bin/python harness/smoke.py --timedemo --wait-frames 600` |
 | Smoke: full 366MB asset set | `.venv/bin/python harness/smoke.py --full` |
 | Seeded playback self-check (same build twice, diff) | `.venv/bin/python harness/smoke.py --seeded-playback --seed 1337 --samples 20` |
+| Manual stepping self-check: real input driven twice under `?step=manual`, probes diffed, plus a negative control | `.venv/bin/python harness/smoke.py --manual-stepping` |
 | Record golden ledger | `.venv/bin/python harness/playback.py record --demo demo088-test1 --seed 1337 --samples 20 --out harness/out/golden` |
 | Record from demo file (pluggable) | `.venv/bin/python harness/playback.py record --demo ~/demos/match.dm_71 --seed 42 --full --out harness/out/match-golden` |
 | Compare two builds, same demo+seed | `.venv/bin/python harness/playback.py compare --demo demo088-test1 --seed 1337 --baseline-dist dist-main --candidate-dist dist --out harness/out/compare` |

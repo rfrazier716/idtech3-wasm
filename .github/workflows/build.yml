@@ -116,6 +116,7 @@ jobs:
           .venv/bin/python harness/smoke.py --dist dist-debug --map aggressor --wait-frames 1200
           .venv/bin/python harness/smoke.py --dist dist-debug --timedemo --wait-frames 600
           .venv/bin/python harness/smoke.py --dist dist-debug --seeded-playback --seed 1337 --samples 10
+          .venv/bin/python harness/smoke.py --dist dist-debug --manual-stepping
           .venv/bin/python harness/raw-page-smoke.py
           .venv/bin/python harness/raw-seeded.py
           .venv/bin/python harness/raw-scenes.py

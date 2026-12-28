@@ -376,12 +376,74 @@ def _fill_memfs_out(memfs_out, files: dict) -> None:
                 break
 
 
+class ManualPage:
+    """Driver for the debug page's manual stepping
+    (?step=manual, web/raw-debug.html). Frames run only when
+    the driver steps; real DOM input dispatched between steps
+    lands in exactly the next frame, stamped with the page's
+    synthetic clock, so a driven run repeats exactly."""
+
+    def __init__(self, page, console):
+        self.page = page
+        self.console = console
+        self._seen = 0
+
+    def _pull_logs(self):
+        logs = self.page.evaluate(
+            "n => window.__rawHost.logs.slice(n)", self._seen)
+        self.console.extend(logs)
+        self._seen += len(logs)
+
+    def step(self, n=1):
+        """Run n frames; returns the probe after them."""
+        probe = self.page.evaluate("n => window.__rawHost.step(n)", n)
+        self._pull_logs()
+        return probe
+
+    def probe(self):
+        return self.page.evaluate("() => window.__rawHost.probe()")
+
+    def exec(self, line):
+        """Queue a console line for the next step."""
+        self.page.evaluate("l => window.__rawHost.exec(l)", line)
+
+    def press(self, key):
+        """Real keydown and keyup on the game canvas
+        (Playwright key name, e.g. ArrowDown, Enter)."""
+        self.page.locator("#game").focus()
+        self.page.keyboard.press(key)
+
+    def mouse_to(self, x, y):
+        """Real mouse move to canvas pixel (x, y)."""
+        box = self.page.locator("#game").bounding_box()
+        self.page.mouse.move(box["x"] + x, box["y"] + y)
+
+    def step_until(self, done, limit, chunk=1):
+        """Step until done(probe, console) holds; returns the
+        probe. Raises after `limit` frames: a driven run that
+        never reaches its condition is a failure, not a
+        timeout to wait out."""
+        ran = 0
+        probe = self.probe()
+        while not done(probe, self.console):
+            if ran >= limit:
+                raise RuntimeError(
+                    f"condition not reached after {ran} frames; "
+                    f"probe {probe}")
+            probe = self.step(chunk)
+            ran += chunk
+        return probe
+
+
 def _run_engine_raw(args, cmds, dist, stop_when=None, extra_files=None,
-                    memfs_out=None):
+                    memfs_out=None, drive=None):
     """Boot the raw artifact. Startup commands keep their
     exact order and spelling, joined for ?exec= and queued
     before the first frame; ?harness=1 holds stepping
-    until the pack set settles (see web/raw.html)."""
+    until the pack set settles (see web/raw.html). With
+    drive, the page boots in manual stepping and
+    drive(ManualPage) runs the whole session; stop_when and
+    the wall-clock poll do not apply."""
     tmp_root = OUT / "tmp"
     tmp_root.mkdir(parents=True, exist_ok=True)
     serve = Path(tempfile.mkdtemp(prefix="raw-serve-", dir=tmp_root))
@@ -405,6 +467,8 @@ def _run_engine_raw(args, cmds, dist, stop_when=None, extra_files=None,
         poll_ms = getattr(args, "poll_ms", 1000)
         exec_line = ";".join(cmds)
         url = f"http://127.0.0.1:{port}/raw.html?harness=1"
+        if drive is not None:
+            url += "&step=manual"
         if exec_line:
             url += "&exec=" + urllib.parse.quote(exec_line, safe="")
         with sync_playwright() as p:
@@ -418,6 +482,19 @@ def _run_engine_raw(args, cmds, dist, stop_when=None, extra_files=None,
             page.goto(url)
             seen_logs = 0
             deadline = time.time() + args.timeout
+            if drive is not None:
+                page.set_default_timeout(args.timeout * 1000)
+                page.wait_for_function(
+                    "() => window.__rawHost?.manual === true")
+                page.evaluate("() => window.__rawHost.booted()")
+                manual = ManualPage(page, console)
+                manual._pull_logs()
+                try:
+                    drive(manual)
+                except Exception as exc:  # reported, not raised
+                    console.append(f"DRIVE FAILED: {exc}")
+                seen_logs = manual._seen
+                deadline = 0
             while time.time() < deadline:
                 page.wait_for_timeout(poll_ms)
                 try:
@@ -460,7 +537,7 @@ def _run_engine_raw(args, cmds, dist, stop_when=None, extra_files=None,
 
 
 def run_engine(args, cmds, dist, stop_when=None, extra_files=None,
-               memfs_out=None):
+               memfs_out=None, drive=None):
     """Boot engine in browser host, return (console_lines,
     {shot_name: bytes}). stop_when(console, shot_names)
     -> bool ends polling early. extra_files entries are
@@ -471,11 +548,16 @@ def run_engine(args, cmds, dist, stop_when=None, extra_files=None,
     stall_script (init script, virtual-clock), fatal_
     markers (console substrings that end polling; default
     ERROR:/CONTEXT_LOST), poll_ms, viewport.
+
+    drive(ManualPage) runs a manually stepped session with
+    real browser input instead (debug build only).
     """
     dist = Path(dist)
     if is_raw_dist(dist):
         return _run_engine_raw(args, cmds, dist, stop_when,
-                               extra_files, memfs_out)
+                               extra_files, memfs_out, drive)
+    if drive is not None:
+        raise ValueError("drive needs the raw debug build")
     if (dist / "ioquake3.html").is_file():
         return _run_engine_legacy(args, cmds, dist, stop_when,
                                   extra_files, memfs_out)
@@ -614,6 +696,78 @@ def screenshot_diff(pa: Path, pb: Path):
     return mad, frac
 
 
+# Menu session for --manual-stepping: (input, frames after).
+# Mouse targets are canvas pixels; keys are Playwright names.
+MANUAL_SESSION = [
+    (("mouse", 400, 300), 2), (("mouse", 420, 330), 2),
+    (("key", "ArrowDown"), 3), (("key", "ArrowDown"), 3),
+    (("mouse", 200, 150), 2), (("key", "Enter"), 5),
+    (("key", "Escape"), 5), (("mouse", 600, 450), 2),
+]
+
+
+def manual_stepping(args, cmds, dist) -> int:
+    """Manual stepping self-check (debug build). Same seed,
+    clock and input on the same frames, run twice, must give
+    identical probes after every step. A third run with the
+    last mouse target moved 10 pixels must give a different
+    final probe on the same step count, so the comparison
+    sees real input and is not vacuous."""
+    cmds = cmds + ["+set fixedtime 50", f"+set harness_seed {args.seed}"]
+
+    def session(events=MANUAL_SESSION):
+        trace = []
+
+        def drive(page):
+            trace.append(page.step_until(lambda p, _c: p["menu"], limit=600))
+            trace.append(page.step(5))
+            for event, frames in events:
+                if event[0] == "mouse":
+                    page.mouse_to(event[1], event[2])
+                else:
+                    page.press(event[1])
+                trace.append(page.step(frames))
+
+        console, _ = run_engine(args, cmds, dist, drive=drive)
+        failed = [l for l in console if l.startswith("DRIVE FAILED")]
+        return trace, failed
+
+    runs = []
+    for run in (1, 2):
+        trace, failed = session()
+        (OUT / f"manual-probes-run{run}.json").write_text(
+            json.dumps(trace, indent=1))
+        if failed:
+            print(f"run{run}: {failed[0]}")
+            print("MANUAL STEPPING: FAIL")
+            return 1
+        print(f"run{run}: {len(trace)} probes, final {json.dumps(trace[-1])}")
+        runs.append(trace)
+    ok = len(runs[0]) == len(MANUAL_SESSION) + 2 and runs[0] == runs[1]
+    diffs = [i for i, (a, b) in enumerate(zip(*runs)) if a != b]
+    print(f"probe diff: {len(diffs)} steps differ"
+          + (f" (first {diffs[0]}: {runs[0][diffs[0]]} vs "
+             f"{runs[1][diffs[0]]})" if diffs else ""))
+    cursors = {json.dumps(p.get("cursor")) for p in runs[0]}
+    if len(cursors) < 2:
+        print("ERROR: the UI cursor never moved under real mouse input")
+        ok = False
+    moved = list(MANUAL_SESSION)
+    (_, x, y), frames = moved[-1]
+    moved[-1] = (("mouse", x + 10, y), frames)
+    other, failed = session(moved)
+    differs = (len(other) == len(runs[0])
+               and other[-1]["steps"] == runs[0][-1]["steps"]
+               and other[-1]["cursor"] != runs[0][-1]["cursor"])
+    print(f"negative control (last mouse target +10px): final cursor "
+          f"{other[-1].get('cursor') if other else None} vs "
+          f"{runs[0][-1]['cursor']}: {'differs' if differs else 'SAME'}")
+    if failed or not differs:
+        ok = False
+    print("MANUAL STEPPING:", "pass" if ok else "FAIL")
+    return 0 if ok else 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dist", default=str(ROOT / "dist-debug"))
@@ -627,6 +781,10 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=180)
     ap.add_argument("--seeded-playback", action="store_true",
                     help="seeded deterministic demo playback, run twice, diff ledgers+screenshots")
+    ap.add_argument("--manual-stepping", action="store_true",
+                    help="debug build: drive the menu with real input under "
+                         "manual stepping twice, diff the probes, plus a "
+                         "shifted-input negative control")
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--samples", type=int, default=20,
                     help="state+screenshot samples (every 30 frames) for seeded playback")
@@ -711,6 +869,9 @@ def main() -> int:
             ok = False
         print("SEEDED PLAYBACK:", "pass" if ok else "FAIL")
         return 0 if ok else 1
+
+    if args.manual_stepping:
+        return manual_stepping(args, cmds, dist)
 
     if args.bot_status:
         # [gate] M7.1b bot/status screenshot route. C behavior:
