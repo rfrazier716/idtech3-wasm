@@ -135,14 +135,82 @@ impl OrientedBox {
     ///
     /// `None` means the trace runs its whole length without a hit.
     pub fn trace(&self, start: Vec3, end: Vec3, query: Bounds) -> Option<OrientedHit> {
-        let _ = (start, end, query);
-        todo!("S1 executor: oriented box trace")
+        const CLIP_EPSILON: f64 = 0.125;
+
+        let (offset, q) = query.centered();
+        let q = q.maxs;
+        let s = (start + offset - self.center).turned(&self.axes);
+        let e = (end + offset - self.center).turned(&self.axes);
+        let grown: [f32; 3] = core::array::from_fn(|i| {
+            let axis = self.axes[i];
+            self.half[i] + axis[0].abs() * q[0] + axis[1].abs() * q[1] + axis[2].abs() * q[2]
+        });
+
+        // Distances outside each face at the start and end, in face order.
+        let faces: [(f32, f32, usize, f32); 6] = core::array::from_fn(|f| {
+            let (i, sign) = (f / 2, if f % 2 == 0 { 1.0 } else { -1.0 });
+            (sign * s[i] - grown[i], sign * e[i] - grown[i], i, sign)
+        });
+
+        if faces.iter().all(|&(d1, _, _, _)| d1 <= 0.0) {
+            let (back, _) = (start - end).normalized();
+            return Some(OrientedHit {
+                fraction: 0.0,
+                end_pos: start,
+                normal: back,
+                start_solid: true,
+            });
+        }
+
+        let mut enter = -1.0_f64;
+        let mut leave = 1.0_f64;
+        let mut entered = None;
+        for &(d1, d2, i, sign) in &faces {
+            let (d1, d2) = (f64::from(d1), f64::from(d2));
+            if d1 > 0.0 && (d2 >= CLIP_EPSILON || d2 >= d1) {
+                return None;
+            }
+            if d1 <= 0.0 && d2 <= 0.0 {
+                continue;
+            }
+            if d1 > d2 {
+                let f = ((d1 - CLIP_EPSILON) / (d1 - d2)).max(0.0);
+                if f > enter {
+                    enter = f;
+                    entered = Some((i, sign));
+                }
+            } else {
+                let f = ((d1 + CLIP_EPSILON) / (d1 - d2)).min(1.0);
+                if f < leave {
+                    leave = f;
+                }
+            }
+        }
+        let (i, sign) = entered?;
+        if enter >= leave {
+            return None;
+        }
+        let fraction = enter as f32;
+        Some(OrientedHit {
+            fraction,
+            end_pos: start.toward(end, fraction),
+            normal: self.axes[i] * sign,
+            start_solid: false,
+        })
     }
 
     /// The exact world bounding box: `center ± reach`, with reach along
     /// world axis `j` equal to `Σi |axes[i][j]| * half[i]`.
     pub fn bounds(&self) -> Bounds {
-        todo!("S1 executor: oriented box bounds")
+        let reach = Vec3(core::array::from_fn(|j| {
+            self.axes[0][j].abs() * self.half[0]
+                + self.axes[1][j].abs() * self.half[1]
+                + self.axes[2][j].abs() * self.half[2]
+        }));
+        Bounds {
+            mins: self.center - reach,
+            maxs: self.center + reach,
+        }
     }
 }
 
@@ -764,7 +832,6 @@ mod tests {
     // ---------- fuzz: kernel against reference ----------
 
     #[test]
-    #[ignore = "S1 executor"]
     fn fuzz_point_traces_match_reference() {
         let mut rng = Rng(SEED ^ 3);
         let mut compared = 0;
@@ -782,7 +849,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "S1 executor"]
     fn fuzz_swept_boxes_exact_unrotated() {
         let mut rng = Rng(SEED ^ 4);
         let mut compared = 0;
@@ -825,7 +891,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "S1 executor"]
     fn fuzz_swept_boxes_never_miss_rotated() {
         let mut rng = Rng(SEED ^ 5);
         let mut deep = 0;
@@ -889,7 +954,6 @@ mod tests {
 
     /// Seeded fault "missing early stop" turns this red.
     #[test]
-    #[ignore = "S1 executor"]
     fn point_hit_stops_short_of_face() {
         let b = unit_box();
         let (start, end) = (Vec3([100.0, 0.0, 0.0]), Vec3([0.0, 0.0, 0.0]));
@@ -919,7 +983,6 @@ mod tests {
     /// of a 30 degree yaw, the target point lands outside the thin side of
     /// the box.
     #[test]
-    #[ignore = "S1 executor"]
     fn rotated_point_trace_uses_world_to_box_rotation() {
         let b = OrientedBox {
             center: Vec3::ZERO,
@@ -947,7 +1010,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "S1 executor"]
     fn point_trace_parallel_to_face() {
         let b = unit_box();
         let expected = ((40.0 - EPS) / 100.0) as f32;
@@ -983,7 +1045,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "S1 executor"]
     fn point_trace_along_edge() {
         let b = unit_box();
         // On the line of the +y/+z edge: enters through the +x face.
@@ -1004,7 +1065,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "S1 executor"]
     fn point_trace_through_corner() {
         let b = unit_box();
         // Equal enter fractions on +x, +y, +z: the first face in order wins.
@@ -1038,7 +1098,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "S1 executor"]
     fn start_inside_is_solid_at_zero_with_back_normal() {
         let b = unit_box();
         let start = Vec3([1.0, 2.0, 3.0]);
@@ -1069,7 +1128,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "S1 executor"]
     fn zero_length_traces() {
         let b = unit_box();
         // Inside: a hit with a zero normal.
@@ -1093,7 +1151,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "S1 executor"]
     fn thin_box_is_hit_head_on_and_edge_on() {
         let b = OrientedBox {
             center: Vec3::ZERO,
@@ -1126,7 +1183,6 @@ mod tests {
 
     /// Seeded fault "swept extents not grown" turns this red.
     #[test]
-    #[ignore = "S1 executor"]
     fn swept_box_unrotated_matches_minkowski_box() {
         let b = unit_box();
         // Asymmetric query box: offset (-1, 0, 0), half extents (3, 1, 1).
@@ -1166,7 +1222,6 @@ mod tests {
     /// box yawed 45 degrees reaches x = 14.142, so a cube of half size 4
     /// sliding along -x touches it at x = 18.142.
     #[test]
-    #[ignore = "S1 executor"]
     fn swept_box_rotated_never_misses_corner_contact() {
         let b = OrientedBox {
             axes: yaw(45.0),
@@ -1189,7 +1244,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "S1 executor"]
     fn bounds_are_exact_reach() {
         let b = unit_box();
         assert_eq!(b.bounds(), cube(10.0));
