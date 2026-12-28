@@ -522,6 +522,12 @@ fn runtime_game_call(call: GameCall) -> SdkGameCall {
 }
 
 impl GameModule for QvmGameAdapter {
+    fn needs_image(&self) -> bool {
+        true
+    }
+    fn load_image(&mut self, image: &[u8]) -> Result<(), ModuleFault> {
+        QvmGameAdapter::load_image(self, image)
+    }
     fn dispatch(
         &mut self,
         host: &mut dyn GameHost,
@@ -1143,6 +1149,12 @@ fn runtime_cgame_call(call: CgameCall) -> SdkCgameCall {
 }
 
 impl CgameModule for QvmCgameAdapter {
+    fn needs_image(&self) -> bool {
+        true
+    }
+    fn load_image(&mut self, image: &[u8]) -> Result<(), ModuleFault> {
+        QvmCgameAdapter::load_image(self, image)
+    }
     fn dispatch(
         &mut self,
         host: &mut dyn CgameHost,
@@ -1854,6 +1866,12 @@ fn runtime_ui_call(call: UiCall) -> Option<SdkUiCall> {
 }
 
 impl UiModule for QvmUiAdapter {
+    fn needs_image(&self) -> bool {
+        true
+    }
+    fn load_image(&mut self, image: &[u8]) -> Result<(), ModuleFault> {
+        QvmUiAdapter::load_image(self, image)
+    }
     fn dispatch(
         &mut self,
         host: &mut dyn UiHost,

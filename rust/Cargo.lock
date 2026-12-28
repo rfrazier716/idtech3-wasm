@@ -130,6 +130,7 @@ dependencies = [
  "idt3-cgame-api",
  "idt3-engine",
  "idt3-game-api",
+ "idt3-host-web",
  "idt3-movement",
  "idt3-netcode",
  "idt3-pushcube-cgame",

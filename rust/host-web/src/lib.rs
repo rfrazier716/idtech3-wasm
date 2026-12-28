@@ -19,4 +19,4 @@ pub mod gl_imports;
 #[cfg(target_arch = "wasm32")]
 mod heap;
 #[cfg(target_arch = "wasm32")]
-mod wasm;
+pub mod wasm;

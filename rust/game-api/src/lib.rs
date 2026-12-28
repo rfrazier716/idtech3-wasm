@@ -544,6 +544,22 @@ pub trait GameModule {
     ) -> Result<GameAnswer, ModuleFault>;
 
     fn with_world_entities(&mut self, f: &mut dyn FnMut(&mut dyn WorldEntities));
+
+    /// Whether this module loads from a `vm/qagame.qvm`
+    /// image. A native module is linked into the binary
+    /// and names no image; the QVM adapter answers true
+    /// so composition reads and forwards the image at
+    /// map load, the mixed-slot shape.
+    fn needs_image(&self) -> bool {
+        false
+    }
+
+    /// Load the module image composition read. Native
+    /// modules ignore it; the QVM adapter loads its
+    /// guest.
+    fn load_image(&mut self, _image: &[u8]) -> Result<(), ModuleFault> {
+        Ok(())
+    }
 }
 
 /// Drive one re-entrant host step to completion: dispatch each

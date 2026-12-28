@@ -32,13 +32,34 @@ case "${IDT3_CBOT:-}" in
         exit 1
         ;;
 esac
+# Single-binary SDK app build: the Tier 3 app crate is
+# the composition root, native modules linked in, asset
+# packs served beside the page (baseoa/ plus the app
+# overlay, e.g. pushcube/pak0.pk3 from
+# examples/push-cube/build-sdk-assets.py). The app
+# artifact takes the host_web.wasm name the shell loads.
+package="idt3-host-web"
+artifact="host_web.wasm"
+case "${IDT3_SDK_APP:-}" in
+    "") ;;
+    pushcube)
+        package="idt3-pushcube-app"
+        artifact="pushcube_app.wasm"
+        features="$features --lib --no-default-features"
+        echo "IDT3_SDK_APP=pushcube: native push-cube SDK app build" >&2
+        ;;
+    *)
+        echo "IDT3_SDK_APP must be unset or pushcube (got '${IDT3_SDK_APP}')" >&2
+        exit 1
+        ;;
+esac
 mkdir -p dist-host
 root="$(pwd)"
 # Linker map for the guardrails product retired-C check: every
 # linked object must be a Rust codegen unit.
-(cd rust && RUSTFLAGS="-C link-arg=-Map=$root/dist-host/host_web.map" cargo build -p idt3-host-web --target wasm32-unknown-unknown --release $features)
+(cd rust && RUSTFLAGS="-C link-arg=-Map=$root/dist-host/host_web.map" cargo build -p "$package" --target wasm32-unknown-unknown --release $features)
 
-cp rust/target/wasm32-unknown-unknown/release/host_web.wasm dist-host/host_web.wasm
+cp "rust/target/wasm32-unknown-unknown/release/$artifact" dist-host/host_web.wasm
 # Flip page beside the Emscripten page: raw.html plus the
 # hand-written shell, served from dist-host beside a
 # baseoa/ pack directory (symlink or copy from dist/).

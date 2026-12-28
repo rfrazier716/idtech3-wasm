@@ -31,7 +31,9 @@ use runtime::audio::{MixSettings, Mixer, MixerConfig, OutputSpec, SampleFormat};
 use runtime::cinematics::{CinRequest, CinStatus, Cinematics};
 use runtime::client::{ClientSettings, Effect, Effects};
 use runtime::client_host::ui::UiFileLoader;
-use runtime::client_host::{FrameArgs, QvmCgame, Request as ClientRequest, UiCall};
+use runtime::client_host::{
+    CgameGuest, CgameSlot, FrameArgs, Request as ClientRequest, UiCall, UiGuest,
+};
 use runtime::engine_step::{EngineFault, StepFacts, StepLeg};
 use runtime::engine_wiring::Subsystems;
 use runtime::mumble::MumbleLink;
@@ -39,8 +41,8 @@ use runtime::render::gpu::Gpu;
 use runtime::render::host::{Host as RenderHost, LogLevel};
 use runtime::render::renderer::{RenderConfig, Renderer};
 use runtime::server_host::{
-    EngineRequest, FrameExternal, GameAnswer, GameCall, LifecycleFacts, LifecycleOutcome,
-    PacketExternal, QvmGame, ResumeResult, SpawnKind, Step as ServerStep,
+    EngineRequest, FrameExternal, Game, GameAnswer, GameCall, GameSlot, LifecycleFacts,
+    LifecycleOutcome, PacketExternal, ResumeResult, SpawnKind, Step as ServerStep,
 };
 use runtime::shim::{AviHandle, AviLeg, AviSession};
 use runtime::vfs::{Candidate, Directory, Listing, MountId, Mounts, Pack, Progress, Query};
@@ -131,13 +133,14 @@ impl AssetConfig {
 /// How an app configures composition: asset overlay plus
 /// optional module registration. The default is the
 /// OpenArena shape: baseoa packs, QVM slots driven by the
-/// legacy hosts. A registered `ModuleSpec` is held by
-/// composition and constructed through
-/// `EngineComposition::construct_modules`; driving the
-/// composed modules through typed host execution is the
-/// adapter slice remainder named in the campaign issue,
-/// so registration alone does not change the product
-/// path yet.
+/// legacy hosts. A registered `ModuleSpec` drives the
+/// frame loop: each slot is constructed fresh at its
+/// load point (menu load, map spawn, cgame init) and
+/// driven through the typed host face of the same
+/// dispatch the QVM guests trap into. A slot whose
+/// module names an image (the QVM adapter) reads
+/// `vm/*.qvm` from the packs as before; a native module
+/// is linked into the binary and its pack is asset-only.
 #[derive(Clone)]
 pub struct CompositionConfig {
     pub assets: AssetConfig,
@@ -636,14 +639,16 @@ pub struct EngineComposition<G: Gpu> {
     pub dma_ring: Vec<u8>,
     pub dma_pos_samples: i32,
     pub audio_open: Option<AudioOutputConfig>,
-    /// Client guest host: cgame and UI QVMs, trap
+    /// Client host: cgame and UI slots (QVM guests or
+    /// registered native modules), trap and typed host
     /// dispatch, console, cinematics, script set, and
     /// the retained services that own renderer, host
     /// files and packs, and mixer.
-    pub client_host: Box<ClientHost<CallbackTransport, QvmCgame, GuestServices<G>, NoInput>>,
-    /// Server guest host: game QVM trap dispatch and bot
-    /// dispatch over the composition engine services.
-    pub server_host: Box<ServerHost<CompositionEngine, QvmGame>>,
+    pub client_host: Box<ClientHost<CallbackTransport, CgameSlot, GuestServices<G>, NoInput>>,
+    /// Server host: game slot (QVM guest or registered
+    /// native module) trap and typed host dispatch and
+    /// bot dispatch over the composition engine services.
+    pub server_host: Box<ServerHost<CompositionEngine, GameSlot>>,
     pub voip_capture: Option<Box<VoipCapture>>,
     pub voip_settings: VoipSettings,
     pub voip_packets: Vec<VoipPacket>,
@@ -909,6 +914,27 @@ impl<G: Gpu> EngineComposition<G> {
                 _ => runtime::transport::SendOutcome::UnknownEndpoint,
             }),
         );
+        // Registered modules drive the frame loop through
+        // the native slots; no registration keeps the
+        // legacy QVM slots, the OpenArena shape. Load
+        // points reconstruct each slot fresh from the
+        // spec, so these first instances only name the
+        // slot kind before the first load.
+        let (cgame_slot, ui_slot, game_slot) = match &config.modules {
+            Some(spec) => {
+                let set = crate::modules::construct_modules(spec);
+                (
+                    CgameSlot::native(set.cgame),
+                    runtime::client_host::UiSlot::native(set.ui),
+                    GameSlot::native(set.game),
+                )
+            }
+            None => (
+                CgameSlot::qvm(),
+                runtime::client_host::UiSlot::qvm(),
+                GameSlot::qvm(),
+            ),
+        };
         Self {
             wiring: EngineWiring::new(48, 128, false),
             render_config: RenderConfig {
@@ -922,16 +948,20 @@ impl<G: Gpu> EngineComposition<G> {
             dma_ring: alloc::vec![0u8; output.ring_bytes()],
             dma_pos_samples: 0,
             audio_open: None,
-            client_host: Box::new(ClientHost::new(
-                runtime::ClientCore::new(ClientSettings::default()),
-                transport,
-                QvmCgame::empty(),
-                services,
-                NoInput,
-            )),
+            client_host: Box::new({
+                let mut host = ClientHost::new(
+                    runtime::ClientCore::new(ClientSettings::default()),
+                    transport,
+                    cgame_slot,
+                    services,
+                    NoInput,
+                );
+                host.ui_guest = ui_slot;
+                host
+            }),
             server_host: Box::new(ServerHost::new(
                 CompositionEngine::with_harness(alloc::rc::Rc::clone(&harness)),
-                QvmGame::empty(),
+                game_slot,
             )),
             voip_capture: VoipCapture::new().ok().map(Box::new),
             voip_settings: VoipSettings::default(),
@@ -1005,6 +1035,42 @@ impl<G: Gpu> EngineComposition<G> {
             .modules
             .as_ref()
             .map(crate::modules::construct_modules)
+    }
+
+    /// Reconstruct the game slot fresh from the
+    /// registered spec, as a map load does. No
+    /// registration keeps the legacy QVM slot.
+    fn fresh_game_module(&mut self) {
+        if let Some(spec) = &self.config.modules {
+            *self.server_host.game_mut() = GameSlot::native((spec.game)());
+        }
+    }
+
+    /// Reconstruct the cgame slot fresh from the
+    /// registered spec, as cgame init does.
+    fn fresh_cgame_module(&mut self) {
+        if let Some(spec) = &self.config.modules {
+            self.client_host.cgame = CgameSlot::native((spec.cgame)());
+        }
+    }
+
+    /// Reconstruct the UI slot fresh from the registered
+    /// spec, as a menu load does.
+    fn fresh_ui_module(&mut self) {
+        if let Some(spec) = &self.config.modules {
+            self.client_host.ui_guest = runtime::client_host::UiSlot::native((spec.ui)());
+        }
+    }
+
+    /// Whether the registered game module is native:
+    /// linked into the binary, no `vm/qagame.qvm` image.
+    /// Pure-pack checks verify pk3 module identity, which
+    /// a native module does not have to verify, so the
+    /// local server runs unpure for a native game instead
+    /// of judging the client against OpenArena module
+    /// checksums it is not running.
+    fn native_game_registered(&self) -> bool {
+        self.config.modules.is_some() && !self.server_host.game().needs_image()
     }
 
     /// Guest glconfig_t bytes from canvas and capability
@@ -2865,13 +2931,14 @@ impl<G: Gpu> EngineComposition<G> {
             checksum_rand,
             // sv_pure cvar, product default 1: the scenes
             // harness sets 0, as it does for the product.
-            pure: self
-                .harness
-                .borrow()
-                .cvars
-                .get("sv_pure")
-                .map(|v| v != "0")
-                .unwrap_or(true),
+            pure: !self.native_game_registered()
+                && self
+                    .harness
+                    .borrow()
+                    .cvars
+                    .get("sv_pure")
+                    .map(|v| v != "0")
+                    .unwrap_or(true),
             bot_enable: self
                 .harness
                 .borrow()
@@ -3013,6 +3080,7 @@ impl<G: Gpu> EngineComposition<G> {
         requests: &mut Vec<HostRequest>,
     ) -> Result<(), String> {
         self.ensure_match_configured();
+        self.fresh_game_module();
         self.sync_server_files();
         self.sync_server_cvars();
         self.server_host.set_record_traps(false);
@@ -3029,13 +3097,23 @@ impl<G: Gpu> EngineComposition<G> {
             let _ = console
                 .cvars
                 .set_safe(b"com_protocol", Some(b"71"), &mut console.out);
-            let _ = console
-                .cvars
-                .set_safe(b"com_gamename", Some(b"baseoa"), &mut console.out);
+            let gamename = self.config.assets.fs_game.clone();
+            let _ = console.cvars.set_safe(
+                b"com_gamename",
+                Some(gamename.as_bytes()),
+                &mut console.out,
+            );
+            if self.native_game_registered() {
+                let console = self.server_host.console_mut();
+                let _ = console
+                    .cvars
+                    .set_safe(b"sv_pure", Some(b"0"), &mut console.out);
+            }
             self.sync_server_cvars();
-            // sv_pure stays at its product default: the
-            // referenced-pack report joins from the mount
-            // table (pak_facts, pak_checksums).
+            // Otherwise sv_pure stays at its product
+            // default: the referenced-pack report joins
+            // from the mount table (pak_facts,
+            // pak_checksums).
         }
         let facts = self.lifecycle_facts(now_ms, true);
         let order = runtime::server::MapOrder {
@@ -3093,14 +3171,23 @@ impl<G: Gpu> EngineComposition<G> {
         runtime::client::PakFacts {
             server_id: self.client_host.core.server_id,
             checksum_feed: self.client_host.core.checksum_feed,
-            cgame_pure_checksum: host
-                .mounts
-                .pure_checksum_of(b"vm/cgame.qvm")
-                .map(|sum| sum as i32),
-            ui_pure_checksum: host
-                .mounts
-                .pure_checksum_of(b"vm/ui.qvm")
-                .map(|sum| sum as i32),
+            // A native module has no vm/*.qvm in any pack;
+            // naming the OpenArena module checksum for it
+            // would claim a module that is not running.
+            cgame_pure_checksum: if self.client_host.cgame.needs_image() {
+                host.mounts
+                    .pure_checksum_of(b"vm/cgame.qvm")
+                    .map(|sum| sum as i32)
+            } else {
+                None
+            },
+            ui_pure_checksum: if self.client_host.ui_guest.needs_image() {
+                host.mounts
+                    .pure_checksum_of(b"vm/ui.qvm")
+                    .map(|sum| sum as i32)
+            } else {
+                None
+            },
             general_pure_checksums: host
                 .mounts
                 .referenced_pure_checksums()
@@ -3117,7 +3204,7 @@ impl<G: Gpu> EngineComposition<G> {
             referenced_pure_report: host.mounts.proof(),
             base_dir: b"baseoa".to_vec(),
             base_paks: 1,
-            current_game_dir: b"baseoa".to_vec(),
+            current_game_dir: self.config.assets.fs_game.as_bytes().to_vec(),
             ..runtime::client::PakFacts::default()
         }
     }
@@ -3967,8 +4054,10 @@ impl<G: Gpu> EngineComposition<G> {
         if self.renderer_stale && !self.ui_menu_active {
             self.reopen_renderer(requests, true);
         }
-        // Menu leg: once vm/ui.qvm is readable from cache
-        // or a mounted pack, a renderer exists, and every
+        // Menu leg: once the UI module is loadable (a
+        // native module linked into the binary, or
+        // vm/ui.qvm readable from cache or a mounted
+        // pack), a renderer exists, and every
         // requested pack has settled, load the UI guest,
         // init it, and set the main menu, the CL_InitUI
         // sequence. The pack gate matters: the UI init
@@ -3987,12 +4076,13 @@ impl<G: Gpu> EngineComposition<G> {
                 .values()
                 .any(|r| r.class == StorageClass::PackCache)
             && self.client_host.services.renderer.is_some()
-            && self
-                .client_host
-                .services
-                .host
-                .read_named("vm/ui.qvm")
-                .is_some()
+            && (!self.client_host.ui_guest.needs_image()
+                || self
+                    .client_host
+                    .services
+                    .host
+                    .read_named("vm/ui.qvm")
+                    .is_some())
         {
             let loaded = self.load_ui().and_then(|()| {
                 self.call_ui(UiCall::Init {
@@ -4604,7 +4694,12 @@ impl<G: Gpu> EngineComposition<G> {
     }
 
     fn init_cgame_requests(&mut self, requests: &mut Vec<HostRequest>) -> Result<usize, Fault> {
-        let image = self.client_host.services.host.read_named("vm/cgame.qvm");
+        self.fresh_cgame_module();
+        let image = if self.client_host.cgame.needs_image() {
+            self.client_host.services.host.read_named("vm/cgame.qvm")
+        } else {
+            None
+        };
         let step = self.client_host.init_cgame(image.as_deref())?;
         let count = step.effects.effects.len();
         self.settle_host_step(step, requests);
@@ -4624,9 +4719,14 @@ impl<G: Gpu> EngineComposition<G> {
         Ok(step.effects.effects.len())
     }
 
-    /// Load the UI guest (`vm/ui.qvm`) and run one UI
-    /// entry with the composition file loader.
+    /// Load the UI module and run one UI entry with the
+    /// composition file loader. A native module loads
+    /// from the binary; a QVM slot reads `vm/ui.qvm`.
     pub fn load_ui(&mut self) -> Result<(), Fault> {
+        self.fresh_ui_module();
+        if !self.client_host.ui_guest.needs_image() {
+            return self.client_host.load_ui(&[]);
+        }
         let image = self
             .client_host
             .services
@@ -4749,20 +4849,30 @@ impl<G: Gpu> EngineComposition<G> {
         value
     }
 
-    /// Load the game guest (`vm/qagame.qvm`) into the
-    /// server host and run one game entry; trap dispatch
-    /// and bot dispatch settle inside ServerHost.
+    /// Load the game module into the server host and run
+    /// one game entry; trap and typed dispatch settle
+    /// inside ServerHost. A native module loads from the
+    /// binary; a QVM slot reads `vm/qagame.qvm`.
     pub fn load_game(&mut self) -> Result<(), Fault> {
         self.sync_server_files();
+        self.fresh_game_module();
+        if !self.server_host.game_mut().needs_image() {
+            return self.server_host.game_mut().load(&[]);
+        }
         let image = self
             .client_host
             .services
             .host
             .read_named("vm/qagame.qvm")
             .ok_or_else(|| Fault::Drop(String::from("VM_Create on game failed")))?;
-        let game = QvmGame::load(&image)
-            .map_err(|_| Fault::Drop(String::from("VM_Create on game failed")))?;
-        *self.server_host.game_mut() = game;
+        if self.config.modules.is_some() {
+            // Mixed slot: the registered QVM adapter loads
+            // the image through its module contract.
+            return self.server_host.game_mut().load(&image);
+        }
+        let mut slot = GameSlot::qvm();
+        slot.load(&image)?;
+        *self.server_host.game_mut() = slot;
         Ok(())
     }
 

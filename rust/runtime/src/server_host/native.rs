@@ -46,9 +46,7 @@ pub(crate) fn sdk_call(call: GameCall) -> SdkCall {
         GameCall::ClientDisconnect { seat: index } => {
             SdkCall::ClientDisconnect { seat: seat(index) }
         }
-        GameCall::ClientCommand { seat: index } => {
-            SdkCall::ClientCommand { seat: seat(index) }
-        }
+        GameCall::ClientCommand { seat: index } => SdkCall::ClientCommand { seat: seat(index) },
         GameCall::ClientThink { seat: index } => SdkCall::ClientThink { seat: seat(index) },
         GameCall::RunFrame { time } => SdkCall::RunFrame {
             level_time_ms: time,
@@ -126,8 +124,7 @@ impl Game for NativeGame {
                     sdk_types::HostStep::Done(()) => break,
                     sdk_types::HostStep::Nested(next) => {
                         let host = sink.game_host();
-                        let next_answer =
-                            self.module.dispatch(host, next).map_err(fault)?;
+                        let next_answer = self.module.dispatch(host, next).map_err(fault)?;
                         let host = sink.game_host();
                         step = host.resume(next, next_answer).map_err(fault)?;
                     }
@@ -138,7 +135,7 @@ impl Game for NativeGame {
         Ok(result)
     }
     fn needs_image(&self) -> bool {
-        false
+        self.module.needs_image()
     }
     fn is_native(&self) -> bool {
         true

@@ -249,6 +249,22 @@ pub trait UiHost: LegacyUi {
 /// [`UiModule::dispatch`].
 pub trait UiModule {
     fn dispatch(&mut self, host: &mut dyn UiHost, call: UiCall) -> Result<UiAnswer, ModuleFault>;
+
+    /// Whether this module loads from a `vm/ui.qvm`
+    /// image. A native module is linked into the binary
+    /// and names no image; the QVM adapter answers true
+    /// so composition reads and forwards the image at
+    /// menu load, the mixed-slot shape.
+    fn needs_image(&self) -> bool {
+        false
+    }
+
+    /// Load the module image composition read. Native
+    /// modules ignore it; the QVM adapter loads its
+    /// guest.
+    fn load_image(&mut self, _image: &[u8]) -> Result<(), ModuleFault> {
+        Ok(())
+    }
 }
 
 /// Drive one re-entrant host step to completion: dispatch each

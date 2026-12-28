@@ -10,13 +10,24 @@
 //! cannot smuggle shared references to each other through
 //! registration.
 //!
-//! Composition holds this registration and constructs
-//! module sets from it. Driving the constructed modules
-//! through the product frame loop is the remaining
-//! cutover (issue #102); until it lands, the parity tests
-//! in this crate drive the modules directly against
+//! Composition drives the registered modules through
+//! the product frame loop: each slot is constructed
+//! fresh at its load point and called through the typed
+//! host face of the engine dispatch. The parity tests in
+//! this crate also drive the modules directly against
 //! recording hosts.
-#![forbid(unsafe_code)]
+// std on native targets so the cdylib links there;
+// the wasm entry build is no_std over the web host
+// allocator and panic handler.
+#![cfg_attr(target_arch = "wasm32", no_std)]
+// Deny, not forbid: the wasm entry export below is the
+// one unsafe surface (no_mangle), allowed at its site.
+#![deny(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::string::String;
+use alloc::vec::Vec;
 
 use engine::modules::SdkModuleSpec;
 use engine::{AssetConfig, CompositionConfig};
@@ -60,12 +71,36 @@ pub fn mixed_module_spec() -> SdkModuleSpec {
     )
 }
 
-/// Composition configured for push-cube: the asset-only
-/// overlay (map and textures in `pushcube/pak0.pk3`, no
-/// module code in the pack) plus the native registration.
+/// Composition configured for push-cube: the native
+/// registration plus its asset packs. Push-cube is a mod
+/// over the OpenArena assets (player models, shaders,
+/// charset, crosshair), so the pack list is the baseoa
+/// set with the asset-only `pushcube/pak0.pk3` overlay
+/// (the map, no module code) fetched after it and
+/// mounted over it.
 pub fn composition_config() -> CompositionConfig {
+    let mut packs: Vec<String> = engine::BASEOA_PAKS
+        .iter()
+        .map(|pak| String::from(*pak))
+        .collect();
+    packs.push(String::from("pushcube/pak0.pk3"));
     CompositionConfig {
-        assets: AssetConfig::overlay("pushcube", &["pak0.pk3"]),
+        assets: AssetConfig {
+            fs_game: String::from("pushcube"),
+            packs,
+        },
         modules: Some(module_spec()),
     }
+}
+
+/// Wasm entry: this app crate is the composition root
+/// the browser shell instantiates. It provides
+/// `idt3_create` over its registered native modules;
+/// every other export is the web host's surface, linked
+/// in beside it.
+#[cfg(target_arch = "wasm32")]
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_create() -> *mut host_web::wasm::HostState {
+    host_web::wasm::create_with_config(composition_config())
 }

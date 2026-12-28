@@ -8,17 +8,19 @@ publish.workspace = true
 
 [lib]
 name = "pushcube_app"
+crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["legacy-qvm"]
 # Mixed-slot QVM constructors: legacy modules beside the
 # native ones, for differential testing. Dropping the
-# feature drops the adapter constructors from this app;
-# dropping the interpreter from the engine binary waits
-# on composition driving typed modules (issue #102).
+# feature drops the adapter constructors from this app.
 legacy-qvm = []
 
 [dependencies]
+# Tier 3 entry: the app links the Tier 2 web host and
+# provides idt3_create, registering the native modules.
+host-web = { package = "idt3-host-web", path = "../../host-web", features = ["app-entry"] }
 engine = { package = "idt3-engine", path = "../../engine" }
 pushcube-cgame = { package = "idt3-pushcube-cgame", path = "../../pushcube-cgame" }
 pushcube-game = { package = "idt3-pushcube-game", path = "../../pushcube-game" }

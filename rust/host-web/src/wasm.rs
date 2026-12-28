@@ -248,17 +248,29 @@ pub extern "C" fn idt3_free(ptr: *mut u8, size: u32, align: u32) {
 /// global allocator's error path rather than returning null;
 /// the null handle exists so the other exports have a safe
 /// no-state value, not as a create failure report.
-#[unsafe(no_mangle)]
-pub extern "C" fn idt3_create() -> *mut HostState {
+/// Create one host state over an explicit composition
+/// config. The default `idt3_create` export below ships
+/// the OpenArena QVM shape; an SDK app crate built with
+/// the `app-entry` feature provides its own
+/// `idt3_create` and passes its registered native
+/// modules here, so this Tier 2 host never names a game
+/// crate.
+pub fn create_with_config(config: crate::composition::CompositionConfig) -> *mut HostState {
     Box::into_raw(Box::new(HostState {
         events: EventQueue::new(EVENT_QUEUE_CAPACITY),
-        composition: EngineComposition::new(|| GlImports),
+        composition: EngineComposition::with_config(|| GlImports, config),
         last_settled: 0,
         last_requests: 0,
         last_rest: 0,
         pending_requests: alloc::vec::Vec::new(),
         request_bytes: alloc::vec::Vec::new(),
     }))
+}
+
+#[cfg(not(feature = "app-entry"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_create() -> *mut HostState {
+    create_with_config(crate::composition::CompositionConfig::default())
 }
 
 /// Destroy a handle from `idt3_create`, freeing its state.

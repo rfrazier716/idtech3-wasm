@@ -32,5 +32,7 @@ pub mod transcript_table;
 pub mod transport;
 pub mod wire;
 
-pub use composition::{AssetConfig, BotlibSelection, CompositionConfig, EngineComposition};
+pub use composition::{
+    AssetConfig, BASEOA_PAKS, BotlibSelection, CompositionConfig, EngineComposition,
+};
 pub use transport::{CallbackTransport, MAX_INBOX, SendCallback};

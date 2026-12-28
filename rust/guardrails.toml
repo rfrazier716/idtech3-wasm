@@ -202,16 +202,24 @@ deps = ["game-api"]
 tier = 1
 module = "game"
 
-# Tier 3 app crate: wiring only. It names the engine and
-# the game crates, registers a ModuleSpec, and carries the
+# Tier 3 app crate: wiring only. It names the engine, the
+# web host it enters through, and the game crates,
+# registers a ModuleSpec, and carries the
 # recording-host parity tests, which is why the module APIs
 # and netcode appear as dev dependencies. std for the
 # headless binary; the library is the wiring.
+# unsafe for the one wasm entry export (idt3_create,
+# no_mangle) in the app library: the Tier 3 app is the
+# composition root the shell instantiates, so the FFI
+# entry lives here and nowhere else in the app. The
+# library denies unsafe_code and allows it at that site
+# only; the game crates keep forbid.
 [crate.pushcube-app]
 path = "rust/apps/pushcube"
-deps = ["engine", "pushcube-game", "pushcube-cgame", "pushcube-ui", "template-game", "game-api", "cgame-api", "ui-api", "sdk-types", "abi", "netcode", "movement", "pushcube-shared"]
+deps = ["engine", "host-web", "pushcube-game", "pushcube-cgame", "pushcube-ui", "template-game", "game-api", "cgame-api", "ui-api", "sdk-types", "abi", "netcode", "movement", "pushcube-shared"]
 tier = 3
 std = true
+unsafe = true
 
 # Harness/reference only since the raw entry flip: links retained
 # C to Rust subsystems for comparison. Not in the product artifact.

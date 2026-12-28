@@ -55,9 +55,7 @@ pub(crate) fn sdk_cgame_call(call: CgameCall) -> cgame_api::CgameCall {
         CgameCall::LastAttacker => cgame_api::CgameCall::LastAttacker,
         CgameCall::KeyEvent { key, down } => cgame_api::CgameCall::KeyEvent { key, down },
         CgameCall::MouseEvent { dx, dy } => cgame_api::CgameCall::MouseEvent { dx, dy },
-        CgameCall::EventHandling { kind } => {
-            cgame_api::CgameCall::EventHandling { handling: kind }
-        }
+        CgameCall::EventHandling { kind } => cgame_api::CgameCall::EventHandling { handling: kind },
     }
 }
 
@@ -97,7 +95,8 @@ impl CgameGuest for NativeCgame {
             .map(cgame_answer)
             .map_err(fault)
     }
-    fn load(&mut self, _image: &[u8]) -> Result<(), Fault> {
+    fn load(&mut self, image: &[u8]) -> Result<(), Fault> {
+        self.module.load_image(image).map_err(fault)?;
         self.loaded = true;
         Ok(())
     }
@@ -108,7 +107,7 @@ impl CgameGuest for NativeCgame {
         self.loaded
     }
     fn needs_image(&self) -> bool {
-        false
+        self.module.needs_image()
     }
 }
 
@@ -188,12 +187,8 @@ pub(crate) fn sdk_ui_call(call: UiCall) -> Option<ui_api::UiCall> {
         UiCall::Refresh { time_ms } => ui_api::UiCall::Refresh { time_ms },
         UiCall::IsFullscreen => ui_api::UiCall::IsFullscreen,
         UiCall::SetActiveMenu { menu } => ui_api::UiCall::SetActiveMenu { menu },
-        UiCall::ConsoleCommand { real_time_ms } => {
-            ui_api::UiCall::ConsoleCommand { real_time_ms }
-        }
-        UiCall::DrawConnectScreen { overlay } => {
-            ui_api::UiCall::DrawConnectScreen { overlay }
-        }
+        UiCall::ConsoleCommand { real_time_ms } => ui_api::UiCall::ConsoleCommand { real_time_ms },
+        UiCall::DrawConnectScreen { overlay } => ui_api::UiCall::DrawConnectScreen { overlay },
         UiCall::HasUniqueCdKey => ui_api::UiCall::HasUniqueCdKey,
     })
 }
@@ -239,7 +234,8 @@ impl UiGuest for NativeUi {
             .map(ui_answer)
             .map_err(fault)
     }
-    fn load(&mut self, _image: &[u8]) -> Result<(), Fault> {
+    fn load(&mut self, image: &[u8]) -> Result<(), Fault> {
+        self.module.load_image(image).map_err(fault)?;
         self.loaded = true;
         Ok(())
     }
@@ -250,7 +246,7 @@ impl UiGuest for NativeUi {
         self.loaded
     }
     fn needs_image(&self) -> bool {
-        false
+        self.module.needs_image()
     }
 }
 

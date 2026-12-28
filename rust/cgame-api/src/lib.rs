@@ -380,6 +380,22 @@ pub trait CgameModule {
         host: &mut dyn CgameHost,
         call: CgameCall,
     ) -> Result<CgameAnswer, ModuleFault>;
+
+    /// Whether this module loads from a `vm/cgame.qvm`
+    /// image. A native module is linked into the binary
+    /// and names no image; the QVM adapter answers true
+    /// so composition reads and forwards the image at
+    /// cgame init, the mixed-slot shape.
+    fn needs_image(&self) -> bool {
+        false
+    }
+
+    /// Load the module image composition read. Native
+    /// modules ignore it; the QVM adapter loads its
+    /// guest.
+    fn load_image(&mut self, _image: &[u8]) -> Result<(), ModuleFault> {
+        Ok(())
+    }
 }
 
 /// Drive one re-entrant host step to completion: dispatch each

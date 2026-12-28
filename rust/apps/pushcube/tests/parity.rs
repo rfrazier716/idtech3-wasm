@@ -1168,7 +1168,14 @@ fn template_drive_and_wiring() {
     // and the template spec constructs too.
     let config = composition_config();
     assert_eq!(config.assets.fs_game, "pushcube");
-    assert_eq!(config.assets.packs, vec!["pushcube/pak0.pk3".to_string()]);
+    // Mod over the OpenArena assets: baseoa packs first,
+    // the asset-only pushcube overlay last.
+    assert_eq!(config.assets.packs.len(), engine::BASEOA_PAKS.len() + 1);
+    assert_eq!(config.assets.packs[0], "baseoa/pak0.pk3");
+    assert_eq!(
+        config.assets.packs.last().map(String::as_str),
+        Some("pushcube/pak0.pk3")
+    );
     assert!(config.modules.is_some());
     let mut set = engine::modules::construct_modules(&module_spec());
     let mut count = usize::MAX;

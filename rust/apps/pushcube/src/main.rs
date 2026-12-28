@@ -1,8 +1,7 @@
 //! Headless push-cube app binary: construct the module
-//! set composition would drive, and report the wiring.
-//! This is the artifact the `legacy-qvm` feature size
-//! measurement builds with and without the feature; the
-//! frame-loop drive itself is issue #102.
+//! set composition drives, and report the wiring. This
+//! is the artifact the `legacy-qvm` feature size
+//! measurement builds with and without the feature.
 #![forbid(unsafe_code)]
 
 fn main() {
