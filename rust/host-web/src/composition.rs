@@ -2486,6 +2486,25 @@ impl<G: Gpu> EngineComposition<G> {
         self.client_host.core.settings.userinfo = info;
     }
 
+    /// One key transition (keyboard key, mouse button or wheel
+    /// notch: all are keys in cl_keys.c). With the menu up the
+    /// UI guest gets it as UI_KEY_EVENT, as CL_KeyDownEvent and
+    /// CL_KeyUpEvent deliver every key to the UI catcher; the
+    /// client core then judges bindings and catchers.
+    fn key_transition(
+        &mut self,
+        key: i32,
+        down: bool,
+        time_ms: u32,
+        requests: &mut Vec<HostRequest>,
+    ) {
+        if self.ui_menu_active {
+            let _ = self.call_ui(UiCall::KeyEvent { key, down });
+        }
+        let effects = self.client_host.core.key_event(key, down, time_ms);
+        self.settle_effects(effects, requests);
+    }
+
     fn lifecycle_facts(&mut self, now_ms: i32, spawn: bool) -> LifecycleFacts {
         // SV_SpawnServer checksum feed draws two rand()
         // values (sv_init.c:589); they come from the host
@@ -3747,17 +3766,7 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                 }
                 HostEvent::Key(key) => {
-                    if self.ui_menu_active {
-                        let _ = self.call_ui(UiCall::KeyEvent {
-                            key: i32::from(key.key),
-                            down: key.down,
-                        });
-                    }
-                    let effects =
-                        self.client_host
-                            .core
-                            .key_event(i32::from(key.key), key.down, key.time_ms);
-                    self.settle_effects(effects, &mut requests);
+                    self.key_transition(i32::from(key.key), key.down, key.time_ms, &mut requests);
                 }
                 HostEvent::MouseMotion { dx, dy, .. } => {
                     if self.ui_menu_active {
@@ -3770,22 +3779,23 @@ impl<G: Gpu> EngineComposition<G> {
                     down,
                     time_ms,
                 } => {
+                    // K_MOUSE1..K_MOUSE5 (keycodes.h).
                     if *button < 5 {
-                        let effects = self.client_host.core.key_event(
+                        self.key_transition(
                             178 + i32::from(*button),
                             *down,
                             *time_ms,
+                            &mut requests,
                         );
-                        self.settle_effects(effects, &mut requests);
                     }
                 }
                 HostEvent::Wheel { dy, time_ms, .. } => {
+                    // K_MWHEELDOWN 184 / K_MWHEELUP 183: a press and
+                    // a release per notch, as the SDL input leg.
                     if *dy != 0 {
                         let key = if *dy > 0 { 184 } else { 183 };
-                        let down = self.client_host.core.key_event(key, true, *time_ms);
-                        self.settle_effects(down, &mut requests);
-                        let up = self.client_host.core.key_event(key, false, *time_ms);
-                        self.settle_effects(up, &mut requests);
+                        self.key_transition(key, true, *time_ms, &mut requests);
+                        self.key_transition(key, false, *time_ms, &mut requests);
                     }
                 }
                 HostEvent::DropFile { name, bytes } => {
