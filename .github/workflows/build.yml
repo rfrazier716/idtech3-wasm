@@ -76,8 +76,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # No emsdk: the product is raw wasm32-unknown-unknown and CI
-      # runs no differential C arms. Emscripten remains a local
-      # setup dependency for those checks (tools/setup.sh).
+      # runs no differential C arms. Node comes from the .nvmrc
+      # pin, the same one nvm uses locally; never from emsdk.
+      - name: Install pinned Node (.nvmrc)
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
       - name: Install pinned Rust (rust/rust-toolchain.toml)
         working-directory: rust
         run: rustup toolchain install

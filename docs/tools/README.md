@@ -9,8 +9,7 @@ for the rest.
 First time here:
 
 ```bash
-./tools/setup.sh                  # emsdk 6.0.12 + Rust + venv + Firefox
-source ~/.emsdk/emsdk_env.sh
+./tools/setup.sh                  # nvm Node (.nvmrc) + Rust + venv + Firefox
 ./tools/build.sh                  # engine -> dist/
 ./tools/fetch-assets.sh           # OpenArena 0.8.8 -> dist/baseoa/
 python3 tools/make-harness-pack.py  # minimal pack -> dist/baseoa/harness.pk3
@@ -22,7 +21,7 @@ python3 tools/make-harness-pack.py  # minimal pack -> dist/baseoa/harness.pk3
 
 | Tool | Purpose | Invocation | Inputs -> outputs | When |
 |---|---|---|---|---|
-| [setup.sh](#setup-and-build) | One-time toolchain install | `./tools/setup.sh` | network -> `~/.emsdk`, `.venv/` | New checkout |
+| [setup.sh](#setup-and-build) | One-time toolchain install | `./tools/setup.sh [--with-emsdk]` | network -> `~/.nvm`, `.venv/` | New checkout |
 | [build.sh](#setup-and-build) | Product engine build | `./tools/build.sh` | `rust/`, `web/` -> `dist/` | Every engine change |
 | [fetch-assets.sh](#setup-and-build) | OpenArena assets | `./tools/fetch-assets.sh` | network -> `dist/baseoa/*.pk3` | Before playing/smoke `--full` |
 | [make-harness-pack.py](#setup-and-build) | Minimal asset pack for checks | `python3 tools/make-harness-pack.py [--map M]...` | `dist/baseoa/` -> `dist/baseoa/harness.pk3` | Before harness runs |
@@ -47,23 +46,26 @@ python3 tools/make-harness-pack.py  # minimal pack -> dist/baseoa/harness.pk3
 
 ### `tools/setup.sh`
 
-One-time setup: pinned Emscripten 6.0.12 into `~/.emsdk` (override
-with `EMSDK_DIR`), pinned Rust via rustup (version from
-`rust/rust-toolchain.toml`), `.venv/` with Playwright + Pillow, and
-Playwright Firefox. Fails early with the apt line if system packages
-are missing (Debian/Ubuntu/WSL:
+One-time setup: nvm plus the Node version pinned in `.nvmrc`,
+pinned Rust via rustup (version from `rust/rust-toolchain.toml`),
+`.venv/` with Playwright + Pillow, and Playwright Firefox.
+Emscripten 6.0.12 into `~/.emsdk` (override with `EMSDK_DIR`) is
+optional behind `--with-emsdk`, only for differential C arms and
+frozen-reference bootstrap. Fails early with the apt line if system
+packages are missing (Debian/Ubuntu/WSL:
 `git curl cmake build-essential xz-utils python3 python3-venv unzip xvfb libgl1-mesa-dri`).
-Idempotent; rerun after a partial failure. In each new shell:
-`source ~/.emsdk/emsdk_env.sh`.
+Idempotent; rerun after a partial failure. Build scripts activate
+the pinned Node themselves; for an interactive shell, `nvm use`.
 
 ### `tools/build.sh`
 
 Product build: builds the raw `wasm32-unknown-unknown` host module
 and assembles `dist/` (`host_web.wasm`, `host.js`, `index.html`,
 `raw.html`). No Emscripten, SDL, or binder code is in the artifact.
-Serve the result with `python3 -m http.server -d dist 8000`. The
-emsdk is only for differential-check C arms and building the
-frozen all-C reference from history.
+Serve the result with `python3 -m http.server -d dist 8000`. Node
+for the host shell tests comes from nvm and `.nvmrc`, never from
+emsdk; emsdk is only for differential-check C arms and building
+the frozen all-C reference from history.
 
 This default build is the distribution build. In particular it
 excludes the cbot test instrument entirely: a shipped client cannot

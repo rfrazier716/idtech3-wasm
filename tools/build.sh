@@ -3,8 +3,8 @@
 # wasm32-unknown-unknown host-web module plus the hand-written
 # JS shell, assembled into dist/ as the default entry.
 # No Emscripten, no SDL, no binder, no retained C shims in the
-# product artifact. The Emscripten/CMake build is the harness
-# and reference build now: tools/build-harness.sh.
+# product artifact. Node for the host shell tests comes from
+# nvm and .nvmrc (tools/node-env.sh), never from emsdk.
 # Assets are user-supplied or fetched separately into
 # dist/baseoa by tools/fetch-assets.sh and preserved here.
 set -euo pipefail

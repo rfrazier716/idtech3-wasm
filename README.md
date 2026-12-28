@@ -144,7 +144,7 @@ sudo apt install git curl cmake build-essential xz-utils python3 python3-venv un
 ```
 
 ```bash
-./tools/setup.sh                     # emsdk + Rust + venv + Firefox
+./tools/setup.sh                     # nvm Node (.nvmrc) + Rust + venv + Firefox
 ./tools/build.sh                     # raw product -> dist/host_web.wasm + shell
 ./tools/fetch-assets.sh              # OpenArena 0.8.8 -> dist/baseoa/
 python3 tools/make-harness-pack.py   # minimal harness pack
@@ -157,11 +157,14 @@ python3 -m http.server -d dist 8000  # open http://localhost:8000/ and pick a ga
 ./tools/corpus.py run S1             # one corpus session vs its locked golden
 ```
 
-The product build needs no Emscripten. emsdk (installed by
-`tools/setup.sh`) is only for the differential checks that compile
-C reference arms with emcc, and for building the frozen all-C
-reference from history. Never export `CC=emcc` globally: host
-tools need the host compiler.
+The product build needs no Emscripten. Node for the host shell
+tests is pinned in `.nvmrc` and managed by nvm; `tools/setup.sh`
+installs both, and build scripts activate the pinned Node
+themselves. emsdk is optional (`./tools/setup.sh --with-emsdk`)
+and only for the differential checks that compile C reference
+arms with emcc, and for building the frozen all-C reference from
+history. Do not source `emsdk_env.sh` to get Node, and never
+export `CC=emcc` globally: host tools need the host compiler.
 
 `tools/sanity.py` is the first tier: forbidden paths, asset guard,
 doc images referenced from a kept doc, generated docs fresh
