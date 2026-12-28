@@ -51,10 +51,13 @@ class NodeEnvTest(unittest.TestCase):
             nvm_dir = home / ".nvm"
             nvm_dir.mkdir()
             (nvm_dir / "nvm.sh").write_text("nvm() { return 1; }\n")
-            env = self.base_env(home, "/usr/bin:/bin")
+            # Empty nvm plus no matching Node on PATH fails clearly.
+            empty = home / "empty"
+            empty.mkdir()
+            env = self.base_env(home, str(empty))
             result = run_node_env(env)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("not installed in nvm", result.stderr)
+            self.assertIn("required for the host shell tests", result.stderr)
             self.assertIn("./tools/setup.sh", result.stderr)
 
     def test_no_nvm_no_node_fails_clearly(self):

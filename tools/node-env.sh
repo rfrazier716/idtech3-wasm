@@ -27,9 +27,10 @@ idt3_activate_node() {
         if nvm use --silent "$pinned" >/dev/null 2>&1; then
             return 0
         fi
-        echo "Node $pinned (from .nvmrc) is not installed in nvm." >&2
-        echo "Run ./tools/setup.sh, or: nvm install $pinned" >&2
-        return 1
+        # nvm exists but the pin is not installed in it (CI runners
+        # ship an empty ~/.nvm). A matching Node already on PATH,
+        # such as actions/setup-node installed, still satisfies
+        # the pin; fall through to that check.
     fi
 
     if command -v node >/dev/null && [ "$(_idt3_node_major)" = "$pinned" ]; then
