@@ -669,7 +669,7 @@ def negative_tests(dist: Path, out: Path, args, lines: list[str], log: str,
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("--dist", default=str(bm.ROOT / "dist"))
+    ap.add_argument("--dist", default=str(bm.ROOT / "dist-debug"))
     ap.add_argument("--baseline-dist")
     ap.add_argument("--out", default=str(bm.ROOT / "harness/out/ctf-match"))
     ap.add_argument("--timeout", type=int, default=600)

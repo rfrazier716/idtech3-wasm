@@ -106,7 +106,7 @@ def run(module: Path, files: Path, fault=0) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dist", type=Path, default=ROOT / "dist")
+    ap.add_argument("--dist", type=Path, default=ROOT / "dist-debug")
     ap.add_argument("--out", type=Path, default=ROOT / "harness/out/image-files")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--rounds", type=int, default=20, help="of generated pictures")

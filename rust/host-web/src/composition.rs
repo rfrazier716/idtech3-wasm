@@ -48,10 +48,8 @@ use runtime::{ClientHost, EngineWiring, Fault, ServerHost};
 
 use crate::CallbackTransport;
 use crate::guests::{CompositionEngine, GuestServices, NoInput};
-use crate::harness::{
-    ClientNetState, DemoEntity, DemoSnap, Harness, NS_CLIENT, NS_SERVER, NetFault, SharedHarness,
-    harness_hash,
-};
+use crate::instrument::{self, Drained, Instrument, NS_CLIENT, NS_SERVER};
+use crate::settings::Settings;
 
 use crate::contract::{
     AudioOutputConfig, CanvasSize, FrameInput, GlCapabilities, GlContextAttributes,
@@ -610,6 +608,13 @@ pub struct EngineComposition<G: Gpu> {
     pub fixedtime_ms: i32,
     pub harness_scene: Option<(String, i32)>,
     pub harness_seed: u32,
+    /// Every `set` value in set order (product state: the
+    /// userinfo, lifecycle facts, `vstr`, and the server
+    /// console replay read it).
+    pub settings: Settings,
+    /// Startup `set` commands scanned once, before the first
+    /// guest loads (Com_Init order).
+    startup_scanned: bool,
     pending_qkey_draws: bool,
     pub cmd_wait: i32,
     pub command_pack_deferred: bool,
@@ -639,7 +644,7 @@ pub struct EngineComposition<G: Gpu> {
     pub snapshot_reseeded: bool,
     pub loopback_datagrams: u64,
     pub loopback_snapshots: u64,
-    pub harness: SharedHarness,
+    pub instruments: instrument::Shared,
     pub vclock_started: bool,
     pub demo_first_snapshot: bool,
     pub console_partial: String,
@@ -824,11 +829,11 @@ impl<G: Gpu> EngineComposition<G> {
         };
         let mut mixer = Mixer::new(output, MixerConfig::default());
         mixer.enable_session();
-        let harness = Harness::shared();
-        let services = GuestServices::with_harness(
+        let instruments = instrument::shared();
+        let services = GuestServices::with_instruments(
             CompositionHost::default(),
             mixer,
-            alloc::rc::Rc::clone(&harness),
+            alloc::rc::Rc::clone(&instruments),
         );
         let loopback_client_outbox: Rc<RefCell<VecDeque<Vec<u8>>>> =
             Rc::new(RefCell::new(VecDeque::new()));
@@ -873,7 +878,7 @@ impl<G: Gpu> EngineComposition<G> {
                 NoInput,
             )),
             server_host: Box::new(ServerHost::new(
-                CompositionEngine::with_harness(alloc::rc::Rc::clone(&harness)),
+                CompositionEngine::with_instruments(alloc::rc::Rc::clone(&instruments)),
                 QvmGame::empty(),
             )),
             voip_capture: VoipCapture::new().ok().map(Box::new),
@@ -904,6 +909,8 @@ impl<G: Gpu> EngineComposition<G> {
             fixedtime_ms: 0,
             harness_scene: None,
             harness_seed: 0,
+            settings: Settings::default(),
+            startup_scanned: false,
             pending_qkey_draws: false,
             cmd_wait: 0,
             command_pack_deferred: false,
@@ -918,7 +925,7 @@ impl<G: Gpu> EngineComposition<G> {
             snapshot_reseeded: false,
             loopback_datagrams: 0,
             loopback_snapshots: 0,
-            harness,
+            instruments,
             vclock_started: false,
             demo_first_snapshot: false,
             console_partial: String::new(),
@@ -1307,16 +1314,12 @@ impl<G: Gpu> EngineComposition<G> {
     }
 
     fn record_cvar(&mut self, name: &str, value: &str) {
-        let mut h = self.harness.borrow_mut();
-        h.cvars.insert(String::from(name), String::from(value));
-        h.cvar_order.push((String::from(name), String::from(value)));
-        if name == "harness_ledger" {
-            h.demo.set_on(value != "0");
-        }
+        self.settings.record(name, value);
+        self.instruments.borrow_mut().setting(name, value);
     }
 
     fn scan_startup_cvars(&mut self) {
-        if self.harness.borrow().configured || self.pending_commands.is_empty() {
+        if self.startup_scanned || self.pending_commands.is_empty() {
             return;
         }
         let pending = self.pending_commands.clone();
@@ -1349,13 +1352,13 @@ impl<G: Gpu> EngineComposition<G> {
         // events. Seeding in the later set command put
         // renderer noise on the unseeded stream and left
         // spawn checksum draws 512 positions early.
-        let seed = self
-            .harness
-            .borrow()
-            .cvars
-            .get("harness_seed")
-            .and_then(|v| v.parse::<u32>().ok())
-            .unwrap_or(0);
+        // Seeding is a harness control: the product draws
+        // from its default stream whatever the settings say.
+        let seed = if instrument::Instruments::ON {
+            self.settings.parse::<u32>("harness_seed").unwrap_or(0)
+        } else {
+            0
+        };
         if seed != 0 && self.harness_seed != seed {
             self.harness_seed = seed;
             let host = &mut self.client_host.services.host;
@@ -1376,103 +1379,23 @@ impl<G: Gpu> EngineComposition<G> {
     }
 
     fn configure_startup(&mut self) {
-        let mut h = self.harness.borrow_mut();
-        if h.configured {
+        if self.startup_scanned {
             return;
         }
-        h.configured = true;
-        let get = |h: &Harness, n: &str| h.cvars.get(n).cloned();
-        let seed_s = get(&h, "harness_seed");
-        let seed: i32 = seed_s.as_deref().and_then(|v| v.parse().ok()).unwrap_or(0);
-        let fixed: i32 = get(&h, "fixedtime")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
-        let transcript_step: i32 = get(&h, "harness_transcript_vclock")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
-        let step = if let Some(v) = get(&h, "harness_vclock") {
-            v.parse().unwrap_or(0)
-        } else if transcript_step > 0 {
-            transcript_step
-        } else if seed != 0 {
-            if fixed > 0 { fixed } else { 50 }
-        } else {
-            0
-        };
-        h.vclock_step = step;
-        h.vclock_active = step > 0;
-        h.vclock_ms = if seed_s.is_some() {
-            1000 + seed.rem_euclid(60000)
-        } else {
-            1000
-        };
-        h.transcript.vclock_step = step;
-        let target = get(&h, "harness_transcript").unwrap_or_default();
-        let out = get(&h, "harness_transcript_out").unwrap_or_default();
-        let debug = get(&h, "harness_transcript_debug")
-            .map(|v| v != "0")
-            .unwrap_or(false);
-        let fault_trap: i32 = get(&h, "harness_transcript_fault_trap")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(-1);
-        h.transcript.configure(&target, &out, debug, fault_trap);
-        if let Some(v) = get(&h, "harness_ledger") {
-            h.demo.set_on(v != "0");
-        }
+        self.startup_scanned = true;
+        self.instruments.borrow_mut().configure(&self.settings);
     }
 
-    fn ensure_match_configured(&mut self) {
-        let mut h = self.harness.borrow_mut();
-        if h.match_ledger.checked {
-            return;
-        }
-        let seed: i32 = h
-            .cvars
-            .get("harness_seed")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
-        let ticks: i32 = h
-            .cvars
-            .get("harness_match")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
-        let fault = h
-            .cvars
-            .get("harness_match_fault")
-            .cloned()
-            .unwrap_or_default();
-        let fault_tick: i32 = h
-            .cvars
-            .get("harness_match_fault_tick")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
-        let out = h
-            .cvars
-            .get("harness_match_out")
-            .cloned()
-            .unwrap_or_default();
-        h.match_ledger
-            .configure(seed, ticks, &fault, fault_tick, &out);
-    }
-
+    /// Match ledger and network schedule latch on first
+    /// loopback traffic, as the C harness configured them.
     fn ensure_net_configured(&mut self, requests: &mut Vec<HostRequest>) {
-        self.ensure_match_configured();
-        let mut h = self.harness.borrow_mut();
-        if h.net.checked {
-            return;
-        }
-        let spec = h.cvars.get("harness_net").cloned().unwrap_or_default();
-        let ticks = h.match_ledger.ticks;
-        let active = h.vclock_active;
-        // Clock fault wall seed: C reads gettimeofday in
-        // Configure, not the engine rand stream. Drawing
-        // host rand here shifted every later seeded leg in
-        // ordinary matches with no harness_net schedule.
-        let clock_seed =
-            (self.real_now_ms / 1000).wrapping_mul(1_000_000) ^ ((self.real_now_ms % 1000) * 1000);
-        if let Err(e) = h.net.configure(&spec, ticks, clock_seed, active) {
-            h.fatal = Some(e.clone());
-            Self::log_req(requests, alloc::format!("ERROR: {e}"));
+        let error = {
+            let mut instruments = self.instruments.borrow_mut();
+            instruments.configure_match(&self.settings);
+            instruments.configure_net(&self.settings, self.real_now_ms)
+        };
+        if let Some(line) = error {
+            Self::log_req(requests, line);
         }
     }
 
@@ -1490,54 +1413,10 @@ impl<G: Gpu> EngineComposition<G> {
         }
         // File legs first, then console DONE markers, so a
         // runner stopping on DONE already holds the file.
-        let (match_file, transcript_file, mut lines) = {
-            let mut h = self.harness.borrow_mut();
-            // Buffer ledger output: an OPFS append per
-            // frame paces the whole match in the browser.
-            // Flush at 256 KiB or when DONE is queued, in
-            // request order before the DONE line.
-            let match_done = h
-                .match_ledger
-                .console
-                .iter()
-                .any(|l| l.contains("HARNESS_MATCH_DONE") || l.contains("HARNESS_MATCH_FAULT"));
-            let transcript_done = h
-                .transcript
-                .console
-                .iter()
-                .any(|l| l.contains("HARNESS_TRANSCRIPT_DONE"));
-            let mut mf = None;
-            if h.match_ledger.out.len() > h.match_file_written
-                && (match_done || h.match_ledger.out.len() - h.match_file_written >= 262144)
-            {
-                let start = h.match_file_written;
-                mf = Some((
-                    h.match_ledger.out_path.clone(),
-                    h.match_ledger.out[start..].to_owned(),
-                    start == 0,
-                ));
-                h.match_file_written = h.match_ledger.out.len();
-            }
-            let mut tf = None;
-            if h.transcript.out.len() > h.transcript_file_written
-                && (transcript_done || h.transcript.out.len() - h.transcript_file_written >= 262144)
-            {
-                let start = h.transcript_file_written;
-                tf = Some((
-                    h.transcript.out_path.clone(),
-                    h.transcript.out[start..].to_owned(),
-                    start == 0,
-                ));
-                h.transcript_file_written = h.transcript.out.len();
-            }
-            let mut lines = Vec::new();
-            lines.append(&mut h.demo.lines);
-            lines.append(&mut h.match_ledger.console);
-            lines.append(&mut h.transcript.console);
-            (mf, tf, lines)
-        };
-        for file in [match_file, transcript_file].into_iter().flatten() {
-            let (path, text, first) = file;
+        let mut drained = Drained::default();
+        self.instruments.borrow_mut().drain(&mut drained);
+        let Drained { files, mut lines } = drained;
+        for instrument::FileChunk { path, text, first } in files {
             if path.is_empty() {
                 continue;
             }
@@ -1575,78 +1454,13 @@ impl<G: Gpu> EngineComposition<G> {
     }
 
     fn refresh_client_net(&mut self) {
-        let core = &self.client_host.core;
-        // connstate_t: uninitialized 0, disconnected 1,
-        // authorizing 2, connecting 3, challenging 4,
-        // connected 5, loading 6, primed 7, active 8,
-        // cinematic 9 (q_shared.h).
-        let state = match core.state {
-            runtime::client::SessionState::Disconnected => 1,
-            runtime::client::SessionState::Connecting => 3,
-            runtime::client::SessionState::Challenging => 4,
-            runtime::client::SessionState::Connected => 5,
-            runtime::client::SessionState::Loading => 6,
-            runtime::client::SessionState::Primed => 7,
-            runtime::client::SessionState::Active => 8,
-            runtime::client::SessionState::Demo => 9,
-        };
-        let mut entities_hash = 0u64;
-        for e in &core.snap.entities {
-            for w in e {
-                entities_hash = harness_hash(entities_hash, &w.as_i32().to_le_bytes());
-            }
-        }
-        let mut strings_hash = 0u64;
-        if core.state == runtime::client::SessionState::Active && core.snap.summary.valid {
-            for i in 0..1024 {
-                if let Some(cs) = core.configstrings.get(i) {
-                    strings_hash = harness_hash(strings_hash, cs);
-                }
-                strings_hash = harness_hash(strings_hash, &[0]);
-            }
-        }
-        let p = &core.snap.player;
-        let word = |i: usize| p[i].as_i32();
-        let float = |i: usize| p[i].as_f32();
-        let row = |base: usize| {
-            let mut r = [0i32; 16];
-            for (j, v) in r.iter_mut().enumerate() {
-                *v = word(base + j);
-            }
-            r
-        };
-        let client = ClientNetState {
-            state,
-            incoming_seq: core.incoming.sequence,
-            server_cmd_seq: core.server_command_sequence,
-            reliable_seq: core.reliable_sequence,
-            reliable_ack: core.reliable_acknowledge,
-            snap_valid: core.snap.summary.valid,
-            snap_time: core.snap.summary.server_time_ms,
-            snap_number: core.snap.summary.message_num,
-            num_entities: core.snap.entities.len() as i32,
-            entities_hash,
-            strings_hash,
-            ps_origin: [float(5), float(6), float(7)],
-            ps_velocity: [float(8), float(9), float(10)],
-            ps_angles: [float(38), float(39), float(40)],
-            ps_command_time: word(0),
-            ps_pm_type: word(1),
-            ps_ground: word(17),
-            ps_weapon: word(36),
-            ps_viewheight: word(41),
-            ps_stats: row(46),
-            ps_persistant: row(62),
-            ps_ammo: row(94),
-            ps_powerups: row(78),
-        };
-        let mut h = self.harness.borrow_mut();
-        h.client_net = Some(client);
-        h.demo_server_time = core.server_time_ms;
+        self.instruments
+            .borrow_mut()
+            .observe_client(&self.client_host.core);
     }
 
     fn sync_server_cvars(&mut self) {
-        let order = self.harness.borrow().cvar_order.clone();
+        let order = self.settings.order().to_vec();
         let console = self.server_host.console_mut();
         for (name, value) in order {
             let _ =
@@ -1903,7 +1717,8 @@ impl<G: Gpu> EngineComposition<G> {
                     if name == "timedemo" {
                         self.client_host.core.settings.timedemo = value != "0";
                     }
-                    if name == "harness_seed"
+                    if instrument::Instruments::ON
+                        && name == "harness_seed"
                         && let Ok(seed) = value.parse::<u32>()
                         && seed != 0
                         && self.harness_seed == 0
@@ -1923,7 +1738,7 @@ impl<G: Gpu> EngineComposition<G> {
                     if name == "fixedtime" {
                         self.fixedtime_ms = value.parse().unwrap_or(0);
                     }
-                    if name == "harness_scene" {
+                    if instrument::Instruments::ON && name == "harness_scene" {
                         self.harness_scene = if value.is_empty() {
                             None
                         } else {
@@ -2012,11 +1827,9 @@ impl<G: Gpu> EngineComposition<G> {
                 }
                 "vstr" => {
                     let value = self
-                        .harness
-                        .borrow()
-                        .cvars
+                        .settings
                         .get(&arg)
-                        .cloned()
+                        .map(String::from)
                         .or_else(|| {
                             let v = self.client_host.services.cvars.string(arg.as_bytes());
                             if v.is_empty() {
@@ -2040,11 +1853,11 @@ impl<G: Gpu> EngineComposition<G> {
                         self.pending_commands = lines;
                     }
                 }
-                "harness_transcript_flush" => {
-                    self.harness.borrow_mut().transcript.flush();
+                "harness_transcript_flush" if instrument::Instruments::ON => {
+                    self.instruments.borrow_mut().flush_transcript();
                     self.drain_harness(requests);
                 }
-                "harness_key" => {
+                "harness_key" if instrument::Instruments::ON => {
                     if !self.ui_menu_active {
                         return false;
                     }
@@ -2065,7 +1878,7 @@ impl<G: Gpu> EngineComposition<G> {
                         self.settle_effects(e, requests);
                     }
                 }
-                "harness_mouse" => {
+                "harness_mouse" if instrument::Instruments::ON => {
                     if !self.ui_menu_active {
                         return false;
                     }
@@ -2074,7 +1887,7 @@ impl<G: Gpu> EngineComposition<G> {
                     let _ = self.call_ui_requests(UiCall::MouseEvent { dx, dy }, requests);
                     self.client_host.core.mouse_event(dx, dy);
                 }
-                "harness_char" => {
+                "harness_char" if instrument::Instruments::ON => {
                     if !self.ui_menu_active {
                         return false;
                     }
@@ -2164,7 +1977,6 @@ impl<G: Gpu> EngineComposition<G> {
                             self.demo_frames = 0;
                             self.snapshot_reseeded = false;
                             self.demo_first_snapshot = false;
-                            self.harness.borrow_mut().demo.reset_frame();
                         }
                         None => Self::log_req(
                             requests,
@@ -2683,7 +2495,6 @@ impl<G: Gpu> EngineComposition<G> {
         // and handicap reached the game guest as empty
         // strings and changed configstrings and health
         // handling against the product.
-        let recorded = self.harness.borrow().cvars.clone();
         let defaults: [(&str, &str); 17] = [
             ("cl_guid", &guid),
             ("cl_voipProtocol", "opus"),
@@ -2708,7 +2519,7 @@ impl<G: Gpu> EngineComposition<G> {
             let value = if key == "cl_guid" {
                 default
             } else {
-                recorded.get(key).map(String::as_str).unwrap_or(default)
+                self.settings.get(key).unwrap_or(default)
             };
             if value.is_empty() {
                 continue;
@@ -2726,7 +2537,7 @@ impl<G: Gpu> EngineComposition<G> {
         // values (sv_init.c:589); they come from the host
         // stream in order, as the map leg drew them before.
         let host = &mut self.client_host.services.host;
-        let real_time = if self.harness.borrow().vclock_active {
+        let real_time = if self.instruments.borrow().clock_active() {
             1_700_000_000 + now_ms / 1000
         } else {
             0
@@ -2740,40 +2551,16 @@ impl<G: Gpu> EngineComposition<G> {
             dedicated: false,
             standalone: false,
             running: self.server_running,
-            max_clients: self
-                .harness
-                .borrow()
-                .cvars
-                .get("sv_maxclients")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(8),
+            max_clients: self.settings.parse("sv_maxclients").unwrap_or(8),
             max_clients_modified: false,
             frame_time: now_ms,
             milliseconds: now_ms,
             checksum_rand,
             // sv_pure cvar, product default 1: the scenes
             // harness sets 0, as it does for the product.
-            pure: self
-                .harness
-                .borrow()
-                .cvars
-                .get("sv_pure")
-                .map(|v| v != "0")
-                .unwrap_or(true),
-            bot_enable: self
-                .harness
-                .borrow()
-                .cvars
-                .get("bot_enable")
-                .map(|v| v != "0")
-                .unwrap_or(true),
-            killserver: self
-                .harness
-                .borrow()
-                .cvars
-                .get("sv_killserver")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0),
+            pure: self.settings.flag("sv_pure").unwrap_or(true),
+            bot_enable: self.settings.flag("bot_enable").unwrap_or(true),
+            killserver: self.settings.parse("sv_killserver").unwrap_or(0),
             error_entered: false,
             trig: |x| {
                 (
@@ -2889,6 +2676,53 @@ impl<G: Gpu> EngineComposition<G> {
         Err(String::from("lifecycle sequence did not finish"))
     }
 
+    /// Harness scene leg: draws the scene file
+    /// `harness_scene` names instead of cgame or the UI.
+    /// Frame-locked: scene time advances 50ms per step.
+    /// Returns whether a scene was drawn this frame.
+    #[cfg(feature = "harness")]
+    fn draw_harness_scene_leg(&mut self, requests: &mut Vec<HostRequest>) -> bool {
+        let Some((name, scene_frame)) = self.harness_scene.clone() else {
+            return false;
+        };
+        match self.client_host.services.host.read_named(&name) {
+            Some(bytes) => {
+                match self
+                    .client_host
+                    .services
+                    .draw_harness_scene(&bytes, scene_frame)
+                {
+                    Ok(pieces) => {
+                        if scene_frame == 0 {
+                            // cl_harness.c Com_Printf: the
+                            // print refreshes notify each
+                            // scene, which is what the
+                            // cl_noprint negative judges.
+                            self.console_print(&alloc::format!(
+                                "HARNESS_SCENE {name} marks={pieces}\n"
+                            ));
+                            requests.push(HostRequest::Log {
+                                text: alloc::format!("HARNESS_SCENE {name} marks={pieces}"),
+                            });
+                        }
+                        self.harness_scene = Some((name, scene_frame + 1));
+                    }
+                    Err(e) => {
+                        requests.push(HostRequest::Log { text: e });
+                        self.harness_scene = None;
+                    }
+                }
+            }
+            None => {
+                requests.push(HostRequest::Log {
+                    text: alloc::format!("harness_scene: no file '{name}'"),
+                });
+                self.harness_scene = None;
+            }
+        }
+        true
+    }
+
     /// SV_Init once, then SV_SpawnServer for the map leg.
     fn spawn_server(
         &mut self,
@@ -2896,7 +2730,9 @@ impl<G: Gpu> EngineComposition<G> {
         now_ms: i32,
         requests: &mut Vec<HostRequest>,
     ) -> Result<(), String> {
-        self.ensure_match_configured();
+        self.instruments
+            .borrow_mut()
+            .configure_match(&self.settings);
         self.sync_server_files();
         self.sync_server_cvars();
         self.server_host.set_record_traps(false);
@@ -3024,7 +2860,7 @@ impl<G: Gpu> EngineComposition<G> {
                 ),
             );
         }
-        if held && self.harness.borrow().net.fault() == NetFault::Old && packet.len() >= 4 {
+        if held && self.instruments.borrow().rewinds_held_sequence() && packet.len() >= 4 {
             let raw = i32::from_le_bytes(packet[0..4].try_into().unwrap());
             if raw != -1 {
                 let seq = raw & 0x7fff_ffff;
@@ -3098,29 +2934,9 @@ impl<G: Gpu> EngineComposition<G> {
         requests: &mut Vec<HostRequest>,
     ) -> bool {
         self.ensure_net_configured(requests);
-        let mut h = self.harness.borrow_mut();
-        if !h.match_ledger.packet(sock, packet) {
-            return false;
-        }
-        let tick = h.match_ledger.tick;
-        let net_off = h
-            .cvars
-            .get("harness_net_off")
-            .map(|v| v != "0")
-            .unwrap_or(false);
-        let step = if h.vclock_step > 0 { h.vclock_step } else { 50 };
-        let mut net = core::mem::take(&mut h.net);
-        let held = net.send(
-            &mut h.match_ledger.out,
-            tick,
-            sock,
-            packet,
-            net_off,
-            now_ms,
-            step,
-        );
-        h.net = net;
-        !held
+        self.instruments
+            .borrow_mut()
+            .loopback_send(&self.settings, sock, packet, now_ms)
     }
 
     fn collect_client_packets(&mut self, now_ms: i32, requests: &mut Vec<HostRequest>) {
@@ -3158,9 +2974,12 @@ impl<G: Gpu> EngineComposition<G> {
     /// NET_GetLoopPacket call.
     fn event_loop(&mut self, now_ms: i32, requests: &mut Vec<HostRequest>) {
         loop {
-            let held = self.harness.borrow_mut().net.receive_one(NS_CLIENT, now_ms);
+            let held = self
+                .instruments
+                .borrow_mut()
+                .loopback_due(NS_CLIENT, now_ms);
             if let Some(held) = held {
-                self.deliver_server_packet(held.data, now_ms, requests);
+                self.deliver_server_packet(held, now_ms, requests);
             } else if let Some(packet) = self.loopback_to_client.pop_front() {
                 self.deliver_server_packet(packet, now_ms, requests);
             } else {
@@ -3174,10 +2993,9 @@ impl<G: Gpu> EngineComposition<G> {
             // the server just shut down or never spawned.
             let mut flushed = false;
             while self
-                .harness
+                .instruments
                 .borrow_mut()
-                .net
-                .receive_one(NS_SERVER, now_ms)
+                .loopback_due(NS_SERVER, now_ms)
                 .is_some()
             {
                 flushed = true;
@@ -3196,9 +3014,12 @@ impl<G: Gpu> EngineComposition<G> {
             return;
         }
         loop {
-            let held = self.harness.borrow_mut().net.receive_one(NS_SERVER, now_ms);
+            let held = self
+                .instruments
+                .borrow_mut()
+                .loopback_due(NS_SERVER, now_ms);
             if let Some(held) = held {
-                self.deliver_client_packet(held.data, now_ms, requests, true);
+                self.deliver_client_packet(held, now_ms, requests, true);
             } else if let Some(packet) = self.loopback_to_server.pop_front() {
                 self.deliver_client_packet(packet, now_ms, requests, false);
             } else {
@@ -3256,13 +3077,8 @@ impl<G: Gpu> EngineComposition<G> {
             CbotFault, CbotFrame, CbotSettings, ConfigFacts, EntityFacts, PlayerFacts,
             TrajectoryFacts,
         };
-        let recorded = self.harness.borrow().cvars.clone();
-        let get_i = |name: &str| {
-            recorded
-                .get(name)
-                .and_then(|v| v.trim().parse::<i32>().ok())
-                .unwrap_or(0)
-        };
+        let recorded = self.settings.clone();
+        let get_i = |name: &str| recorded.parse::<i32>(name).unwrap_or(0);
         let enabled = get_i("cl_cbot") != 0;
         if !enabled && !self.cbot_was_enabled {
             return;
@@ -3273,10 +3089,7 @@ impl<G: Gpu> EngineComposition<G> {
         }
         self.cbot_was_enabled = enabled;
         let debug = get_i("cl_cbot_debug") != 0;
-        let fault_name = recorded
-            .get("harness_cbot_fault")
-            .map(String::as_str)
-            .unwrap_or("");
+        let fault_name = recorded.get("harness_cbot_fault").unwrap_or("");
         let settings = CbotSettings {
             enabled,
             seed_setting: get_i("cl_cbot_seed"),
@@ -3303,12 +3116,9 @@ impl<G: Gpu> EngineComposition<G> {
         // raw product serves baseoa, so weapons/armor sit
         // one slot later than the baseq3 enum.
         let shifted = matches!(
-            recorded.get("fs_game").map(String::as_str),
+            recorded.get("fs_game"),
             Some("baseoa") | Some("missionpack")
-        ) || !matches!(
-            recorded.get("com_basegame").map(String::as_str),
-            Some("baseq3")
-        );
+        ) || !matches!(recorded.get("com_basegame"), Some("baseq3"));
         let stat = |base: usize| w(46 + base + usize::from(shifted && base >= 2));
         let mut view_angles = core.input.view_angles;
         for i in 0..3 {
@@ -3693,59 +3503,13 @@ impl<G: Gpu> EngineComposition<G> {
         self.note_snapshot_seat(requests);
         self.refresh_client_net();
         if self.client_host.core.demo_playing && self.client_host.core.snap.summary.valid {
-            if !self.demo_first_snapshot {
-                self.demo_first_snapshot = true;
-                self.harness.borrow_mut().demo.reset_frame();
-            }
-            let frame_no = {
-                let mut h = self.harness.borrow_mut();
-                if h.demo.on {
-                    h.demo.frame += 1;
-                    h.demo.frame
-                } else {
-                    0
-                }
-            };
-            if frame_no > 0 && frame_no % 30 == 0 {
-                let core = &self.client_host.core;
-                let p = &core.snap.player;
-                let w = |i: usize| p[i].as_i32();
-                let f = |i: usize| p[i].as_f32();
-                let snap = DemoSnap {
-                    snap_time: core.snap.summary.server_time_ms,
-                    client_num: w(35),
-                    origin: [f(5), f(6), f(7)],
-                    velocity: [f(8), f(9), f(10)],
-                    viewangles: [f(38), f(39), f(40)],
-                    health: w(46),
-                    armor: w(49),
-                    weapon: w(36),
-                    team: w(65),
-                    score: w(62),
-                    pm_type: w(1),
-                    entities: core
-                        .snap
-                        .entities
-                        .iter()
-                        .map(|e| DemoEntity {
-                            id: e[0].as_i32(),
-                            e_type: e[1].as_i32(),
-                            client_num: e[42].as_i32(),
-                            origin: [e[23].as_f32(), e[24].as_f32(), e[25].as_f32()],
-                            traj_base: [e[6].as_f32(), e[7].as_f32(), e[8].as_f32()],
-                            traj_delta: [e[9].as_f32(), e[10].as_f32(), e[11].as_f32()],
-                            tr_type: e[3].as_i32(),
-                            weapon: e[48].as_i32(),
-                            model_index: e[40].as_i32(),
-                            event: e[45].as_i32(),
-                        })
-                        .collect(),
-                };
-                let server_time = core.server_time_ms;
-                self.harness
-                    .borrow_mut()
-                    .demo
-                    .state_sample(server_time, &snap);
+            let first = !self.demo_first_snapshot;
+            self.demo_first_snapshot = true;
+            let sample = self
+                .instruments
+                .borrow_mut()
+                .demo_snapshot(&self.client_host.core, first);
+            if let Some(frame_no) = sample {
                 self.client_host
                     .services
                     .queue_screenshot(&alloc::format!("seeded-{frame_no:05}"));
@@ -3903,17 +3667,13 @@ impl<G: Gpu> EngineComposition<G> {
         // fetch-issuing steps. Ticking there put GAME_INIT
         // two frames late (seed 2487 against the product
         // 2387) and rotated every spawn selection.
-        let mut now_ms = {
-            let mut h = self.harness.borrow_mut();
-            if h.vclock_active {
-                if self.vclock_started || self.ui_menu_active {
-                    h.vclock_ms = h.vclock_ms.wrapping_add(h.vclock_step);
-                    self.vclock_started = true;
-                }
-                h.vclock_ms
-            } else {
-                frame.now_ms as i32
+        let advance = self.vclock_started || self.ui_menu_active;
+        let mut now_ms = match self.instruments.borrow_mut().clock(advance) {
+            Some(virtual_ms) => {
+                self.vclock_started |= advance;
+                virtual_ms
             }
+            None => frame.now_ms as i32,
         };
         self.client_host.services.host.clock_ms = now_ms;
         self.server_host.engine_mut().clock_ms = now_ms;
@@ -3921,10 +3681,9 @@ impl<G: Gpu> EngineComposition<G> {
         self.settle_storage(frame);
         self.settle_flip_page(&mut requests);
         if !self.vclock_started && self.ui_menu_active {
-            let mut h = self.harness.borrow_mut();
-            if h.vclock_active {
-                h.vclock_ms = h.vclock_ms.wrapping_add(h.vclock_step);
-                now_ms = h.vclock_ms;
+            let virtual_ms = self.instruments.borrow_mut().clock(true);
+            if let Some(virtual_ms) = virtual_ms {
+                now_ms = virtual_ms;
                 self.vclock_started = true;
                 self.client_host.services.host.clock_ms = now_ms;
                 self.server_host.engine_mut().clock_ms = now_ms;
@@ -4282,46 +4041,17 @@ impl<G: Gpu> EngineComposition<G> {
             // end frame, where CL_DrawScreen settles it in
             // the product. Trap settlement draws through
             // the composed renderer.
-            if let Some((name, scene_frame)) = self.harness_scene.clone() {
-                // Harness scene drawn instead of cgame/UI,
-                // the cl_harness.c contract. Frame-locked:
-                // scene time advances 50ms per step.
-                match self.client_host.services.host.read_named(&name) {
-                    Some(bytes) => {
-                        match self
-                            .client_host
-                            .services
-                            .draw_harness_scene(&bytes, scene_frame)
-                        {
-                            Ok(pieces) => {
-                                if scene_frame == 0 {
-                                    // cl_harness.c Com_Printf: the
-                                    // print refreshes notify each
-                                    // scene, which is what the
-                                    // cl_noprint negative judges.
-                                    self.console_print(&alloc::format!(
-                                        "HARNESS_SCENE {name} marks={pieces}\n"
-                                    ));
-                                    requests.push(HostRequest::Log {
-                                        text: alloc::format!("HARNESS_SCENE {name} marks={pieces}"),
-                                    });
-                                }
-                                self.harness_scene = Some((name, scene_frame + 1));
-                            }
-                            Err(e) => {
-                                requests.push(HostRequest::Log { text: e });
-                                self.harness_scene = None;
-                            }
-                        }
-                    }
-                    None => {
-                        requests.push(HostRequest::Log {
-                            text: alloc::format!("harness_scene: no file '{name}'"),
-                        });
-                        self.harness_scene = None;
-                    }
-                }
-            } else if self.ui_menu_active && self.demo_feed.is_none() && !self.loopback_connected {
+            // Harness scene drawn instead of cgame/UI, in
+            // harness builds only (cl_harness.c contract).
+            #[cfg(feature = "harness")]
+            let scene_drawn = self.draw_harness_scene_leg(&mut requests);
+            #[cfg(not(feature = "harness"))]
+            let scene_drawn = false;
+            if !scene_drawn
+                && self.ui_menu_active
+                && self.demo_feed.is_none()
+                && !self.loopback_connected
+            {
                 let _ = self.call_ui(UiCall::Refresh { time_ms: now_ms });
             }
             self.draw_console_notify(now_ms);
@@ -5364,18 +5094,20 @@ mod tests {
                 matches!(r,
                 HostRequest::Log { text } if text.contains("after-wait"))
             }) {
-                // Scene leg without renderer errors loudly.
+                // harness_scene latches only in harness
+                // builds; the product ignores the setting.
                 engine.client_host.services.host.files.insert(
                     String::from("scenes/bad.bin"),
                     alloc::vec![99, 0, 0, 0, 0, 0, 0, 0],
                 );
                 engine.queue_command("set harness_scene scenes/bad.bin");
-                let (_l, requests) = engine.step(&FrameInput::default());
-                assert!(
-                    requests.iter().any(|r| matches!(r,
-                    HostRequest::Log { text } if text.contains("harness_scene"))),
-                    "{requests:?}"
-                );
+                let _ = engine.step(&FrameInput::default());
+                let latched = engine.harness_scene.as_ref().map(|(name, _)| name.as_str());
+                if instrument::Instruments::ON {
+                    assert_eq!(latched, Some("scenes/bad.bin"));
+                } else {
+                    assert_eq!(latched, None);
+                }
                 return;
             }
         }
@@ -5576,14 +5308,6 @@ mod tests {
         engine.queue_command("vstr nextmap");
         engine.settle_commands_pass(0, &mut requests);
         assert!(engine.pending_commands.is_empty());
-        assert_eq!(
-            engine
-                .harness
-                .borrow()
-                .cvars
-                .get("marker")
-                .map(String::as_str),
-            Some("1")
-        );
+        assert_eq!(engine.settings.get("marker"), Some("1"));
     }
 }

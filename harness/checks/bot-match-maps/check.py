@@ -253,7 +253,7 @@ def negative_tests(dist: Path, out: Path, args, ledgers: dict) -> list[str]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("--dist", default=str(bm.ROOT / "dist"))
+    ap.add_argument("--dist", default=str(bm.ROOT / "dist-debug"))
     ap.add_argument("--baseline-dist")
     ap.add_argument("--out", default=str(bm.ROOT / "harness/out/bot-match-maps"))
     ap.add_argument("--timeout", type=int, default=240)

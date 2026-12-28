@@ -33,7 +33,7 @@ def first_heading(readme):
 def fmt_cmd(name, cmd):
     cmd=[f"harness/checks/{name}/check.py" if c=="check.py" else c for c in cmd]
     return " ".join(cmd).replace("{python}", ".venv/bin/python") \
-        .replace("{dist}", "dist").replace("{out}", "harness/out/check")
+        .replace("{dist}", "dist-debug").replace("{out}", "harness/out/check")
 
 
 def render(root):

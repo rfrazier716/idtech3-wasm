@@ -28,8 +28,8 @@ def main() -> int:
     ref = ROOT / "loop" / ".reference-dist"
     ap.add_argument("--baseline-dist",
                     default=str(ref if (ref / "ioquake3.js").exists()
-                                else ROOT / "dist"))
-    ap.add_argument("--candidate-dist", default=str(ROOT / "dist"))
+                                else ROOT / "dist-debug"))
+    ap.add_argument("--candidate-dist", default=str(ROOT / "dist-debug"))
     args = ap.parse_args()
     mounts = {"/baseline/": Path(args.baseline_dist),
               "/candidate/": Path(args.candidate_dist)}

@@ -107,7 +107,7 @@ def differences(expected: list[str], got: list[str]) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dist", type=Path, default=ROOT / "dist")  # unused: no assets needed
+    ap.add_argument("--dist", type=Path, default=ROOT / "dist-debug")  # unused: no assets needed
     ap.add_argument("--out", type=Path, default=ROOT / "harness/out/picture-brightness")
     ap.add_argument("--settings", type=int, default=2000, help="random settings after the fixed grid")
     ap.add_argument("--negative-test", action="store_true")

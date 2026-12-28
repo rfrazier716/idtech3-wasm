@@ -104,7 +104,7 @@ def run(module: Path, maps: list[Path], queries: int, fault=0) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dist", type=Path, default=ROOT / "dist")
+    ap.add_argument("--dist", type=Path, default=ROOT / "dist-debug")
     ap.add_argument("--out", type=Path, default=ROOT / "harness/out/light-grid")
     ap.add_argument("--queries", type=int, default=50000, help="per map; a tenth per generated grid")
     ap.add_argument("--all-maps", action="store_true", help="also those outside the harness pack")

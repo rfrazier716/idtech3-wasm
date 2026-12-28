@@ -7,7 +7,7 @@
 use crate::completion::{CompletionCandidates, CompletionOutcome, CompletionRegistry, complete};
 use crate::console::Console;
 use crate::engine_step::*;
-use crate::vm_lifecycle::{VmCall, VmCreateError, VmHandle, VmRegistry, VmTranscriptEvent};
+use crate::vm_lifecycle::{VmCall, VmCreateError, VmHandle, VmRegistry};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -232,7 +232,8 @@ impl EngineWiring {
     pub fn guest_free(&mut self, h: VmHandle) -> Result<(), EngineFault> {
         self.vms.free(h)
     }
-    pub fn take_transcript(&mut self) -> Vec<VmTranscriptEvent> {
+    #[cfg(feature = "harness")]
+    pub fn take_transcript(&mut self) -> Vec<crate::vm_lifecycle::VmTranscriptEvent> {
         self.vms.take_transcript()
     }
     /// Console tab with file candidates from E4.2 listing.

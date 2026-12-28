@@ -19,6 +19,7 @@ pub mod engine_step;
 pub mod engine_wiring;
 pub mod mumble;
 pub mod number;
+pub mod observe;
 pub mod output;
 pub mod server_host;
 pub mod shim;

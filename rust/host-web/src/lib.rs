@@ -10,9 +10,14 @@ pub mod composition;
 pub mod contract;
 pub mod engine_adapter;
 pub mod guests;
+#[cfg(feature = "harness")]
 pub mod harness;
 pub mod heap;
+pub mod instrument;
+pub mod settings;
+#[cfg(feature = "harness")]
 pub mod transcript;
+#[cfg(feature = "harness")]
 pub mod transcript_table;
 pub mod wire;
 

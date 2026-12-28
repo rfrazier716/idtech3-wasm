@@ -444,7 +444,7 @@ pub struct UiDispatch<'a, S: RetainedServices, T: netcode::transport::Transport>
     pub services: &'a mut S,
     pub effects: &'a mut Vec<Effect>,
     pub requests: &'a mut Vec<Request>,
-    pub transcript: &'a mut Vec<UiEvent>,
+    pub transcript: &'a mut crate::observe::Record<UiEvent>,
     pub frame: FrameArgs,
     pub console: &'a mut ConsoleUi,
     pub cinematics: &'a mut Cinematics,
@@ -458,7 +458,7 @@ pub struct UiDispatch<'a, S: RetainedServices, T: netcode::transport::Transport>
 
 impl<S: RetainedServices, T: netcode::transport::Transport> UiDispatch<'_, S, T> {
     fn answer(&mut self, trap: &Trap, ret: i32) -> Result<i32, Fault> {
-        self.transcript.push(UiEvent::Trap {
+        self.transcript.record(|| UiEvent::Trap {
             number: trap.number,
             args: trap.args,
             ret,
@@ -480,11 +480,11 @@ impl<S: RetainedServices, T: netcode::transport::Transport> UiDispatch<'_, S, T>
 
 impl<S: RetainedServices, T: netcode::transport::Transport> UiTrapSink for UiDispatch<'_, S, T> {
     fn enter(&mut self, call: UiCall, guest: &dyn GuestAccess) {
-        self.transcript.push(UiEvent::Enter(call));
+        self.transcript.record(|| UiEvent::Enter(call));
         self.services.ui_call_hook(false, call, guest, 0);
     }
     fn exit(&mut self, call: UiCall, value: i32, guest: &dyn GuestAccess) {
-        self.transcript.push(UiEvent::Ret { call, value });
+        self.transcript.record(|| UiEvent::Ret { call, value });
         self.services.ui_call_hook(true, call, guest, value);
     }
     fn dispatch(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
@@ -1252,7 +1252,7 @@ mod tests {
         services: Services,
         effects: Vec<Effect>,
         requests: Vec<Request>,
-        transcript: Vec<UiEvent>,
+        transcript: crate::observe::Record<UiEvent>,
         console: ConsoleUi,
         cinematics: Cinematics,
         cin_requests: Vec<CinRequest>,
@@ -1280,7 +1280,7 @@ mod tests {
                 services: Services::default(),
                 effects: Vec::new(),
                 requests: Vec::new(),
-                transcript: Vec::new(),
+                transcript: crate::observe::Record::new(),
                 console: ConsoleUi::new(),
                 cinematics: Cinematics::new(),
                 cin_requests: Vec::new(),

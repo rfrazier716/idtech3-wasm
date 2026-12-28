@@ -494,7 +494,7 @@ pub struct Dispatch<'a, S: RetainedServices> {
     pub services: &'a mut S,
     pub effects: &'a mut Vec<Effect>,
     pub requests: &'a mut Vec<Request>,
-    pub transcript: &'a mut Vec<CgameEvent>,
+    pub transcript: &'a mut crate::observe::Record<CgameEvent>,
     pub frame: FrameArgs,
     pub screen_facts: ScreenFacts,
     /// Screen calls after the nested cgame draw (CG_UPDATESCREEN).
@@ -506,7 +506,7 @@ pub struct Dispatch<'a, S: RetainedServices> {
 
 impl<S: RetainedServices> Dispatch<'_, S> {
     fn record(&mut self, trap: &Trap, ret: i32) {
-        self.transcript.push(CgameEvent::Trap {
+        self.transcript.record(|| CgameEvent::Trap {
             number: trap.number,
             args: trap.args,
             ret,
@@ -518,7 +518,7 @@ impl<S: RetainedServices> Dispatch<'_, S> {
     }
     fn perform_screen(&mut self, calls: &[ScreenCall]) {
         for call in calls {
-            self.transcript.push(CgameEvent::Screen(*call));
+            self.transcript.record(|| CgameEvent::Screen(*call));
             if self.defer {
                 if let ScreenCall::CgameDrawActiveFrame(stereo) = *call {
                     self.actions.push(super::HostAction::DrawCgame {
@@ -558,7 +558,7 @@ impl<S: RetainedServices> Dispatch<'_, S> {
                 };
                 self.perform_screen(&calls[..index]);
                 self.transcript
-                    .push(CgameEvent::Screen(ScreenCall::CgameDrawActiveFrame(stereo)));
+                    .record(|| CgameEvent::Screen(ScreenCall::CgameDrawActiveFrame(stereo)));
                 self.pending_screen = calls[index + 1..].to_vec();
                 Some(CgameCall::DrawActiveFrame {
                     server_time_ms: self.core.server_time_ms,
@@ -576,11 +576,11 @@ impl<S: RetainedServices> Dispatch<'_, S> {
 
 impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
     fn enter(&mut self, call: CgameCall, guest: &dyn GuestAccess) {
-        self.transcript.push(CgameEvent::Enter(call));
+        self.transcript.record(|| CgameEvent::Enter(call));
         self.services.cgame_call_hook(false, call, guest, 0);
     }
     fn exit(&mut self, call: CgameCall, value: i32, guest: &dyn GuestAccess) {
-        self.transcript.push(CgameEvent::Ret { call, value });
+        self.transcript.record(|| CgameEvent::Ret { call, value });
         self.services.cgame_call_hook(true, call, guest, value);
     }
     fn nested_done(
@@ -1214,7 +1214,7 @@ where
         let (calls, screen_effects) = self.core.update_screen(&self.screen_facts);
         effects.extend(screen_effects.effects);
         for call in calls {
-            self.cgame_transcript.push(CgameEvent::Screen(call));
+            self.cgame_transcript.record(|| CgameEvent::Screen(call));
             if self.defer_host_actions {
                 if let ScreenCall::CgameDrawActiveFrame(stereo) = call {
                     self.pending_actions.push(super::HostAction::DrawCgame {

@@ -10,7 +10,7 @@ cataloged in [docs/tools/checks.md](../docs/tools/checks.md).
 ```bash
 ./tools/setup.sh                 # emsdk + venv + Firefox
 source ~/.emsdk/emsdk_env.sh
-./tools/build.sh                 # engine -> dist/
+./tools/build.sh --debug         # debug build (harness feature) -> dist-debug/
 ./tools/fetch-assets.sh          # OpenArena 0.8.8 -> dist/baseoa (not committed)
 python3 tools/make-harness-pack.py   # minimal ~26MB pack -> dist/baseoa/harness.pk3
 .venv/bin/python harness/smoke.py            # menu boot + in-engine screenshot

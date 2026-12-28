@@ -146,7 +146,7 @@ pub struct VmRegistry {
     last: Option<VmHandle>,
     forced_unload: bool,
     transcript_enabled: bool,
-    transcript: Vec<VmTranscriptEvent>,
+    transcript: crate::observe::Record<VmTranscriptEvent>,
 }
 
 impl Default for VmRegistry {
@@ -164,21 +164,30 @@ impl VmRegistry {
             last: None,
             forced_unload: false,
             transcript_enabled: false,
-            transcript: Vec::new(),
+            transcript: crate::observe::Record::new(),
         }
     }
 
+    #[cfg(feature = "harness")]
     pub fn set_transcript_enabled(&mut self, on: bool) {
         self.transcript_enabled = on;
     }
 
+    #[cfg(feature = "harness")]
     pub fn take_transcript(&mut self) -> Vec<VmTranscriptEvent> {
-        core::mem::take(&mut self.transcript)
+        self.transcript.take()
     }
 
-    fn record(&mut self, event: VmTranscriptEvent) {
-        if self.transcript_enabled {
-            self.transcript.push(event);
+    /// Whether transcript events are wanted. Constant false
+    /// without the `harness` feature, so event values (name
+    /// clones, argument copies) are never built.
+    fn recording(&self) -> bool {
+        cfg!(feature = "harness") && self.transcript_enabled
+    }
+
+    fn record(&mut self, event: impl FnOnce() -> VmTranscriptEvent) {
+        if self.recording() {
+            self.transcript.record(event);
         }
     }
 
@@ -246,11 +255,7 @@ impl VmRegistry {
         let module = qvm::Module::load(image).map_err(VmCreateError::Load)?;
         self.generations[index] += 1;
         let generation = self.generations[index];
-        let event = VmTranscriptEvent::Load {
-            name: String::from(name),
-            restart: false,
-            data_size: module.memory_size() as usize,
-        };
+        let data_size = module.memory_size() as usize;
         self.slots[index] = Some(VmSlot {
             name: String::from(name),
             module,
@@ -258,7 +263,11 @@ impl VmRegistry {
             call_level: 0,
             symbols: Vec::new(),
         });
-        self.record(event);
+        self.record(|| VmTranscriptEvent::Load {
+            name: String::from(name),
+            restart: false,
+            data_size,
+        });
         Ok(VmHandle {
             slot: index,
             generation,
@@ -281,12 +290,14 @@ impl VmRegistry {
         slot.module
             .restart(image)
             .map_err(|_| EngineFault::drop("VM_Restart failed"))?;
-        let event = VmTranscriptEvent::Load {
-            name: slot.name.clone(),
-            restart: true,
-            data_size: slot.module.memory_size() as usize,
-        };
-        self.record(event);
+        if cfg!(feature = "harness") {
+            let event = VmTranscriptEvent::Load {
+                name: slot.name.clone(),
+                restart: true,
+                data_size: slot.module.memory_size() as usize,
+            };
+            self.record(|| event);
+        }
         Ok(())
     }
 
@@ -305,10 +316,12 @@ impl VmRegistry {
             .slot_mut(handle)
             .ok_or_else(|| EngineFault::fatal("VM_Call with NULL vm"))?;
         slot.call_level += 1;
-        let name = slot.name.clone();
+        let name = cfg!(feature = "harness").then(|| slot.name.clone());
         self.current = Some(handle);
         self.last = Some(handle);
-        self.record(VmTranscriptEvent::CallEnter { name, call });
+        if let Some(name) = name {
+            self.record(|| VmTranscriptEvent::CallEnter { name, call });
+        }
         Ok(previous)
     }
 
@@ -319,8 +332,10 @@ impl VmRegistry {
     pub fn call_exit(&mut self, handle: VmHandle, previous: Option<VmHandle>, result: i32) {
         if let Some(slot) = self.slot_mut(handle) {
             slot.call_level = slot.call_level.saturating_sub(1);
-            let name = slot.name.clone();
-            self.record(VmTranscriptEvent::CallExit { name, result });
+            if cfg!(feature = "harness") {
+                let name = slot.name.clone();
+                self.record(|| VmTranscriptEvent::CallExit { name, result });
+            }
         }
         if previous.is_some() {
             self.current = previous;
@@ -330,13 +345,16 @@ impl VmRegistry {
     /// Record a trap for the transcript. Trap dispatch itself
     /// is the guest host's; the registry only names the guest.
     pub fn record_trap(&mut self, handle: VmHandle, trap: i32, args: &[i32]) {
+        if !self.recording() {
+            return;
+        }
         if let Some(slot) = self.slot(handle) {
             let event = VmTranscriptEvent::Trap {
                 name: slot.name.clone(),
                 trap,
                 args: args.to_vec(),
             };
-            self.record(event);
+            self.record(|| event);
         }
     }
 
@@ -373,11 +391,13 @@ impl VmRegistry {
                 slot.name
             )));
         }
-        let name = slot.name.clone();
+        let name = cfg!(feature = "harness").then(|| slot.name.clone());
         self.slots[handle.slot] = None;
         self.current = None;
         self.last = None;
-        self.record(VmTranscriptEvent::Free { name });
+        if let Some(name) = name {
+            self.record(|| VmTranscriptEvent::Free { name });
+        }
         Ok(())
     }
 
@@ -516,6 +536,7 @@ mod tests {
     fn free_refuses_running_guest_unless_forced() {
         let image = image();
         let mut registry = VmRegistry::new();
+        #[cfg(feature = "harness")]
         registry.set_transcript_enabled(true);
         let game = registry.create("qagame", &image).unwrap();
         let previous = registry.call_enter(game, VmCall::new(0, &[1, 2])).unwrap();
@@ -527,10 +548,13 @@ mod tests {
         assert!(!registry.is_loaded(game));
         assert_eq!(registry.current(), None);
         let _ = previous;
-        let events = registry.take_transcript();
-        assert!(matches!(events[0], VmTranscriptEvent::Load { .. }));
-        assert!(matches!(events[1], VmTranscriptEvent::CallEnter { .. }));
-        assert!(matches!(events[2], VmTranscriptEvent::Free { .. }));
+        #[cfg(feature = "harness")]
+        {
+            let events = registry.take_transcript();
+            assert!(matches!(events[0], VmTranscriptEvent::Load { .. }));
+            assert!(matches!(events[1], VmTranscriptEvent::CallEnter { .. }));
+            assert!(matches!(events[2], VmTranscriptEvent::Free { .. }));
+        }
     }
 
     #[test]

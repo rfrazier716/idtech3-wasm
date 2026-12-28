@@ -272,7 +272,7 @@ def run_negative_test(dist: Path, out_dir: Path, seed: int, timeout: int,
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dist", default=str(ROOT / "dist"))
+    ap.add_argument("--dist", default=str(ROOT / "dist-debug"))
     ap.add_argument("--out", default=str(DEFAULT_OUT))
     ap.add_argument("--scenario", choices=["game", "cgame", "ui"], action="append")
     ap.add_argument("--all", action="store_true", help="run all three QVM scenarios")

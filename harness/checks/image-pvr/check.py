@@ -144,7 +144,7 @@ def run(module: Path, files: Path, fault=0) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dist", type=Path, default=ROOT / "dist", help="unused: the packs have no PVR files")
+    ap.add_argument("--dist", type=Path, default=ROOT / "dist-debug", help="unused: the packs have no PVR files")
     ap.add_argument("--out", type=Path, default=ROOT / "harness/out/image-pvr")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--count", type=int, default=1500, help="whole files, each also damaged")

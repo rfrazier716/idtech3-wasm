@@ -208,7 +208,7 @@ def extract(dist: Path, out: Path, everything: bool) -> list[tuple[str, bytes]]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dist", type=Path, default=ROOT / "dist")
+    ap.add_argument("--dist", type=Path, default=ROOT / "dist-debug")
     ap.add_argument("--out", type=Path, default=ROOT / "harness/out/image-jpeg")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--count", type=int, default=1500, help="generated files, each also damaged")

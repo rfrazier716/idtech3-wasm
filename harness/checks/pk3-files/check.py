@@ -121,7 +121,7 @@ def in_section(lines: list[str], section: str) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dist", type=Path, default=ROOT / "dist")
+    ap.add_argument("--dist", type=Path, default=ROOT / "dist-debug")
     ap.add_argument("--out", type=Path, default=ROOT / "harness/out/pk3-files")
     ap.add_argument("--seed", type=int, default=51)
     ap.add_argument("--negative-test", action="store_true")

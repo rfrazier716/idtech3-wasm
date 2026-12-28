@@ -1,27 +1,61 @@
 #!/usr/bin/env bash
-# Product build since the entry flip (2026-12-26): raw
-# wasm32-unknown-unknown host-web module plus the hand-written
-# JS shell, assembled into dist/ as the default entry.
-# No Emscripten, no SDL, no binder, no retained C shims in the
-# product artifact. The Emscripten/CMake build is the harness
-# and reference build now: tools/build-harness.sh.
+# Build the raw wasm32-unknown-unknown host-web module plus the
+# hand-written JS shell.
+#
+#   tools/build.sh           product build into dist/
+#   tools/build.sh --debug   debug build into dist-debug/
+#
+# The product build carries no test instrumentation: no harness
+# feature, and web/raw.html takes no URL parameters and exposes
+# no globals. The debug build turns on the harness feature
+# (ledger, transcripts, virtual clock, network schedule, scenes,
+# fault injection) and installs web/raw-debug.html as its
+# raw.html, so harness scripts and the gate use the same file
+# names in either folder. Never deploy dist-debug/.
 # Assets are user-supplied or fetched separately into
-# dist/baseoa by tools/fetch-assets.sh and preserved here.
+# dist/baseoa by tools/fetch-assets.sh and preserved here;
+# dist-debug/ links its pack folders to dist/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-./tools/build-host-web.sh
+mode=product
+case "${1:-}" in
+    "") ;;
+    --debug) mode=debug ;;
+    *) echo "usage: tools/build.sh [--debug]" >&2; exit 2 ;;
+esac
 
-mkdir -p dist
-cp dist-host/host_web.wasm dist/host_web.wasm
-mkdir -p build
-cp dist-host/host_web.map build/host_web.map
-cp web/host.js dist/host.js
-cp web/raw.html dist/raw.html
-cp web/index.html dist/index.html
-# The flipped artifact must not carry the old entry beside it.
-rm -f dist/ioquake3.html dist/ioquake3.js dist/ioquake3.wasm \
-      dist/ioquake3-config.json dist/rewrite-overlay.js
-bytes=$(wc -c < dist/host_web.wasm)
-echo "host_web.wasm: $bytes bytes (report-only)"
-echo "Built. Serve with: python3 -m http.server -d dist 8000"
+if [ "$mode" = debug ]; then
+    out=dist-debug
+    page=web/raw-debug.html
+    map=build/host_web-debug.map
+    IDT3_HARNESS=1 ./tools/build-host-web.sh
+else
+    out=dist
+    page=web/raw.html
+    map=build/host_web.map
+    IDT3_HARNESS=0 ./tools/build-host-web.sh
+fi
+
+mkdir -p "$out" build
+cp dist-host/host_web.wasm "$out/host_web.wasm"
+cp dist-host/host_web.map "$map"
+cp web/host.js "$out/host.js"
+cp "$page" "$out/raw.html"
+cp web/index.html "$out/index.html"
+if [ "$mode" = debug ]; then
+    mkdir -p dist
+    for packs in baseoa baseq3 missionpack; do
+        mkdir -p "dist/$packs"
+        if [ ! -e "$out/$packs" ]; then
+            ln -s "../dist/$packs" "$out/$packs"
+        fi
+    done
+else
+    # The flipped artifact must not carry the old entry beside it.
+    rm -f "$out/ioquake3.html" "$out/ioquake3.js" "$out/ioquake3.wasm" \
+          "$out/ioquake3-config.json" "$out/rewrite-overlay.js"
+fi
+bytes=$(wc -c < "$out/host_web.wasm")
+echo "host_web.wasm ($mode): $bytes bytes (report-only)"
+echo "Built. Serve with: python3 -m http.server -d $out 8000"

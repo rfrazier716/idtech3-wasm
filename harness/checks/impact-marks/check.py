@@ -105,7 +105,7 @@ def run(module: Path, world: Path, queries: int, fault=0) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dist", type=Path, default=ROOT / "dist")
+    ap.add_argument("--dist", type=Path, default=ROOT / "dist-debug")
     ap.add_argument("--out", type=Path, default=ROOT / "harness/out/impact-marks")
     ap.add_argument("--queries", type=int, default=20000, help="per map and version of it")
     ap.add_argument("--all-maps", action="store_true", help="also those outside the harness pack")

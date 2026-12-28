@@ -723,7 +723,7 @@ def check_normal_play_real_clock(
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dist", default=str(ROOT / "dist"))
+    ap.add_argument("--dist", default=str(ROOT / "dist-debug"))
     ap.add_argument("--out", default=str(ROOT / "harness" / "out" / "virtual-clock"))
     ap.add_argument("--timeout", type=int, default=90)
     ap.add_argument("--negative-test", action="store_true")

@@ -273,10 +273,10 @@ pub struct ClientHost<T, G, S, I> {
     pub requests: Vec<Request>,
     /// Cgame call/trap/screen order transcript (M6.4 trap-order
     /// evidence; qvm-traps compares the product transcript).
-    pub cgame_transcript: Vec<CgameEvent>,
+    pub cgame_transcript: crate::observe::Record<CgameEvent>,
     pub screen_facts: ScreenFacts,
     /// Ordered lifecycle calls performed (M6.5 order evidence).
-    pub lifecycle_transcript: Vec<LifecycleCall>,
+    pub lifecycle_transcript: crate::observe::Record<LifecycleCall>,
     /// Netchan fragment assembly buffer: pieces persist across
     /// packets until the message completes (net_chan.c fragment
     /// buffer in netchan_t).
@@ -291,7 +291,7 @@ pub struct ClientHost<T, G, S, I> {
     /// verdict; trap dispatch, console, and cinematics run
     /// from these values now.
     pub ui_guest: QvmUi,
-    pub ui_transcript: Vec<UiEvent>,
+    pub ui_transcript: crate::observe::Record<UiEvent>,
     pub console: crate::console_ui::ConsoleUi,
     pub cinematics: crate::cinematics::Cinematics,
     pub script: script::SourceSet,
@@ -316,16 +316,16 @@ where
             services,
             input,
             requests: Vec::new(),
-            cgame_transcript: Vec::new(),
+            cgame_transcript: crate::observe::Record::new(),
             screen_facts: ScreenFacts::default(),
-            lifecycle_transcript: Vec::new(),
+            lifecycle_transcript: crate::observe::Record::new(),
             fragment_pieces: alloc::vec![0u8; 16384],
             pending_screen: Vec::new(),
             last_paks: None,
             defer_host_actions: false,
             pending_actions: Vec::new(),
             ui_guest: QvmUi::empty(),
-            ui_transcript: Vec::new(),
+            ui_transcript: crate::observe::Record::new(),
             console: crate::console_ui::ConsoleUi::new(),
             cinematics: crate::cinematics::Cinematics::new(),
             script: script::SourceSet::new(),
@@ -506,7 +506,7 @@ where
                     continue;
                 }
                 if let Effect::Lifecycle { call } = effect {
-                    self.lifecycle_transcript.push(call.clone());
+                    self.lifecycle_transcript.record(|| call.clone());
                     match call {
                         LifecycleCall::LoadMap { mapname } => {
                             actions.push(HostAction::Request(Request::LoadMap {
@@ -564,7 +564,7 @@ where
                 after_load = true;
             }
             if let client::Effect::Lifecycle { call } = effect {
-                self.lifecycle_transcript.push(call.clone());
+                self.lifecycle_transcript.record(|| call.clone());
                 match call {
                     LifecycleCall::LoadMap { mapname } => requests.push(Request::LoadMap {
                         mapname: mapname.clone(),

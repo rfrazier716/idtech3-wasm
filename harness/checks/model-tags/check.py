@@ -113,7 +113,7 @@ def run(module: Path, models: Path, names: list[str], queries: int, fault=0) -> 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dist", type=Path, default=ROOT / "dist")
+    ap.add_argument("--dist", type=Path, default=ROOT / "dist-debug")
     ap.add_argument("--out", type=Path, default=ROOT / "harness/out/model-tags")
     ap.add_argument("--queries", type=int, default=200, help="per model; ten times as many per generated group")
     ap.add_argument("--all-models", action="store_true", help="also those outside the harness pack")

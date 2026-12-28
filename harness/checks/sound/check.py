@@ -151,7 +151,7 @@ def unplayable_music_ok(module: Path, corpus_dir: Path, real_dir: Path) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dist", type=Path, default=ROOT / "dist")
+    ap.add_argument("--dist", type=Path, default=ROOT / "dist-debug")
     ap.add_argument("--out", type=Path, default=ROOT / "harness/out/sound")
     ap.add_argument("--negative-test", action="store_true")
     args = ap.parse_args()

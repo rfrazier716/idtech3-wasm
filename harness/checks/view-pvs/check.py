@@ -120,7 +120,7 @@ def differences(expected: list[str], got: list[str]) -> tuple[int, list[str]]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dist", type=Path, default=ROOT / "dist")
+    ap.add_argument("--dist", type=Path, default=ROOT / "dist-debug")
     ap.add_argument("--out", type=Path, default=ROOT / "harness/out/view-pvs")
     ap.add_argument("--negative-test", action="store_true")
     args = ap.parse_args()
