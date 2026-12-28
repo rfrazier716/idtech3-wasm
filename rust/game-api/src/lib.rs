@@ -739,6 +739,11 @@ mod tests {
             fn set_solid(&mut self, _: usize, _: i32) {}
             fn set_abs_box(&mut self, _: usize, _: Vec3, _: Vec3) {}
             fn set_number(&mut self, _: usize, _: i32) {}
+            fn set_bounds(&mut self, _: usize, _: Vec3, _: Vec3) {}
+            fn set_contents(&mut self, _: usize, _: i32) {}
+            fn set_bmodel(&mut self, _: usize, _: bool) {}
+            fn set_sv_flags(&mut self, _: usize, _: i32) {}
+            fn set_modelindex(&mut self, _: usize, _: i32) {}
             fn player_count(&self) -> usize {
                 0
             }

@@ -2484,6 +2484,41 @@ impl<E: Engine> game_api::GameHost for Dispatch<'_, E> {
             true,
         )
     }
+    // idtech3-skeletal S3: the typed server host answers hit
+    // lists. S2 added the trait method and the server query on
+    // a branch without the typed host; this is the join.
+    fn trace_hits(
+        &mut self,
+        world: &dyn game_api::WorldEntities,
+        query: &sdk_types::TraceQuery,
+        out: &mut sdk_types::HitList,
+    ) {
+        let Some(space) = self.space.as_mut() else {
+            out.clear();
+            return;
+        };
+        let mut collision = Collision {
+            space,
+            scratch: self.scratch,
+            rules: self.facts.rules,
+            trig: &self.facts.trig,
+        };
+        let mut found = Found::default();
+        match self
+            .server
+            .trace_hits(world, &mut collision, query, &mut found, out)
+        {
+            Ok(tally) => {
+                for _ in 0..tally.overflows {
+                    self.line(b"SV_AreaEntities: MAXCOUNT\n".to_vec());
+                }
+            }
+            Err(error) => {
+                out.clear();
+                self.line(format!("trace_hits: {error:?}\n").into_bytes());
+            }
+        }
+    }
     fn point_contents(
         &mut self,
         world: &dyn game_api::WorldEntities,
@@ -2758,13 +2793,14 @@ impl<E: Engine> Dispatch<'_, E> {
         let mut found = Found::default();
         match self
             .server
-            .trace(world, &mut collision, sweep, pass_entity, &mut found)
+            .trace_with_box(world, &mut collision, sweep, pass_entity, &mut found)
         {
             Ok(probe) => {
                 for _ in 0..probe.tally.overflows {
                     self.line(b"SV_AreaEntities: MAXCOUNT\n".to_vec());
                 }
-                let trace = probe.value;
+                let hit_box = probe.value.hit_box;
+                let trace = probe.value.trace;
                 sdk_types::Trace {
                     fraction: trace.fraction,
                     end: trace.end_pos.0,
@@ -2775,6 +2811,7 @@ impl<E: Engine> Dispatch<'_, E> {
                     entity: trace.entity_num,
                     all_solid: trace.all_solid,
                     start_solid: trace.start_solid,
+                    hit_box,
                 }
             }
             Err(error) => {

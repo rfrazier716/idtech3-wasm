@@ -300,6 +300,17 @@ impl GameHost for RecordingGameHost {
         }
         best
     }
+    fn trace_hits(
+        &mut self,
+        _world: &dyn WorldEntities,
+        _query: &sdk_types::TraceQuery,
+        out: &mut sdk_types::HitList,
+    ) {
+        // Push-cube never asks for a hit list; an empty answer
+        // keeps the recorded transcript unchanged.
+        self.log.push("trace_hits".to_string());
+        out.clear();
+    }
     fn point_contents(&mut self, _world: &dyn WorldEntities, _point: Vec3, _pass: i32) -> i32 {
         0
     }
