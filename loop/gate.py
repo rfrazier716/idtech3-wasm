@@ -40,6 +40,11 @@ PACK = "baseoa/harness.pk3"
 # Everything that determines the shipped engine build.
 BUILD_INPUTS = ("engine", "web", "rust", "Cargo.toml",
                 "Cargo.lock", "tools/build.sh")
+# The frozen reference predates the binder deletion; exporting it
+# needs its era's inputs, binder included.
+REFERENCE_BUILD_INPUTS = ("engine", "web", "rust", "binder",
+                          "Cargo.toml", "Cargo.lock",
+                          "tools/build.sh")
 
 PROTECTED_PREFIXES = ("harness/", "loop/")
 PROTECTED_FILES = ("tools/check-no-assets.sh",
@@ -501,7 +506,8 @@ def manifest(dist: Path, artifacts=ARTIFACTS) -> dict:
             for name in (*artifacts, PACK) if (dist / name).exists()}
 
 
-def copy_artifacts(src: Path, dst: Path, pack: Path | None) -> Path:
+def copy_artifacts(src: Path, dst: Path, pack: Path | None,
+                   artifacts=ARTIFACTS) -> Path:
     private_dir(dst)
     (dst / "baseoa").mkdir()
     for name in artifacts:
@@ -541,13 +547,16 @@ def ensure_reference(root: Path, ref: dict, baseline_sha: str,
     if (stamp.exists() and stamp.read_text() == commit
             and (dst / "ioquake3.wasm").exists()):
         return dst
-    if _inputs(root, commit) == _inputs(root, baseline_sha):
-        # Main still has the reference's exact build inputs, so main's
-        # build is the reference build.
+    if (_inputs(root, commit) == _inputs(root, baseline_sha)
+            and (baseline_dist / "ioquake3.wasm").exists()):
+        # Main still has the reference's exact build inputs and its
+        # build carries the reference artifacts, so main's build is
+        # the reference build. A raw baseline snapshot never does:
+        # the reference is built from its pinned tree instead.
         src = baseline_dist
     else:
         tree = export(root, commit, root / "loop" / ".gate" /
-                      "reference-src", BUILD_INPUTS)
+                      "reference-src", REFERENCE_BUILD_INPUTS)
         code, out = build(tree)
         if code != 0:
             raise RuntimeError(f"reference build failed:\n{out[-2000:]}")

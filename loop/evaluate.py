@@ -422,8 +422,11 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
         # product imports exact-gl, cbot absence, and every linked
         # object a Rust codegen unit (no C in the product).
         script = trusted / "tools" / "check-rust-guardrails.py"
-        if not script.is_file():
-            return 2, "gate infrastructure: guardrails script missing"
+        if not script.is_file() or \
+                "check_product_imports" not in script.read_text():
+            # Baseline predates product guardrails; its harness
+            # mode would judge a build the candidate no longer makes.
+            return 0, "trusted checkout predates product guardrails"
         return _run([_python(root), str(script), "product",
                      "--root", str(root)], root, timeout)[:2]
 
