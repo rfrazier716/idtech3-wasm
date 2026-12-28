@@ -774,6 +774,48 @@ fn split_commands(text: &str) -> Vec<String> {
     out
 }
 
+/// Engine key number for a bind name (keycodes.h):
+/// single characters are their byte, named keys use the
+/// stock table values the input legs already speak.
+fn key_for_name(name: &str) -> Option<i32> {
+    let lower = name.to_ascii_lowercase();
+    let named = match lower.as_str() {
+        "tab" => 9,
+        "enter" => 13,
+        "escape" => 27,
+        "space" => 32,
+        "backspace" => 127,
+        "uparrow" => 132,
+        "downarrow" => 133,
+        "leftarrow" => 134,
+        "rightarrow" => 135,
+        "alt" => 136,
+        "ctrl" => 137,
+        "shift" => 138,
+        "ins" => 139,
+        "del" => 140,
+        "pgdn" => 141,
+        "pgup" => 142,
+        "home" => 143,
+        "end" => 144,
+        "mouse1" => 178,
+        "mouse2" => 179,
+        "mouse3" => 180,
+        "mouse4" => 181,
+        "mouse5" => 182,
+        "mwheeldown" => 183,
+        "mwheelup" => 184,
+        _ => {
+            let bytes = lower.as_bytes();
+            if bytes.len() == 1 {
+                return Some(bytes[0] as i32);
+            }
+            return None;
+        }
+    };
+    Some(named)
+}
+
 fn tokenize(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -2111,6 +2153,61 @@ impl<G: Gpu> EngineComposition<G> {
                         key: code,
                         down: true,
                     });
+                }
+                // Key binds (cl_keys.c Key_SetBinding): the
+                // command buffer owns bind/unbind, never the
+                // server. Without this leg a bind line from
+                // default.cfg or the console forwards to the
+                // server as a client command and keyboard
+                // gameplay input stays dead in the product.
+                "bind" => {
+                    if toks.len() >= 2 {
+                        match key_for_name(&toks[1]) {
+                            Some(key) if toks.len() >= 3 => {
+                                let mut value = rest_after(&part, 2);
+                                if value.starts_with('"')
+                                    && value.ends_with('"')
+                                    && value.len() >= 2
+                                {
+                                    value = String::from(&value[1..value.len() - 1]);
+                                }
+                                self.client_host.core.set_binding(key, value.as_bytes());
+                                Self::log_req(
+                                    requests,
+                                    alloc::format!("raw exec: bind {} {value}", toks[1]),
+                                );
+                            }
+                            Some(key) => {
+                                let current =
+                                    String::from_utf8_lossy(self.client_host.core.binding(key))
+                                        .into_owned();
+                                Self::log_req(
+                                    requests,
+                                    alloc::format!("\"{}\" = \"{current}\"", toks[1]),
+                                );
+                            }
+                            None => Self::log_req(
+                                requests,
+                                alloc::format!("\"{}\" isn't a valid key", toks[1]),
+                            ),
+                        }
+                    }
+                }
+                "unbind" => {
+                    if toks.len() >= 2 {
+                        match key_for_name(&toks[1]) {
+                            Some(key) => {
+                                self.client_host.core.set_binding(key, b"");
+                            }
+                            None => Self::log_req(
+                                requests,
+                                alloc::format!("\"{}\" isn't a valid key", toks[1]),
+                            ),
+                        }
+                    }
+                }
+                "unbindall" => {
+                    self.client_host.core.unbind_all();
                 }
                 "toggleconsole" => {
                     let catcher = self.client_host.core.input.catcher ^ 1;
