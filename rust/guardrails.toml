@@ -14,8 +14,8 @@
 #                  is a game, cgame, UI, or shared game crate. Tier 2
 #                  is the engine and its tools. Tier 3 is a thin app
 #                  crate that wires a ModuleSpec and nothing else.
-#                  Tier 0 depends only on Tier 0, and a module API
-#                  never depends on another module API. Tier 1 depends
+#                  Tier 0 depends only on Tier 0, and no Tier 0 crate
+#                  depends on a module API. Tier 1 depends
 #                  on its own module API, the non-API Tier 0 crates,
 #                  and Tier 1 shared crates; game, cgame, and UI
 #                  cannot name each other or any engine crate. Tier 2
@@ -112,14 +112,14 @@ tier = 2
 
 [crate.bots]
 path = "rust/bots"
-deps = ["abi", "formats", "script"]
+deps = ["abi", "formats", "script", "math"]
 tier = 2
 
 # Client-side bot test instrument (cbot campaign): player-scoped, so it
 # senses through runtime like a client. No cbot -> collision edge.
 [crate.cbot]
 path = "rust/cbot"
-deps = ["abi", "formats"]
+deps = ["abi", "formats", "math"]
 tier = 2
 
 [crate.server]

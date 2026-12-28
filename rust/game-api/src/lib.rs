@@ -27,13 +27,31 @@ extern crate alloc;
 /// only its API crate to reach the shared implementation.
 pub use math;
 
+/// Shared contract types, re-exported so a module crate
+/// needs only its API crate.
+pub use sdk_types;
+
 use alloc::string::String;
 use alloc::vec::Vec;
 
 pub use sdk_types::{
-    CvarValue, EntityNum, EntityState, HostStep, ModelHandle, ModuleFault, PlayerState, Seat,
-    ShaderHandle, SoundHandle, Trace, UserCmd, Vec3,
+    CvarValue, EntityNum, EntityState, HostStep, ModelHandle, ModuleFault, PlayerState, RealTime,
+    Seat, ShaderHandle, SoundHandle, Trace, UserCmd, Vec3,
 };
+
+/// Stock `SVF_*` entity flags (`g_public.h`).
+pub mod sv_flags {
+    pub const NOCLIENT: i32 = 0x0001;
+    pub const CLIENTMASK: i32 = 0x0002;
+    pub const BOT: i32 = 0x0008;
+    pub const BROADCAST: i32 = 0x0020;
+    pub const PORTAL: i32 = 0x0040;
+    pub const USE_CURRENT_ORIGIN: i32 = 0x0080;
+    pub const SINGLECLIENT: i32 = 0x0100;
+    pub const NOSERVERINFO: i32 = 0x0200;
+    pub const CAPSULE: i32 = 0x0400;
+    pub const NOTSINGLECLIENT: i32 = 0x0800;
+}
 
 /// The shared half of one entity: the state clients predict
 /// and snapshots carry, plus the fields linking and clipping
@@ -107,28 +125,45 @@ impl SharedEntity {
     pub fn modelindex(&self) -> i32 {
         self.state[40].as_i32()
     }
+
+    pub fn set_modelindex(&mut self, modelindex: i32) {
+        self.state[40] = sdk_types::Word::from_i32(modelindex);
+    }
 }
 
 /// The world the engine reads while the game runs, split
 /// from the game's private state so a host query can borrow
 /// it disjointly from the module itself.
 ///
-/// Reads copy the shared fields out; writes are the few
-/// linking makes. Numbers outside the world read as a zero
-/// entity and writes to them are dropped, which is what the
-/// QVM view does at the edge of guest memory and what a
-/// native world does at the edge of its vectors. The engine
-/// never holds a reference into the world across a module
-/// call.
+/// Reads copy the shared fields out; writes are the ones
+/// linking, brush-model setup, and bot seat lifecycle make.
+/// Numbers outside the world read as a zero entity and writes
+/// to them are dropped, which is what the QVM view does at
+/// the edge of guest memory and what a native world does at
+/// the edge of its vectors. The engine never holds a
+/// reference into the world across a module call.
 pub trait WorldEntities {
     /// Entities the game located for this map.
     fn count(&self) -> usize;
     fn entity(&self, number: usize) -> SharedEntity;
+    /// Narrow read of `r.svFlags` (`SVF_NOSERVERINFO`,
+    /// `SVF_BOT`, `SVF_CAPSULE`) without copying the full
+    /// entity state.
+    fn sv_flags(&self, number: usize) -> i32;
     fn set_linked(&mut self, number: usize, linked: bool);
     fn bump_linkcount(&mut self, number: usize);
     fn set_solid(&mut self, number: usize, solid: i32);
     fn set_abs_box(&mut self, number: usize, absmin: Vec3, absmax: Vec3);
     fn set_number(&mut self, number: usize, number_value: i32);
+    /// Brush-model writes made by `set_brush_model`: bounds,
+    /// contents, brush flag, and inline model index.
+    fn set_bounds(&mut self, number: usize, mins: Vec3, maxs: Vec3);
+    fn set_contents(&mut self, number: usize, contents: i32);
+    fn set_bmodel(&mut self, number: usize, bmodel: bool);
+    fn set_modelindex(&mut self, number: usize, modelindex: i32);
+    /// Entity server flags write: used to clear `SVF_BOT`
+    /// immediately when a bot seat is freed or dropped.
+    fn set_sv_flags(&mut self, number: usize, sv_flags: i32);
     /// Seats whose player state the game located.
     fn player_count(&self) -> usize;
     fn player_state(&self, seat: usize) -> PlayerState;
@@ -164,6 +199,10 @@ impl WorldEntities for NativeWorld {
         self.entities.get(number).copied().unwrap_or_default()
     }
 
+    fn sv_flags(&self, number: usize) -> i32 {
+        self.entities.get(number).map_or(0, |e| e.sv_flags)
+    }
+
     fn set_linked(&mut self, number: usize, linked: bool) {
         if let Some(entity) = self.entities.get_mut(number) {
             entity.linked = linked;
@@ -192,6 +231,37 @@ impl WorldEntities for NativeWorld {
     fn set_number(&mut self, number: usize, number_value: i32) {
         if let Some(entity) = self.entities.get_mut(number) {
             entity.set_number(number_value);
+        }
+    }
+
+    fn set_bounds(&mut self, number: usize, mins: Vec3, maxs: Vec3) {
+        if let Some(entity) = self.entities.get_mut(number) {
+            entity.mins = mins;
+            entity.maxs = maxs;
+        }
+    }
+
+    fn set_contents(&mut self, number: usize, contents: i32) {
+        if let Some(entity) = self.entities.get_mut(number) {
+            entity.contents = contents;
+        }
+    }
+
+    fn set_bmodel(&mut self, number: usize, bmodel: bool) {
+        if let Some(entity) = self.entities.get_mut(number) {
+            entity.bmodel = bmodel;
+        }
+    }
+
+    fn set_modelindex(&mut self, number: usize, modelindex: i32) {
+        if let Some(entity) = self.entities.get_mut(number) {
+            entity.set_modelindex(modelindex);
+        }
+    }
+
+    fn set_sv_flags(&mut self, number: usize, sv_flags: i32) {
+        if let Some(entity) = self.entities.get_mut(number) {
+            entity.sv_flags = sv_flags;
         }
     }
 
@@ -282,10 +352,21 @@ pub trait GameHost {
 
     fn cvar_register(&mut self, name: &str, default: &str, flags: u32) -> CvarValue;
     fn cvar_update(&mut self, name: &str) -> CvarValue;
-    fn cvar_set(&mut self, name: &str, value: &str);
+    /// Set a cvar (`Cvar_SetSafe`). Faults on protected cvars.
+    fn cvar_set(&mut self, name: &str, value: &str) -> Result<(), ModuleFault>;
 
     fn configstring(&mut self, index: usize) -> String;
-    fn set_configstring(&mut self, index: usize, value: &str);
+    /// Set a configstring and notify primed/active seats
+    /// (`G_SET_CONFIGSTRING`). Reads seat `sv_flags` from `world`
+    /// for `SVF_NOSERVERINFO`, faults on an out-of-range index,
+    /// and returns `HostStep::Nested` if a seat's reliable buffer
+    /// overflows and drops the client.
+    fn set_configstring(
+        &mut self,
+        world: &dyn WorldEntities,
+        index: usize,
+        value: &str,
+    ) -> Result<GameStep, ModuleFault>;
     fn userinfo(&mut self, seat: Seat) -> String;
     fn set_userinfo(&mut self, seat: Seat, value: &str);
 
@@ -334,7 +415,28 @@ pub trait GameHost {
     ) -> Trace;
     fn point_contents(&mut self, world: &dyn WorldEntities, point: Vec3, pass_entity: i32) -> i32;
     fn in_pvs(&mut self, eye: Vec3, target: Vec3) -> bool;
-    fn set_brush_model(&mut self, world: &mut dyn WorldEntities, number: usize, name: &str);
+    /// Attach an inline brush model (`"*N"`) to entity `number`,
+    /// writing its modelindex, bounds, brush flag, and contents
+    /// (`-1`) into `world` and linking it. Faults if `name` is
+    /// not a brush model name.
+    fn set_brush_model(
+        &mut self,
+        world: &mut dyn WorldEntities,
+        number: usize,
+        name: &str,
+    ) -> Result<(), ModuleFault>;
+
+    /// Allocate the first free client seat for a bot, writing
+    /// `s.number` on the seat's entity in `world` (`sv_bot.c`).
+    /// Answers `None` when no seat is free.
+    fn bot_allocate_client(&mut self, world: &mut dyn WorldEntities) -> Option<Seat>;
+    /// Free a bot seat and clear `SVF_BOT` on its entity in
+    /// `world` immediately. Faults on an out-of-range seat.
+    fn bot_free_client(
+        &mut self,
+        world: &mut dyn WorldEntities,
+        seat: Seat,
+    ) -> Result<(), ModuleFault>;
 
     fn user_cmd(&mut self, seat: Seat) -> Option<UserCmd>;
     /// Read a whole file through the virtual filesystem.
@@ -343,15 +445,27 @@ pub trait GameHost {
     fn argv(&mut self) -> Vec<String>;
 
     /// Settle a suspended host call after its nested module
-    /// call answered. Returns the next step: done, or another
-    /// nested call the host needs first.
-    fn resume(&mut self, call: GameCall, answer: GameAnswer) -> Result<GameStep, ModuleFault>;
+    /// call answered. Borrows `world` mutably so finishing a
+    /// bot drop can clear `SVF_BOT` immediately and resending
+    /// configstrings can read `SVF_NOSERVERINFO` without a
+    /// shadow cache.
+    fn resume(
+        &mut self,
+        world: &mut dyn WorldEntities,
+        call: GameCall,
+        answer: GameAnswer,
+    ) -> Result<GameStep, ModuleFault>;
 }
 
 /// The game module. The engine owns the value and calls
 /// [`GameModule::dispatch`]; between calls it may borrow the
-/// world through [`GameModule::world_entities_mut`] for
+/// world through [`GameModule::with_world_entities`] for
 /// snapshot building, baselines, and ping calculation.
+///
+/// The world borrow is a closure rather than a returned
+/// reference so both a native game (owning [`NativeWorld`])
+/// and the QVM adapter (borrowing a transient view over guest
+/// memory) can implement this trait in safe Rust.
 pub trait GameModule {
     fn dispatch(
         &mut self,
@@ -359,7 +473,7 @@ pub trait GameModule {
         call: GameCall,
     ) -> Result<GameAnswer, ModuleFault>;
 
-    fn world_entities_mut(&mut self) -> &mut dyn WorldEntities;
+    fn with_world_entities(&mut self, f: &mut dyn FnMut(&mut dyn WorldEntities));
 }
 
 #[cfg(test)]
@@ -377,12 +491,23 @@ mod tests {
         world.set_solid(2, 0x1234);
         world.set_abs_box(2, [-1.0; 3], [1.0; 3]);
         world.set_number(2, 2);
+        world.set_bounds(2, [-8.0; 3], [8.0; 3]);
+        world.set_contents(2, -1);
+        world.set_bmodel(2, true);
+        world.set_modelindex(2, 5);
+        world.set_sv_flags(2, sv_flags::BOT | sv_flags::NOSERVERINFO);
         let entity = world.entity(2);
         assert!(entity.linked);
         assert_eq!(entity.linkcount, 1);
         assert_eq!(entity.solid(), 0x1234);
         assert_eq!(entity.number(), 2);
         assert_eq!(entity.origin, [64.0, 0.0, 0.0]);
+        assert_eq!(entity.mins, [-8.0; 3]);
+        assert_eq!(entity.maxs, [8.0; 3]);
+        assert_eq!(entity.contents, -1);
+        assert!(entity.bmodel);
+        assert_eq!(entity.modelindex(), 5);
+        assert_eq!(world.sv_flags(2), sv_flags::BOT | sv_flags::NOSERVERINFO);
         world.write_player_ping(1, 42);
         assert_eq!(world.player_state(1)[113].as_i32(), 42);
     }
@@ -392,10 +517,295 @@ mod tests {
         let mut world = NativeWorld::new(2, 1);
         assert_eq!(world.entity(99), SharedEntity::default());
         assert_eq!(world.entity(usize::MAX), SharedEntity::default());
+        assert_eq!(world.sv_flags(99), 0);
         world.set_linked(99, true);
         world.set_solid(usize::MAX, 7);
+        world.set_bounds(99, [-1.0; 3], [1.0; 3]);
+        world.set_contents(99, -1);
+        world.set_bmodel(99, true);
+        world.set_modelindex(99, 3);
+        world.set_sv_flags(99, sv_flags::BOT);
         world.write_player_ping(99, 7);
         assert_eq!(world.entity(0), SharedEntity::default());
         assert_eq!(world.player_state(99)[113].as_i32(), 0);
+    }
+
+    #[test]
+    fn game_host_contract_supports_configstring_bots_and_brush_models() {
+        struct MockHost {
+            max_clients: usize,
+            active_bots: Vec<bool>,
+            overflow_seat: Option<usize>,
+            pending_drop: Option<usize>,
+            notified: Vec<usize>,
+            configstrings: Vec<String>,
+        }
+
+        impl MockHost {
+            fn new(max_clients: usize) -> Self {
+                Self {
+                    max_clients,
+                    active_bots: alloc::vec![false; max_clients],
+                    overflow_seat: None,
+                    pending_drop: None,
+                    notified: Vec::new(),
+                    configstrings: alloc::vec![String::new(); 16],
+                }
+            }
+        }
+
+        impl GameHost for MockHost {
+            fn print(&mut self, _message: &str) {}
+            fn milliseconds(&mut self) -> i32 {
+                0
+            }
+            fn cvar_register(&mut self, _name: &str, _default: &str, _flags: u32) -> CvarValue {
+                CvarValue::default()
+            }
+            fn cvar_update(&mut self, _name: &str) -> CvarValue {
+                CvarValue::default()
+            }
+            fn cvar_set(&mut self, name: &str, _value: &str) -> Result<(), ModuleFault> {
+                if name == "rconPassword" {
+                    return Err(ModuleFault::drop("protected cvar"));
+                }
+                Ok(())
+            }
+            fn configstring(&mut self, index: usize) -> String {
+                self.configstrings.get(index).cloned().unwrap_or_default()
+            }
+            fn set_configstring(
+                &mut self,
+                world: &dyn WorldEntities,
+                index: usize,
+                value: &str,
+            ) -> Result<GameStep, ModuleFault> {
+                if index >= self.configstrings.len() {
+                    return Err(ModuleFault::drop(alloc::format!(
+                        "SV_SetConfigstring: bad index {index}"
+                    )));
+                }
+                self.configstrings[index] = String::from(value);
+                for seat in 0..self.max_clients {
+                    if index == 0 && (world.sv_flags(seat) & sv_flags::NOSERVERINFO) != 0 {
+                        continue;
+                    }
+                    self.notified.push(seat);
+                    if self.overflow_seat == Some(seat) {
+                        self.pending_drop = Some(seat);
+                        return Ok(HostStep::Nested(GameCall::ClientDisconnect {
+                            seat: Seat::new(seat as u32),
+                        }));
+                    }
+                }
+                Ok(HostStep::Done(()))
+            }
+            fn userinfo(&mut self, _seat: Seat) -> String {
+                String::new()
+            }
+            fn set_userinfo(&mut self, _seat: Seat, _value: &str) {}
+            fn send_console_command(&mut self, _command: &str) {}
+            fn send_server_command(
+                &mut self,
+                _seat: Option<Seat>,
+                _command: &str,
+            ) -> Result<GameStep, ModuleFault> {
+                Ok(HostStep::Done(()))
+            }
+            fn drop_client(&mut self, seat: Seat, _reason: &str) -> Result<GameStep, ModuleFault> {
+                self.pending_drop = Some(seat.index());
+                Ok(HostStep::Nested(GameCall::ClientDisconnect { seat }))
+            }
+            fn link_entity(&mut self, world: &mut dyn WorldEntities, number: usize) {
+                world.set_linked(number, true);
+                world.bump_linkcount(number);
+            }
+            fn unlink_entity(&mut self, world: &mut dyn WorldEntities, number: usize) {
+                world.set_linked(number, false);
+            }
+            fn entities_in_box(
+                &mut self,
+                _world: &dyn WorldEntities,
+                _mins: Vec3,
+                _maxs: Vec3,
+                _list: &mut [i32],
+            ) -> usize {
+                0
+            }
+            fn trace(
+                &mut self,
+                _world: &dyn WorldEntities,
+                _start: Vec3,
+                _mins: Vec3,
+                _maxs: Vec3,
+                _end: Vec3,
+                _pass_entity: i32,
+                _content_mask: i32,
+            ) -> Trace {
+                Trace::default()
+            }
+            fn point_contents(
+                &mut self,
+                _world: &dyn WorldEntities,
+                _point: Vec3,
+                _pass_entity: i32,
+            ) -> i32 {
+                0
+            }
+            fn in_pvs(&mut self, _eye: Vec3, _target: Vec3) -> bool {
+                true
+            }
+            fn set_brush_model(
+                &mut self,
+                world: &mut dyn WorldEntities,
+                number: usize,
+                name: &str,
+            ) -> Result<(), ModuleFault> {
+                let Some(rest) = name.strip_prefix('*') else {
+                    return Err(ModuleFault::drop(alloc::format!(
+                        "SV_SetBrushModel: {name} isn't a brush model"
+                    )));
+                };
+                let index: i32 = rest.parse().unwrap_or(0);
+                world.set_modelindex(number, index);
+                world.set_bounds(number, [-16.0; 3], [16.0; 3]);
+                world.set_bmodel(number, true);
+                world.set_contents(number, -1);
+                self.link_entity(world, number);
+                Ok(())
+            }
+            fn bot_allocate_client(&mut self, world: &mut dyn WorldEntities) -> Option<Seat> {
+                let seat = self.active_bots.iter().position(|used| !*used)?;
+                self.active_bots[seat] = true;
+                world.set_number(seat, seat as i32);
+                Some(Seat::new(seat as u32))
+            }
+            fn bot_free_client(
+                &mut self,
+                world: &mut dyn WorldEntities,
+                seat: Seat,
+            ) -> Result<(), ModuleFault> {
+                let idx = seat.index();
+                if idx >= self.max_clients {
+                    return Err(ModuleFault::drop(alloc::format!(
+                        "SV_BotFreeClient: bad clientNum: {idx}"
+                    )));
+                }
+                self.active_bots[idx] = false;
+                let flags = world.sv_flags(idx);
+                world.set_sv_flags(idx, flags & !sv_flags::BOT);
+                Ok(())
+            }
+            fn user_cmd(&mut self, _seat: Seat) -> Option<UserCmd> {
+                None
+            }
+            fn read_file(&mut self, _name: &str) -> Option<Vec<u8>> {
+                None
+            }
+            fn argv(&mut self) -> Vec<String> {
+                Vec::new()
+            }
+            fn resume(
+                &mut self,
+                world: &mut dyn WorldEntities,
+                _call: GameCall,
+                _answer: GameAnswer,
+            ) -> Result<GameStep, ModuleFault> {
+                if let Some(seat) = self.pending_drop.take()
+                    && self.active_bots[seat]
+                {
+                    self.active_bots[seat] = false;
+                    let flags = world.sv_flags(seat);
+                    world.set_sv_flags(seat, flags & !sv_flags::BOT);
+                }
+                Ok(HostStep::Done(()))
+            }
+        }
+
+        struct MockGame {
+            world: NativeWorld,
+            disconnected: Vec<Seat>,
+        }
+
+        impl GameModule for MockGame {
+            fn dispatch(
+                &mut self,
+                host: &mut dyn GameHost,
+                call: GameCall,
+            ) -> Result<GameAnswer, ModuleFault> {
+                match call {
+                    GameCall::ClientDisconnect { seat } => {
+                        self.disconnected.push(seat);
+                        Ok(GameAnswer::Done)
+                    }
+                    GameCall::RunFrame { .. } => {
+                        let mut step = host.set_configstring(&self.world, 0, "map\\test")?;
+                        while let HostStep::Nested(nested) = step {
+                            let answer = self.dispatch(host, nested)?;
+                            step = host.resume(&mut self.world, nested, answer)?;
+                        }
+                        Ok(GameAnswer::Done)
+                    }
+                    _ => Ok(GameAnswer::Done),
+                }
+            }
+
+            fn with_world_entities(&mut self, f: &mut dyn FnMut(&mut dyn WorldEntities)) {
+                f(&mut self.world);
+            }
+        }
+
+        let mut host = MockHost::new(2);
+        let mut game = MockGame {
+            world: NativeWorld::new(8, 2),
+            disconnected: Vec::new(),
+        };
+
+        // Bot allocation writes s.number and stops when full.
+        let s0 = host.bot_allocate_client(&mut game.world).unwrap();
+        let s1 = host.bot_allocate_client(&mut game.world).unwrap();
+        assert_eq!((s0.get(), s1.get()), (0, 1));
+        assert_eq!(game.world.entity(0).number(), 0);
+        assert_eq!(game.world.entity(1).number(), 1);
+        assert_eq!(host.bot_allocate_client(&mut game.world), None);
+
+        // Seat 0 hides serverinfo; seat 1 overflows and drops as a bot.
+        game.world.entities[0].sv_flags = sv_flags::BOT | sv_flags::NOSERVERINFO;
+        game.world.entities[1].sv_flags = sv_flags::BOT;
+        host.overflow_seat = Some(1);
+        game.dispatch(&mut host, GameCall::RunFrame { level_time_ms: 50 })
+            .unwrap();
+        assert_eq!(host.notified, alloc::vec![1]);
+        assert_eq!(game.disconnected, alloc::vec![Seat::new(1)]);
+        assert_eq!(game.world.sv_flags(1) & sv_flags::BOT, 0);
+
+        // Out-of-range configstring faults cleanly.
+        assert!(host.set_configstring(&game.world, 99, "bad").is_err());
+
+        // bot_free_client clears SVF_BOT immediately and faults out of range.
+        host.bot_free_client(&mut game.world, s0).unwrap();
+        assert_eq!(game.world.sv_flags(0) & sv_flags::BOT, 0);
+        assert!(host.bot_free_client(&mut game.world, Seat::new(9)).is_err());
+
+        // set_brush_model updates world and faults on non-brush name.
+        host.set_brush_model(&mut game.world, 4, "*2").unwrap();
+        let brush = game.world.entity(4);
+        assert_eq!(brush.modelindex(), 2);
+        assert!(brush.bmodel);
+        assert_eq!(brush.contents, -1);
+        assert!(brush.linked);
+        assert!(
+            host.set_brush_model(&mut game.world, 4, "models/x.md3")
+                .is_err()
+        );
+
+        // Protected cvar write faults.
+        assert!(host.cvar_set("rconPassword", "nope").is_err());
+        assert!(host.cvar_set("g_gravity", "800").is_ok());
+
+        // with_world_entities exposes the world to the host between calls.
+        let mut count = 0;
+        game.with_world_entities(&mut |w| count = w.count());
+        assert_eq!(count, 8);
     }
 }

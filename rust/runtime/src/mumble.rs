@@ -47,33 +47,8 @@ impl Default for MumbleLink {
 }
 
 fn angle_vectors(angles: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    // AngleVectors in q_math.c: pitch, yaw, roll degrees.
-    let deg = core::f32::consts::PI * 2.0 / 360.0;
-    let (sy, cy) = sin_cos(angles[1] * deg);
-    let (sp, cp) = sin_cos(angles[0] * deg);
-    let (sr, cr) = sin_cos(angles[2] * deg);
-    let forward = [cp * cy, cp * sy, -sp];
-    let up = [cr * sp * cy + -sr * -sy, cr * sp * sy + -sr * cy, cr * cp];
+    let (forward, _, up) = math::angle_vectors(angles);
     (forward, up)
-}
-
-fn sin_cos(x: f32) -> (f32, f32) {
-    // no_std float trig through libm would add a direct
-    // dependency; the runtime already computes view
-    // vectors elsewhere, and wiring passes forward and up
-    // in. This fallback keeps the module self-contained
-    // for tests with a Taylor range reduction adequate
-    // for degree inputs.
-    let mut r = x % (2.0 * core::f32::consts::PI);
-    if r > core::f32::consts::PI {
-        r -= 2.0 * core::f32::consts::PI;
-    } else if r < -core::f32::consts::PI {
-        r += 2.0 * core::f32::consts::PI;
-    }
-    let r2 = r * r;
-    let sin = r * (1.0 - r2 / 6.0 * (1.0 - r2 / 20.0 * (1.0 - r2 / 42.0 * (1.0 - r2 / 72.0))));
-    let cos = 1.0 - r2 / 2.0 * (1.0 - r2 / 12.0 * (1.0 - r2 / 30.0 * (1.0 - r2 / 56.0)));
-    (sin, cos)
 }
 
 impl MumbleLink {

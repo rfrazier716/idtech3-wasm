@@ -1,0 +1,7 @@
+# Deterministic simulation: hardware fused multiply-add differs across
+# CPUs and wasm hosts (some round once, others twice). Use separate
+# multiply and add so native and wasm32 produce identical float bits.
+disallowed-methods = [
+    { path = "f32::mul_add", reason = "hardware FMA differs across CPUs and wasm hosts; use separate multiply and add" },
+    { path = "f64::mul_add", reason = "hardware FMA differs across CPUs and wasm hosts; use separate multiply and add" },
+]

@@ -44,12 +44,16 @@ dependencies = [
 name = "idt3-bots"
 version = "0.0.0"
 dependencies = [
+ "idt3-math",
  "idt3-script",
 ]
 
 [[package]]
 name = "idt3-cbot"
 version = "0.0.0"
+dependencies = [
+ "idt3-math",
+]
 
 [[package]]
 name = "idt3-client"

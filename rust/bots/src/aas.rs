@@ -507,18 +507,13 @@ pub(crate) fn sub(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-/// Square root for `no_std`: bit-hack seed, Newton steps in `f64`,
-/// so the result is the correctly rounded `sqrtf` C computes.
+/// Correctly rounded `sqrtf` through the shared deterministic math crate.
 pub(crate) fn sqrt(value: f32) -> f32 {
-    if value <= 0.0 || value.is_nan() {
-        return if value == 0.0 { 0.0 } else { value };
+    if value == 0.0 {
+        0.0
+    } else {
+        math::sqrt_f32(value)
     }
-    let mut guess = f64::from(f32::from_bits((value.to_bits() >> 1) + 0x1fc0_0000));
-    let value = f64::from(value);
-    for _ in 0..4 {
-        guess = 0.5 * (guess + value / guess);
-    }
-    guess as f32
 }
 
 pub(crate) fn length(v: Vec3) -> f32 {

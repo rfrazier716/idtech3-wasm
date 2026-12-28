@@ -310,19 +310,15 @@ pub trait MovementWorld {
 // Small vector helpers (q_math.c semantics)
 // ---------------------------------------------------------------------------
 
-/// Deterministic `sqrt` for `no_std` (Newton iterations from a
-/// bit-hack seed, as in `rust/cbot`). Inputs are squared lengths
+/// Deterministic `sqrt` for `no_std`. Inputs are squared lengths
 /// or heights; negative input yields 0 where C `sqrt` yields NaN
 /// (only reachable via negative gravity settings).
 fn sqrt(value: f32) -> f32 {
     if value <= 0.0 {
-        return 0.0;
+        0.0
+    } else {
+        math::sqrt_f32(value)
     }
-    let mut guess = f32::from_bits((value.to_bits() >> 1) + 0x1fc0_0000);
-    for _ in 0..6 {
-        guess = 0.5 * (guess + value / guess);
-    }
-    guess
 }
 
 fn dot(a: Vec3, b: Vec3) -> f32 {
@@ -347,44 +343,10 @@ fn normalize(v: &mut Vec3) -> f32 {
     len
 }
 
-/// sin/cos of degrees via range reduction + Taylor series; C
-/// `AngleVectors` uses libm (q_math.c:489-520). Accuracy ~1e-7,
-/// far below the movement constants' precision.
-fn sin_cos_deg(degrees: f32) -> (f32, f32) {
-    // Reduce to [-180, 180] degrees, then to radians in [-pi, pi].
-    let mut deg = degrees % 360.0;
-    if deg > 180.0 {
-        deg -= 360.0;
-    } else if deg < -180.0 {
-        deg += 360.0;
-    }
-    let x = deg * (core::f32::consts::PI / 180.0);
-    let x2 = x * x;
-    // sin: x - x^3/3! + x^5/5! - ... + x^13/13!
-    let sin = x
-        * (1.0
-            + x2 * (-1.0 / 6.0
-                + x2 * (1.0 / 120.0
-                    + x2 * (-1.0 / 5040.0
-                        + x2 * (1.0 / 362880.0
-                            + x2 * (-1.0 / 39916800.0 + x2 * (1.0 / 6227020800.0)))))));
-    // cos: 1 - x^2/2! + x^4/4! - ... + x^12/12!
-    let cos = 1.0
-        + x2 * (-0.5
-            + x2 * (1.0 / 24.0
-                + x2 * (-1.0 / 720.0
-                    + x2 * (1.0 / 40320.0 + x2 * (-1.0 / 3628800.0 + x2 * (1.0 / 479001600.0))))));
-    (sin, cos)
-}
-
 /// `AngleVectors` forward/right (q_math.c:489-520), angles in
-/// degrees as `[pitch, yaw, roll]`.
+/// degrees as `[pitch, yaw, roll]`, through the shared math crate.
 fn angle_vectors(angles: Vec3) -> (Vec3, Vec3) {
-    let (sy, cy) = sin_cos_deg(angles[1]);
-    let (sp, cp) = sin_cos_deg(angles[0]);
-    let (sr, cr) = sin_cos_deg(angles[2]);
-    let forward = [cp * cy, cp * sy, -sp];
-    let right = [-sr * sp * cy - cr * -sy, -sr * sp * sy - cr * cy, -sr * cp];
+    let (forward, right, _) = math::angle_vectors(angles);
     (forward, right)
 }
 

@@ -296,27 +296,7 @@ impl GridSpan {
     }
 }
 
-/// Whole numbers below and above `x`; not-a-number stays so. `core` has
-/// neither.
-fn floor(x: f32) -> f32 {
-    // From 2^23 on a float has no fraction left.
-    if x.is_nan() || x.abs() >= 8_388_608.0 {
-        return x;
-    }
-    let whole = x as i32 as f32;
-    // A whole number stays itself, signed zero included (as C's floor).
-    if whole == x {
-        x
-    } else if whole > x {
-        whole - 1.0
-    } else {
-        whole
-    }
-}
-
-fn ceil(x: f32) -> f32 {
-    -floor(-x)
-}
+use math::{ceil_f32 as ceil, floor_f32 as floor};
 
 impl SkyReach {
     /// Widens what the view covers of `side` out to whole grid steps, and

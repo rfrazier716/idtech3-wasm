@@ -143,7 +143,8 @@ class RealTree(unittest.TestCase):
     def test_source_checks(self):
         repo = g.Repo(ROOT)
         for check in (g.check_policy_paths, g.check_dependency_direction, g.check_no_std, g.check_forbid_unsafe,
-                      g.check_sdk_tiers, g.check_no_globals, g.check_ffi_in_place, g.check_dependencies_approved,
+                      g.check_sdk_tiers, g.check_no_globals, g.check_ffi_in_place,
+                      g.check_deterministic_float, g.check_dependencies_approved,
                       g.check_no_banned_crates,
                       g.check_checks_have_teeth, g.check_manifests,
                       g.check_target_imports, g.check_cbot_default_off):
@@ -258,7 +259,18 @@ class SdkTiers(Fixture):
         self.seed('deps = ["abi", "math", "sdk-types"]\ntier = 0\nmodule = "game"',
                   'deps = ["abi", "math", "sdk-types", "cgame-api"]\n'
                   'tier = 0\nmodule = "game"')
-        self.rejected("game-api -> cgame-api: module API", self.CHECK)
+        self.rejected("Tier 0 crate game-api depends on module API "
+                      "cgame-api", self.CHECK)
+        # A non-module Tier 0 crate naming a module API is the
+        # smuggling path: sdk-types -> game-api would let the
+        # cgame API reach the game API through sdk-types.
+        self.setUp()
+        self.seed('[crate.sdk-types]\npath = "rust/sdk-types"\n'
+                  'deps = ["abi"]',
+                  '[crate.sdk-types]\npath = "rust/sdk-types"\n'
+                  'deps = ["abi", "game-api"]')
+        self.rejected("Tier 0 crate sdk-types depends on module API "
+                      "game-api", self.CHECK)
 
     def test_game_cannot_name_cgame_or_engine(self):
         # A Tier 1 game crate wired to the cgame API, then to an
@@ -1075,12 +1087,69 @@ class CbotDefaultOff(Fixture):
                    + '[features]\ndefault = ["cbot"]\ncbot = ["runtime/cbot"]\n')
         self.rejected("default features enable cbot", self.CHECK)
 
+    def test_engine_default_cbot_rejected(self):
+        # host-web reaches runtime/cbot through engine's forwarding
+        # feature once engine lands, so engine's manifest is judged
+        # whenever present (and skipped cleanly when absent).
+        self.write("rust/engine/Cargo.toml",
+                   PACKAGE.format("idt3-engine")
+                   + '[features]\ndefault = ["cbot"]\n'
+                   + 'cbot = ["runtime/cbot"]\n')
+        self.rejected("rust/engine/Cargo.toml: default features "
+                      "enable cbot", self.CHECK)
+
+    def test_policy_crate_default_cbot_rejected(self):
+        self.write("rust/host-native/Cargo.toml",
+                   PACKAGE.format("idt3-host-native")
+                   + '[features]\ndefault = ["runtime/cbot"]\n')
+        self.rejected("rust/host-native/Cargo.toml: default features "
+                      "enable cbot", self.CHECK)
+
     def test_transitive_cbot_rejected(self):
         self.write("rust/runtime/Cargo.toml",
                    PACKAGE.format("idt3-runtime")
                    + '[features]\ndefault = ["instrument"]\n'
                    + 'instrument = ["dep:cbot"]\ncbot = ["dep:cbot"]\n')
         self.rejected("default features enable cbot", self.CHECK)
+
+
+class DeterministicFloat(Fixture):
+    CHECK = staticmethod(g.check_deterministic_float)
+
+    def test_good(self):
+        self.ok(self.CHECK)
+
+    def test_mul_add_rejected(self):
+        for code in (
+            "pub fn f(a: f32, b: f32, c: f32) -> f32 { a.mul_add(b, c) }\n",
+            "pub fn f(a: f64, b: f64, c: f64) -> f64 { f64::mul_add(a, b, c) }\n",
+        ):
+            with self.subTest(code):
+                self.setUp()
+                self.append("rust/qvm/src/opcode.rs", code)
+                self.rejected("mul_add is disallowed", self.CHECK)
+
+    def test_arch_rejected_outside_unsafe_crates(self):
+        for code in (
+            "pub fn f() { let _ = core::arch::wasm32::memory_size(0); }\n",
+            "use std::arch::x86_64;\n",
+            "use core::{mem, arch};\n",
+        ):
+            with self.subTest(code):
+                self.setUp()
+                self.append("rust/qvm/src/opcode.rs", code)
+                self.rejected("(?:core|std)::arch is disallowed", self.CHECK)
+
+    def test_arch_allowed_in_unsafe_exempt_crate(self):
+        self.append("binder/src/lib.rs",
+                    "pub fn trap() -> ! { core::arch::wasm32::unreachable() }\n")
+        self.ok(self.CHECK)
+
+    def test_comments_and_strings_ignored(self):
+        self.append("rust/qvm/src/opcode.rs",
+                    '// core::arch and x.mul_add(y, z)\n'
+                    'pub const NOTE: &str = "core::arch::wasm32 mul_add";\n')
+        self.ok(self.CHECK)
 
 
 class Size(Artifact):

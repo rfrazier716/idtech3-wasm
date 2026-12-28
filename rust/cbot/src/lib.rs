@@ -2246,18 +2246,15 @@ fn length2(a: [f32; 3]) -> f32 {
     sqrt(a[0] * a[0] + a[1] * a[1])
 }
 
-/// Deterministic square root for `no_std`: a bit-hack seed plus
-/// Newton iterations. Inputs here are squared distances, always
-/// finite and non-negative.
+/// Deterministic square root for `no_std`, through the shared
+/// math crate. Inputs here are squared distances, always finite
+/// and non-negative.
 fn sqrt(value: f32) -> f32 {
     if value <= 0.0 {
-        return 0.0;
+        0.0
+    } else {
+        math::sqrt_f32(value)
     }
-    let mut guess = f32::from_bits((value.to_bits() >> 1) + 0x1fc0_0000);
-    for _ in 0..4 {
-        guess = 0.5 * (guess + value / guess);
-    }
-    guess
 }
 
 fn normalize2(a: [f32; 3]) -> [f32; 3] {
@@ -2303,63 +2300,17 @@ fn angles_to(eye: [f32; 3], target: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-/// Deterministic sine/cosine for degrees, polynomial on the first
-/// quadrant. Accuracy is far beyond aim and steering needs, and
-/// the same build always answers the same value.
+/// Deterministic sine/cosine for degrees through the shared
+/// math crate (uses floor reduction, emitting no `fmodf` import).
 fn sin_cos_deg(degrees: f32) -> (f32, f32) {
-    // Truncating reduction instead of `%`: float remainder lowers to
-    // an fmodf host import, which is not a declared seam.
-    let turns = (degrees / 360.0) as i32;
-    let mut angle = degrees - turns as f32 * 360.0;
-    if angle < 0.0 {
-        angle += 360.0;
-    }
-    let quadrant = (angle / 90.0) as i32;
-    let within = (angle - quadrant as f32 * 90.0) * (core::f32::consts::PI / 180.0);
-    let (s, c) = sin_cos_small(within);
-    match quadrant {
-        0 => (s, c),
-        1 => (c, -s),
-        2 => (-s, -c),
-        _ => (-c, s),
-    }
+    let radians = f64::from(degrees) * (core::f64::consts::PI / 180.0);
+    let (s, c) = math::sin_cos_f64(radians);
+    (s as f32, c as f32)
 }
 
-fn sin_cos_small(x: f32) -> (f32, f32) {
-    let x2 = x * x;
-    let sin = x * (1.0 + x2 * (-1.0 / 6.0 + x2 * (1.0 / 120.0 + x2 * (-1.0 / 5040.0))));
-    let cos = 1.0 + x2 * (-0.5 + x2 * (1.0 / 24.0 + x2 * (-1.0 / 720.0 + x2 / 40320.0)));
-    (sin, cos)
-}
-
-/// Deterministic atan2 in degrees via argument reduction and a
-/// rational approximation of atan on [0, 1].
+/// Deterministic atan2 in degrees through the shared math crate.
 fn atan2_deg(y: f32, x: f32) -> f32 {
-    if x == 0.0 && y == 0.0 {
-        return 0.0;
-    }
-    let ax = x.abs();
-    let ay = y.abs();
-    let (ratio, complement) = if ay <= ax {
-        (ay / ax, false)
-    } else {
-        (ax / ay, true)
-    };
-    // atan(r) for r in [0, 1]: the Abramowitz-Stegun 4.4.49
-    // form, accurate to about 0.005 radians before reduction.
-    let atan =
-        core::f32::consts::FRAC_PI_4 * ratio - ratio * (ratio - 1.0) * (0.2447 + 0.0663 * ratio);
-    let mut degrees = atan * (180.0 / core::f32::consts::PI);
-    if complement {
-        degrees = 90.0 - degrees;
-    }
-    if x < 0.0 {
-        degrees = 180.0 - degrees;
-    }
-    if y < 0.0 {
-        degrees = -degrees;
-    }
-    degrees
+    (math::atan2_f64(f64::from(y), f64::from(x)) * (180.0 / core::f64::consts::PI)) as f32
 }
 
 #[cfg(test)]
