@@ -27,9 +27,7 @@ use alloc::vec::Vec;
 
 use qvm::{Activation, Exit, GuestMemory, Module, ModuleError};
 
-use super::game::{
-    Game, GameAnswer, GameCall, GameSink, GuestAccess, Trap, TrapSink, TrapStep,
-};
+use super::game::{Game, GameAnswer, GameCall, GameSink, GuestAccess, Trap, TrapSink, TrapStep};
 use crate::output::Fault;
 
 /// The game QVM, owned by the host from spawn (M3.10) to
@@ -637,7 +635,10 @@ mod tests {
         // Guest reusable after the fault: a fresh call enters
         // cleanly (and faults the same way, by construction).
         let fault = game
-            .call(&mut ErrorSink::default(), GameCall::ClientDisconnect { seat: 0 })
+            .call(
+                &mut ErrorSink::default(),
+                GameCall::ClientDisconnect { seat: 0 },
+            )
             .expect_err("still faults");
         assert_eq!(fault, Fault::Drop(String::from("boom")));
     }

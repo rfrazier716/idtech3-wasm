@@ -1566,7 +1566,8 @@ impl<S: RetainedServices, T: netcode::transport::Transport> ui_api::UiHost
         self.services.typed_start_local_sound(sound, channel);
     }
     fn start_background_track(&mut self, intro: &str, loop_track: &str) {
-        self.services.typed_start_background_track(intro, loop_track);
+        self.services
+            .typed_start_background_track(intro, loop_track);
     }
     fn stop_background_track(&mut self) {
         self.services.typed_stop_background_track();
@@ -1671,7 +1672,6 @@ impl<S: RetainedServices, T: netcode::transport::Transport> ui_api::UiHost
         Ok(sdk_types::HostStep::Done(()))
     }
 }
-
 
 #[cfg(test)]
 mod tests {

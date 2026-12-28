@@ -931,9 +931,7 @@ impl<S: RetainedServices> cgame_api::CgameHost for Dispatch<'_, S> {
         self.core.add_cgame_command(name.as_bytes());
     }
     fn send_client_command(&mut self, command: &str) {
-        let effects = self
-            .core
-            .add_reliable_command(command.as_bytes(), false);
+        let effects = self.core.add_reliable_command(command.as_bytes(), false);
         self.effects.extend(effects.effects);
     }
     fn update_screen(&mut self) -> Result<cgame_api::CgameStep, sdk_types::ModuleFault> {
@@ -1190,7 +1188,8 @@ impl<S: RetainedServices> cgame_api::CgameHost for Dispatch<'_, S> {
         self.services.typed_clear_looping_sounds(kill_all);
     }
     fn start_background_track(&mut self, intro: &str, loop_track: &str) {
-        self.services.typed_start_background_track(intro, loop_track);
+        self.services
+            .typed_start_background_track(intro, loop_track);
     }
     fn stop_background_track(&mut self) {
         self.services.typed_stop_background_track();
@@ -1370,7 +1369,6 @@ impl<S: RetainedServices> cgame_api::CgameHost for Dispatch<'_, S> {
         Ok(sdk_types::HostStep::Done(()))
     }
 }
-
 
 fn tokenize(s: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();

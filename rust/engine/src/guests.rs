@@ -1337,7 +1337,6 @@ fn vec3_bytes(v: [f32; 3]) -> [u8; 12] {
     out
 }
 
-
 fn fault_text(fault: &Fault) -> &str {
     match fault {
         Fault::Fatal(message) | Fault::Drop(message) => message,
@@ -1899,9 +1898,9 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
         default: &str,
         flags: u32,
     ) -> sdk_types::CvarValue {
-        let registered = self
-            .cvars
-            .register(name.as_bytes(), default.as_bytes(), flags, &mut self.out);
+        let registered =
+            self.cvars
+                .register(name.as_bytes(), default.as_bytes(), flags, &mut self.out);
         match registered {
             Ok(handle) => {
                 let mut copy = GuestCopy {
@@ -1965,9 +1964,8 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
             self.cvars
                 .register(name.as_bytes(), value.as_bytes(), flags, &mut self.out)
         {
-            self.out.print(
-                alloc::format!("cvar create {name}: {}\n", fault_text(&fault)).as_bytes(),
-            );
+            self.out
+                .print(alloc::format!("cvar create {name}: {}\n", fault_text(&fault)).as_bytes());
         }
     }
     fn typed_cvar_info_string(&mut self, flags: u32) -> String {
@@ -2016,8 +2014,7 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
         // The contract handle names registration success;
         // glyph metrics stay renderer-side, as the adapter
         // decode already leaves the guest fontInfo unwritten.
-        match self.with_renderer(|renderer, host| renderer.register_font(name, point_size, host))
-        {
+        match self.with_renderer(|renderer, host| renderer.register_font(name, point_size, host)) {
             Some(Some(_font)) => sdk_types::FontHandle::from_raw(1),
             _ => sdk_types::FontHandle::default(),
         }
@@ -2121,9 +2118,8 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
         if let Some(Err(fault)) =
             self.with_renderer(|renderer, host| renderer.remap_shader(old, new, time_offset, host))
         {
-            self.out.print(
-                alloc::format!("remap shader {old}: {}\n", fault.message).as_bytes(),
-            );
+            self.out
+                .print(alloc::format!("remap shader {old}: {}\n", fault.message).as_bytes());
         }
     }
     fn typed_load_world(&mut self, name: &str) {
@@ -2188,9 +2184,8 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
         match self.space.submodel_handle(index) {
             Ok(handle) => sdk_types::ModelHandle::from_raw(handle),
             Err(_) => {
-                self.out.print(
-                    alloc::format!("CM_InlineModel: bad index {index}\n").as_bytes(),
-                );
+                self.out
+                    .print(alloc::format!("CM_InlineModel: bad index {index}\n").as_bytes());
                 sdk_types::ModelHandle::default()
             }
         }
@@ -2208,7 +2203,11 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
         };
         sdk_types::ModelHandle::from_raw(self.space.set_temp_box(bounds, capsule).handle())
     }
-    fn typed_point_contents(&mut self, point: sdk_types::Vec3, model: sdk_types::ModelHandle) -> i32 {
+    fn typed_point_contents(
+        &mut self,
+        point: sdk_types::Vec3,
+        model: sdk_types::ModelHandle,
+    ) -> i32 {
         self.collision_traps += 1;
         match self.space.contents_at(Vec3(point), model.raw()) {
             Ok((contents, _)) => contents,
@@ -2233,11 +2232,8 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
             Ok((contents, _)) => contents,
             Err(_) => {
                 self.out.print(
-                    alloc::format!(
-                        "CM_TransformedPointContents: bad handle {}\n",
-                        model.raw()
-                    )
-                    .as_bytes(),
+                    alloc::format!("CM_TransformedPointContents: bad handle {}\n", model.raw())
+                        .as_bytes(),
                 );
                 0
             }
@@ -2280,9 +2276,8 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
                 sdk_trace(&outcome.trace)
             }
             Err(_) => {
-                self.out.print(
-                    alloc::format!("CM_BoxTrace: bad handle {}\n", model.raw()).as_bytes(),
-                );
+                self.out
+                    .print(alloc::format!("CM_BoxTrace: bad handle {}\n", model.raw()).as_bytes());
                 sdk_types::Trace {
                     end,
                     ..sdk_types::Trace::default()
@@ -2450,7 +2445,9 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
                 width,
                 height,
                 flags,
-            } => self.host.play_cinematic_named(&name, x, y, width, height, flags),
+            } => self
+                .host
+                .play_cinematic_named(&name, x, y, width, height, flags),
             sdk_types::Cinematic::Stop { handle } => self.host.stop_cinematic(handle),
             sdk_types::Cinematic::Run { handle } => self.host.run_cinematic_now(handle),
             sdk_types::Cinematic::Draw { handle } => {
@@ -2464,8 +2461,7 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
                 width,
                 height,
             } => {
-                self.host
-                    .set_cinematic_extents(handle, x, y, width, height);
+                self.host.set_cinematic_extents(handle, x, y, width, height);
                 0
             }
         }

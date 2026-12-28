@@ -11,9 +11,8 @@ use runtime::output::Fault;
 use runtime::server_host::{
     Address, AuthorizeAddress, BotTrapAnswer, BotWorld, Engine, EngineRequest, FileHandle, FsSeek,
     FsWriteMode, Game, GameAnswer, GameCall, GameSink, GuestAccess, GuestBytes, HarnessTick,
-    LifecycleFacts,
-    LifecycleOutcome, OperatorExternal, OperatorHostFacts, PakChecksums, ResumeResult, ServerHost,
-    SpawnKind, Step, Trap, TrapStep,
+    LifecycleFacts, LifecycleOutcome, OperatorExternal, OperatorHostFacts, PakChecksums,
+    ResumeResult, ServerHost, SpawnKind, Step, Trap, TrapStep,
 };
 use server::lobby::Connect;
 use server::{ConnectFacts, Peer, SeatState, UserinfoFacts};

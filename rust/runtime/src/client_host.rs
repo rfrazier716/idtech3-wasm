@@ -26,8 +26,7 @@ pub mod ui;
 use crate::output::Fault;
 use crate::server_host::{GuestAccess, Trap};
 pub use cgame::{
-    CgameCall, CgameEvent, CgameGuest, CgameSink, CgameTrapSink, CgameTrapStep, QvmCgame,
-    trap_name,
+    CgameCall, CgameEvent, CgameGuest, CgameSink, CgameTrapSink, CgameTrapStep, QvmCgame, trap_name,
 };
 pub use native::{CgameSlot, NativeCgame, NativeUi, NullCgameHost, NullUiHost, UiSlot};
 use netcode::transport::{EndpointFacts, EndpointId, Inbound, SendOutcome, Transport};
@@ -259,7 +258,11 @@ pub trait RetainedServices {
     fn typed_write_file(&mut self, _name: &str, _bytes: &[u8]) -> bool {
         false
     }
-    fn typed_file_list(&mut self, _directory: &str, _extension: &str) -> Vec<alloc::string::String> {
+    fn typed_file_list(
+        &mut self,
+        _directory: &str,
+        _extension: &str,
+    ) -> Vec<alloc::string::String> {
         Vec::new()
     }
     fn typed_register_model(&mut self, _name: &str) -> sdk_types::ModelHandle {
@@ -361,7 +364,11 @@ pub trait RetainedServices {
     ) -> sdk_types::ModelHandle {
         sdk_types::ModelHandle::default()
     }
-    fn typed_point_contents(&mut self, _point: sdk_types::Vec3, _model: sdk_types::ModelHandle) -> i32 {
+    fn typed_point_contents(
+        &mut self,
+        _point: sdk_types::Vec3,
+        _model: sdk_types::ModelHandle,
+    ) -> i32 {
         0
     }
     fn typed_transformed_point_contents(

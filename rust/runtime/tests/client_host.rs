@@ -7,8 +7,8 @@
 use client::{ClientCore, ClientSettings, PakFacts, SessionState, Step};
 use runtime::ClientHost;
 use runtime::client_host::{
-    CgameCall, CgameEvent, CgameGuest, CgameSink, CgameTrapSink, CgameTrapStep, EXPECTED_FLIP_CROSSINGS,
-    FrameArgs, InputService, RetainedServices,
+    CgameCall, CgameEvent, CgameGuest, CgameSink, CgameTrapSink, CgameTrapStep,
+    EXPECTED_FLIP_CROSSINGS, FrameArgs, InputService, RetainedServices,
 };
 use runtime::server_host::{GuestAccess, GuestBytes, Trap};
 use runtime::transport::{
@@ -87,11 +87,7 @@ impl FakeCgame {
     }
 }
 impl CgameGuest for FakeCgame {
-    fn call(
-        &mut self,
-        sink: &mut dyn CgameSink,
-        call: CgameCall,
-    ) -> Result<i32, runtime::Fault> {
+    fn call(&mut self, sink: &mut dyn CgameSink, call: CgameCall) -> Result<i32, runtime::Fault> {
         sink.enter(call, &self.guest);
         self.depth += 1;
         let result = (|| {

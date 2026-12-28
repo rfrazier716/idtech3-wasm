@@ -9,8 +9,8 @@
 
 mod engine;
 mod game;
-mod native;
 mod lifecycle;
+mod native;
 mod qvm_game;
 mod traps;
 
@@ -38,14 +38,14 @@ pub use engine::{
     FsWriteMode, HarnessEntity, HarnessNet, HarnessPlayer, HarnessTick, PakChecksums,
 };
 pub use game::{
-    BufferFill, Game, GameAnswer, GameCall, GameSink, GuestAccess, GuestBytes, NullGameHost, Trap, TrapSink,
-    TrapStep,
+    BufferFill, Game, GameAnswer, GameCall, GameSink, GuestAccess, GuestBytes, NullGameHost, Trap,
+    TrapSink, TrapStep,
 };
-pub use native::{GameSlot, NativeGame};
 pub use lifecycle::{
     LifecycleFacts, LifecycleOutcome, PendingSequence, RestartStage, ShutdownStage, SpawnKind,
     SpawnStage, resume_matches, spawn_request,
 };
+pub use native::{GameSlot, NativeGame};
 pub use qvm_game::QvmGame;
 pub use traps::{LocatedData, PendingTrap, TrapFacts, TrapOwner, classify};
 
@@ -1947,9 +1947,9 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         seat: usize,
         facts: &SnapshotFacts<'_>,
     ) -> Result<SeatOutcome, Fault> {
-        let Some(composed) = self.with_snapshot_world(|server, world| {
-            server.compose_snapshot(seat, world, facts)
-        }) else {
+        let Some(composed) =
+            self.with_snapshot_world(|server, world| server.compose_snapshot(seat, world, facts))
+        else {
             return Ok(SeatOutcome {
                 seat: Some(seat),
                 step: Step::Done,
@@ -4079,20 +4079,22 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                             // rather than failing the spawn.
                             let image = if !self.game.needs_image() {
                                 Vec::new()
-                            } else { match self.engine.fs_open_read(b"vm/qagame.qvm") {
-                                Some((file, len)) => {
-                                    let mut bytes = alloc::vec![0u8; len];
-                                    let read = self.engine.fs_read(file, &mut bytes);
-                                    bytes.truncate(read.max(0) as usize);
-                                    self.engine.fs_close(file);
-                                    bytes
+                            } else {
+                                match self.engine.fs_open_read(b"vm/qagame.qvm") {
+                                    Some((file, len)) => {
+                                        let mut bytes = alloc::vec![0u8; len];
+                                        let read = self.engine.fs_read(file, &mut bytes);
+                                        bytes.truncate(read.max(0) as usize);
+                                        self.engine.fs_close(file);
+                                        bytes
+                                    }
+                                    None => {
+                                        return Err(Fault::Fatal(alloc::string::String::from(
+                                            "VM_Create on game failed",
+                                        )));
+                                    }
                                 }
-                                None => {
-                                    return Err(Fault::Fatal(alloc::string::String::from(
-                                        "VM_Create on game failed",
-                                    )));
-                                }
-                            } };
+                            };
                             self.game.load(&image)?;
                             self.game_loaded = true;
                             if let Some(guest) = self.game.guest_mut() {

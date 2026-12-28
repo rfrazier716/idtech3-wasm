@@ -1241,23 +1241,22 @@ mod tests {
         // The guest view is leaked per test world: the
         // bundle borrows it as a trait object and the test
         // has no owner slot to keep it in.
-        let guest: &'a mut GuestEntities<'a> =
-            alloc::boxed::Box::leak(alloc::boxed::Box::new(
-                GuestEntities::new(
-                    memory,
-                    GuestLayout {
-                        base: 0,
-                        stride: 1024,
-                        count: ENTITIES,
-                        fields: EntityFields::SHARED,
-                    },
-                )
-                .with_players(PlayerLayout {
-                    base: PLAYERS_AT,
-                    stride: 512,
-                    count: 8,
-                }),
-            ));
+        let guest: &'a mut GuestEntities<'a> = alloc::boxed::Box::leak(alloc::boxed::Box::new(
+            GuestEntities::new(
+                memory,
+                GuestLayout {
+                    base: 0,
+                    stride: 1024,
+                    count: ENTITIES,
+                    fields: EntityFields::SHARED,
+                },
+            )
+            .with_players(PlayerLayout {
+                base: PLAYERS_AT,
+                stride: 512,
+                count: 8,
+            }),
+        ));
         SnapshotWorld { guest, space }
     }
 

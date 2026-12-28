@@ -2115,7 +2115,6 @@ fn ceil_f32(value: f32) -> f32 {
     math::ceil_f32(value)
 }
 
-
 /// Typed host execution over the same dispatch state the
 /// trap switch answers from. A native SDK module calls
 /// these methods; a QVM module reaches the same domain,
@@ -2149,13 +2148,8 @@ impl<E: Engine> Dispatch<'_, E> {
         for effect in effects {
             match effect {
                 SeatEffect::ResendConfigstrings { seat } => {
-                    let hides = self
-                        .typed_sv_flags
-                        .get(seat)
-                        .copied()
-                        .unwrap_or(0)
-                        & SVF_NOSERVERINFO
-                        != 0;
+                    let hides =
+                        self.typed_sv_flags.get(seat).copied().unwrap_or(0) & SVF_NOSERVERINFO != 0;
                     for command in self.server.owed_configstring_commands(seat, hides) {
                         self.post(seat, &command);
                     }
@@ -2332,12 +2326,10 @@ impl<E: Engine> game_api::GameHost for Dispatch<'_, E> {
                     != 0,
             })
             .collect();
-        let tell = self.server.bulletin_mut().post(
-            index,
-            value.as_bytes(),
-            self.facts.live,
-            &readers,
-        );
+        let tell =
+            self.server
+                .bulletin_mut()
+                .post(index, value.as_bytes(), self.facts.live, &readers);
         if let Ok(Some(tell)) = tell {
             let lines: Vec<Vec<u8>> = self
                 .server
@@ -2460,7 +2452,16 @@ impl<E: Engine> game_api::GameHost for Dispatch<'_, E> {
         pass_entity: i32,
         content_mask: i32,
     ) -> sdk_types::Trace {
-        self.trace_typed(world, start, mins, maxs, end, pass_entity, content_mask, false)
+        self.trace_typed(
+            world,
+            start,
+            mins,
+            maxs,
+            end,
+            pass_entity,
+            content_mask,
+            false,
+        )
     }
     fn trace_capsule(
         &mut self,
@@ -2472,7 +2473,16 @@ impl<E: Engine> game_api::GameHost for Dispatch<'_, E> {
         pass_entity: i32,
         content_mask: i32,
     ) -> sdk_types::Trace {
-        self.trace_typed(world, start, mins, maxs, end, pass_entity, content_mask, true)
+        self.trace_typed(
+            world,
+            start,
+            mins,
+            maxs,
+            end,
+            pass_entity,
+            content_mask,
+            true,
+        )
     }
     fn point_contents(
         &mut self,
@@ -2656,9 +2666,7 @@ impl<E: Engine> game_api::GameHost for Dispatch<'_, E> {
     fn bot_allocate_client(&mut self) -> Option<sdk_types::Seat> {
         let now = self.server.clocks().server_time;
         match self.server.allocate_bot(now) {
-            Some(seat) if seat < self.max_clients() => {
-                Some(sdk_types::Seat::new(seat as u32))
-            }
+            Some(seat) if seat < self.max_clients() => Some(sdk_types::Seat::new(seat as u32)),
             _ => None,
         }
     }
