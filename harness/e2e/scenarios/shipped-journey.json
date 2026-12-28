@@ -133,6 +133,33 @@
       "name": "in-map-vs-menu",
       "since": "boot-menu",
       "min_changed": 0.3
+    },
+    {
+      "do": "phase",
+      "name": "play"
+    },
+    {
+      "do": "screenshot",
+      "name": "before-idle"
+    },
+    {
+      "do": "wait_frames",
+      "frames": 70
+    },
+    {
+      "do": "screenshot",
+      "name": "before-turn"
+    },
+    {
+      "do": "hold_key",
+      "key": "ArrowLeft",
+      "frames": 60
+    },
+    {
+      "check": "screen_changed",
+      "name": "after-turn",
+      "since": "before-turn",
+      "min_changed": 0.15
     }
   ]
 }

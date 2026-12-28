@@ -142,6 +142,41 @@
     {
       "check": "heap",
       "max_mb": 1024
+    },
+    {
+      "do": "phase",
+      "name": "play"
+    },
+    {
+      "do": "note_probe",
+      "name": "spawned"
+    },
+    {
+      "do": "hold_key",
+      "key": "w",
+      "frames": 60
+    },
+    {
+      "check": "player_moved",
+      "since": "spawned",
+      "min_units": 50
+    },
+    {
+      "do": "note_probe",
+      "name": "before-fire"
+    },
+    {
+      "do": "hold_key",
+      "key": "Control",
+      "frames": 60
+    },
+    {
+      "check": "player_fired",
+      "since": "before-fire"
+    },
+    {
+      "do": "screenshot",
+      "name": "after-play"
     }
   ]
 }

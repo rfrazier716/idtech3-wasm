@@ -214,7 +214,7 @@ sessions with real browser input. The product page has none of it.
   (centre of the last stretch-pic with the UI's cursor shader, in
   canvas pixels), client session state, map, snapshot (valid,
   server time, number, entity count), the player (client number,
-  pm_type, health, origin, view angles), and from the page, pointer
+  pm_type, health, weapon and its ammo, origin, view angles), and from the page, pointer
   lock and canvas size. Probing changes nothing. Drivers wait on probe facts, never on wall time.
 - `harness/smoke.py` exposes it to checks as
   `run_engine(..., drive=fn)`: `fn` gets a `ManualPage` with

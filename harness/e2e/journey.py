@@ -34,6 +34,7 @@ import argparse
 import functools
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -127,6 +128,7 @@ class Journey:
         page.on("console", lambda m: self.browser_logs.append(m.text))
         self.errors: list[str] = []
         self.shots: dict[str, Pixels] = {}
+        self.probes: dict[str, dict] = {}
         self.results: list[dict] = []
         self.phase = "start"
         self.ui_cursor = None  # virtual point the driver last homed to
@@ -288,6 +290,20 @@ class Journey:
         self.page.keyboard.press(step["key"])
         self.frames(step.get("frames", 3))
 
+    def do_hold_key(self, step):
+        """Hold a real key down for `frames`, then release it."""
+        self.page.keyboard.down(step["key"])
+        self.frames(step["frames"])
+        self.page.keyboard.up(step["key"])
+        self.frames(step.get("after_frames", 10))
+
+    def do_note_probe(self, step):
+        """Repeatable tier only: remember the probe under a name
+        for a later player_moved or player_fired check."""
+        if self.manual is None:
+            raise Fatal("note_probe needs the repeatable tier")
+        self.probes[step["name"]] = self.manual.probe()
+
     def do_console(self, step):
         """Open the console with the console key, type a line,
         run it, close the console: all real keystrokes."""
@@ -378,6 +394,30 @@ class Journey:
         for key, (ok, got) in self.probe_matches(step["expect"]).items():
             self.record(f"probe {key} == {step['expect'][key]!r}", ok,
                         f"got {got!r}")
+
+    def check_player_moved(self, step):
+        """Repeatable tier: the player walked at least min_units
+        over the ground since the named probe."""
+        if self.manual is None:
+            return
+        then = self.probes[step["since"]]["player"]["origin"]
+        now = self.manual.probe()["player"]["origin"]
+        units = math.dist(then[:2], now[:2])
+        self.record(f"player moved since {step['since']}",
+                    units >= step["min_units"], f"{units:.1f} units")
+
+    def check_player_fired(self, step):
+        """Repeatable tier: the same weapon holds less ammo than
+        at the named probe."""
+        if self.manual is None:
+            return
+        then = self.probes[step["since"]]["player"]
+        now = self.manual.probe()["player"]
+        self.record(f"player fired since {step['since']}",
+                    now["weapon"] == then["weapon"]
+                    and 0 <= now["ammo"] < then["ammo"],
+                    f"weapon {then['weapon']} -> {now['weapon']}, "
+                    f"ammo {then['ammo']} -> {now['ammo']}")
 
     def check_cursor_at(self, step):
         """Repeatable tier: the drawn UI cursor is where the
