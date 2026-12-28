@@ -1058,6 +1058,10 @@ impl<G: Gpu> Renderer<G> {
         }
     }
 
+    pub fn has_pending_screenshot(&self) -> bool {
+        self.pending_screenshot.is_some()
+    }
+
     pub fn take_video_frame(
         &mut self,
         width: i32,

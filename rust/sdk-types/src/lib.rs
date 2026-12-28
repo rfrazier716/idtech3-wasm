@@ -235,10 +235,9 @@ handle!(ModelHandle, "model");
 handle!(ShaderHandle, "shader");
 handle!(SkinHandle, "skin");
 handle!(SoundHandle, "sound");
-handle!(FontHandle, "font");
 
 /// What a trace hit: the sweep answer game and cgame share.
-/// Field meanings are the stock `trace_t` ones.
+/// Field meanings are the stock `trace_t` and `cplane_t` ones.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Trace {
     /// Fraction of the sweep completed, 0 to 1.
@@ -247,6 +246,11 @@ pub struct Trace {
     /// The surface hit, when the sweep hit one.
     pub plane_normal: Vec3,
     pub plane_dist: f32,
+    /// Plane axis class (`cplane_t.type`: 0..2 axial, 3 non-axial,
+    /// 4..5 negative box planes from `CM_TempBoxModel`).
+    pub plane_type: u8,
+    /// Normal sign bitmask (`cplane_t.signbits`: x + 2*y + 4*z).
+    pub plane_signbits: u8,
     pub surface_flags: i32,
     pub contents: i32,
     /// Entity hit, or the stock none/world numbers.
@@ -262,6 +266,8 @@ impl Default for Trace {
             end: [0.0; 3],
             plane_normal: [0.0; 3],
             plane_dist: 0.0,
+            plane_type: 0,
+            plane_signbits: 0,
             surface_flags: 0,
             contents: 0,
             entity: EntityNum::NONE.get() as i32,
@@ -271,55 +277,271 @@ impl Default for Trace {
     }
 }
 
-/// A cvar's three readings, as registration and update traps
-/// answered them.
+/// A cvar's readings, as registration and update traps
+/// answered them. `modification_count` increments on each
+/// change so modules and the QVM adapter can detect updates.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CvarValue {
+    pub modification_count: i32,
     pub value: f32,
     pub integer: i32,
     pub string: String,
 }
 
-/// One entity submitted to the scene for this frame. The
-/// fields are the stock `refEntity_t` ones a module sets;
-/// renderer-private state is not part of the contract.
-/// Shared by cgame and UI, so it lives here rather than in
-/// either module API (the APIs never name each other).
+/// How a console command sent by a module is scheduled
+/// (`cbufExec_t`, `q_shared.h`). The engine may still
+/// rewrite immediate restart and quit commands to queued
+/// ones; that rewrite is observable stock behavior, not a
+/// module choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExecMode {
+    Now,
+    Insert,
+    Append,
+}
+
+/// Wall-clock reading returned by `*_REAL_TIME`: epoch
+/// seconds plus broken-down calendar fields matching stock
+/// `qtime_t`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RealTime {
+    pub seconds: i32,
+    pub tm_sec: i32,
+    pub tm_min: i32,
+    pub tm_hour: i32,
+    pub tm_mday: i32,
+    pub tm_mon: i32,
+    pub tm_year: i32,
+    pub tm_wday: i32,
+    pub tm_yday: i32,
+    pub tm_isdst: i32,
+}
+
+impl RealTime {
+    /// The nine `qtime_t` words in stock struct order.
+    pub const fn fields(&self) -> [i32; 9] {
+        [
+            self.tm_sec,
+            self.tm_min,
+            self.tm_hour,
+            self.tm_mday,
+            self.tm_mon,
+            self.tm_year,
+            self.tm_wday,
+            self.tm_yday,
+            self.tm_isdst,
+        ]
+    }
+}
+
+/// Stock `refEntityType_t` values (`tr_types.h`).
+pub mod ref_entity_type {
+    pub const MODEL: i32 = 0;
+    pub const POLY: i32 = 1;
+    pub const SPRITE: i32 = 2;
+    pub const BEAM: i32 = 3;
+    pub const RAIL_CORE: i32 = 4;
+    pub const RAIL_RINGS: i32 = 5;
+    pub const LIGHTNING: i32 = 6;
+    pub const PORTALSURFACE: i32 = 7;
+}
+
+/// Stock `RF_*` render effect flags (`tr_types.h`).
+pub mod render_fx {
+    pub const MINLIGHT: i32 = 0x0001;
+    pub const THIRD_PERSON: i32 = 0x0002;
+    pub const FIRST_PERSON: i32 = 0x0004;
+    pub const DEPTHHACK: i32 = 0x0008;
+    pub const CROSSHAIR: i32 = 0x0010;
+    pub const NOSHADOW: i32 = 0x0040;
+    pub const LIGHTING_ORIGIN: i32 = 0x0080;
+    pub const SHADOW_PLANE: i32 = 0x0100;
+    pub const WRAP_FRAMES: i32 = 0x0200;
+}
+
+/// Stock `RDF_*` scene flags (`tr_types.h`).
+pub mod scene_flags {
+    /// Draw scene without a loaded world model (for 3D UI views).
+    pub const NOWORLDMODEL: i32 = 0x0001;
+    /// Teleportation hyperspace effect.
+    pub const HYPERSPACE: i32 = 0x0004;
+}
+
+/// One entity submitted to the scene for this frame, carrying
+/// every field of stock `refEntity_t` (`tr_types.h`). Shared
+/// by cgame and UI, so it lives here rather than in either
+/// module API.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RefEntity {
+    pub re_type: i32,
+    pub renderfx: i32,
     pub model: ModelHandle,
-    pub origin: Vec3,
+    pub lighting_origin: Vec3,
+    pub shadow_plane: f32,
     pub axis: [Vec3; 3],
+    pub non_normalized_axes: bool,
+    pub origin: Vec3,
     pub frame: i32,
     pub old_origin: Vec3,
     pub old_frame: i32,
     pub backlerp: f32,
+    pub skin_num: i32,
     pub skin: SkinHandle,
     pub custom_shader: ShaderHandle,
     pub shader_rgba: [u8; 4],
+    pub shader_tex_coord: [f32; 2],
     pub shader_time: f32,
     pub radius: f32,
     pub rotation: f32,
-    pub non_normalized_axes: bool,
 }
 
 impl Default for RefEntity {
     fn default() -> Self {
         Self {
+            re_type: ref_entity_type::MODEL,
+            renderfx: 0,
             model: ModelHandle::default(),
-            origin: [0.0; 3],
+            lighting_origin: [0.0; 3],
+            shadow_plane: 0.0,
             axis: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            non_normalized_axes: false,
+            origin: [0.0; 3],
             frame: 0,
             old_origin: [0.0; 3],
             old_frame: 0,
             backlerp: 0.0,
+            skin_num: 0,
             skin: SkinHandle::default(),
             custom_shader: ShaderHandle::default(),
             shader_rgba: [255; 4],
+            shader_tex_coord: [0.0; 2],
             shader_time: 0.0,
             radius: 0.0,
             rotation: 0.0,
-            non_normalized_axes: false,
+        }
+    }
+}
+
+/// One scene submission's view, carrying every field of stock
+/// `refdef_t` (`tr_types.h`): viewport rectangle, field of
+/// view, camera pose, shader clock, scene flags, area
+/// visibility mask, and deform-text strings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneView {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub fov: [f32; 2],
+    pub origin: Vec3,
+    pub axis: [Vec3; 3],
+    pub time_ms: i32,
+    pub rdflags: i32,
+    pub areamask: [u8; 32],
+    pub text: [[u8; 32]; 8],
+}
+
+impl Default for SceneView {
+    fn default() -> Self {
+        Self {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+            fov: [90.0, 90.0],
+            origin: [0.0; 3],
+            axis: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            time_ms: 0,
+            rdflags: 0,
+            areamask: [0; 32],
+            text: [[0; 32]; 8],
+        }
+    }
+}
+
+/// Renderer configuration exposed to cgame and UI, carrying
+/// every field of stock `glconfig_t` (`tr_types.h`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GlConfig {
+    pub renderer_string: String,
+    pub vendor_string: String,
+    pub version_string: String,
+    pub extensions_string: String,
+    pub max_texture_size: i32,
+    pub num_texture_units: i32,
+    pub color_bits: i32,
+    pub depth_bits: i32,
+    pub stencil_bits: i32,
+    pub driver_type: i32,
+    pub hardware_type: i32,
+    pub device_supports_gamma: bool,
+    pub texture_compression: i32,
+    pub texture_env_add_available: bool,
+    pub vid_width: i32,
+    pub vid_height: i32,
+    pub window_aspect: f32,
+    pub display_frequency: i32,
+    pub is_fullscreen: bool,
+    pub stereo_enabled: bool,
+    pub smp_active: bool,
+}
+
+/// Number of glyph entries in a stock `fontInfo_t`.
+pub const GLYPHS_PER_FONT: usize = 256;
+
+/// One glyph's metrics and atlas coordinates (`glyphInfo_t`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlyphInfo {
+    pub height: i32,
+    pub top: i32,
+    pub bottom: i32,
+    pub pitch: i32,
+    pub x_skip: i32,
+    pub image_width: i32,
+    pub image_height: i32,
+    pub s: f32,
+    pub t: f32,
+    pub s2: f32,
+    pub t2: f32,
+    pub glyph: ShaderHandle,
+    pub shader_name: [u8; 32],
+}
+
+impl Default for GlyphInfo {
+    fn default() -> Self {
+        Self {
+            height: 0,
+            top: 0,
+            bottom: 0,
+            pitch: 0,
+            x_skip: 0,
+            image_width: 0,
+            image_height: 0,
+            s: 0.0,
+            t: 0.0,
+            s2: 0.0,
+            t2: 0.0,
+            glyph: ShaderHandle::default(),
+            shader_name: [0; 32],
+        }
+    }
+}
+
+/// Registered font metrics (`fontInfo_t`). Returned boxed
+/// across host calls because 256 glyphs weigh ~20 KB.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FontInfo {
+    pub glyphs: [GlyphInfo; GLYPHS_PER_FONT],
+    pub glyph_scale: f32,
+    pub name: [u8; 64],
+}
+
+impl Default for FontInfo {
+    fn default() -> Self {
+        Self {
+            glyphs: [GlyphInfo::default(); GLYPHS_PER_FONT],
+            glyph_scale: 0.0,
+            name: [0; 64],
         }
     }
 }
@@ -450,5 +672,111 @@ mod tests {
         let trace = Trace::default();
         assert_eq!(trace.fraction, 1.0);
         assert_eq!(trace.entity, 1023);
+        assert_eq!(trace.plane_type, 0);
+        assert_eq!(trace.plane_signbits, 0);
+    }
+
+    #[test]
+    fn lossless_contract_structs_carry_full_legacy_fields() {
+        let cvar = CvarValue {
+            modification_count: 7,
+            value: 1.5,
+            integer: 1,
+            string: String::from("1.5"),
+        };
+        assert_eq!(cvar.modification_count, 7);
+
+        let rt = RealTime {
+            seconds: 1_700_000_000,
+            tm_sec: 1,
+            tm_min: 2,
+            tm_hour: 3,
+            tm_mday: 4,
+            tm_mon: 5,
+            tm_year: 126,
+            tm_wday: 6,
+            tm_yday: 150,
+            tm_isdst: 0,
+        };
+        assert_eq!(rt.fields(), [1, 2, 3, 4, 5, 126, 6, 150, 0]);
+
+        let ent = RefEntity {
+            re_type: ref_entity_type::RAIL_CORE,
+            renderfx: render_fx::DEPTHHACK | render_fx::LIGHTING_ORIGIN,
+            lighting_origin: [1.0, 2.0, 3.0],
+            shadow_plane: 12.5,
+            skin_num: 3,
+            shader_tex_coord: [0.25, 0.75],
+            ..RefEntity::default()
+        };
+        assert_eq!(ent.re_type, ref_entity_type::RAIL_CORE);
+        assert_eq!(ent.renderfx, 0x0088);
+        assert_eq!(ent.lighting_origin, [1.0, 2.0, 3.0]);
+        assert_eq!(ent.shadow_plane, 12.5);
+        assert_eq!(ent.skin_num, 3);
+        assert_eq!(ent.shader_tex_coord, [0.25, 0.75]);
+        assert_eq!(ent.shader_rgba, [255; 4]);
+
+        let mut text = [[0u8; 32]; 8];
+        text[0][..2].copy_from_slice(b"OK");
+        let view = SceneView {
+            x: 10,
+            y: 20,
+            width: 640,
+            height: 480,
+            rdflags: scene_flags::NOWORLDMODEL,
+            text,
+            ..SceneView::default()
+        };
+        assert_eq!(
+            (view.x, view.y, view.width, view.height),
+            (10, 20, 640, 480)
+        );
+        assert_eq!(view.rdflags, 1);
+        assert_eq!(&view.text[0][..2], b"OK");
+
+        let gl = GlConfig {
+            renderer_string: String::from("WebGL2"),
+            vendor_string: String::from("Test"),
+            version_string: String::from("2.0"),
+            extensions_string: String::from("EXT"),
+            max_texture_size: 8192,
+            num_texture_units: 8,
+            color_bits: 32,
+            depth_bits: 24,
+            stencil_bits: 8,
+            driver_type: 0,
+            hardware_type: 0,
+            device_supports_gamma: true,
+            texture_compression: 1,
+            texture_env_add_available: true,
+            vid_width: 1280,
+            vid_height: 720,
+            window_aspect: 1280.0 / 720.0,
+            display_frequency: 60,
+            is_fullscreen: true,
+            stereo_enabled: false,
+            smp_active: false,
+        };
+        assert_eq!(gl.max_texture_size, 8192);
+        assert_eq!(gl.display_frequency, 60);
+        assert!(gl.is_fullscreen);
+
+        let mut font = FontInfo {
+            glyph_scale: 0.5,
+            ..FontInfo::default()
+        };
+        font.glyphs[b'A' as usize] = GlyphInfo {
+            height: 24,
+            x_skip: 16,
+            s: 0.1,
+            t: 0.2,
+            s2: 0.3,
+            t2: 0.4,
+            glyph: ShaderHandle::from_raw(9),
+            ..GlyphInfo::default()
+        };
+        assert_eq!(font.glyphs.len(), GLYPHS_PER_FONT);
+        assert_eq!(font.glyphs[b'A' as usize].glyph.raw(), 9);
     }
 }

@@ -10,4 +10,5 @@ publish.workspace = true
 name = "bots"
 
 [dependencies]
+math = { path = "../math", package = "idt3-math" }
 script = { path = "../script", package = "idt3-script" }

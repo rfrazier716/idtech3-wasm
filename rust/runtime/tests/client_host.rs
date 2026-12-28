@@ -144,6 +144,9 @@ impl RetainedServices for FakeServices {
         self.screen.push(call);
         Step::Done
     }
+    fn ui_is_fullscreen(&mut self) -> bool {
+        false
+    }
     fn cgame_trap(
         &mut self,
         trap: &Trap,
@@ -844,4 +847,133 @@ fn m71b_trap_faults_and_catcher_deferred() {
             call: client::LifecycleCall::SetKeyCatcher { .. }
         })
     )));
+}
+
+#[test]
+fn client_host_erased_ui_guest_drives_nested_updatescreen_and_unwinds_faults() {
+    use runtime::client_host::{UiCall, UiFileLoader, UiGuest, UiTrapSink};
+    use sdk_types::HostStep;
+
+    struct ScriptedUi {
+        guest: GuestBytes,
+        budget: usize,
+        refreshes: usize,
+        queried_cs: Vec<u8>,
+    }
+    impl ScriptedUi {
+        fn new(budget: usize) -> Self {
+            Self {
+                guest: GuestBytes::new(4096),
+                budget,
+                refreshes: 0,
+                queried_cs: Vec::new(),
+            }
+        }
+        fn drive_trap(
+            &mut self,
+            sink: &mut dyn UiTrapSink,
+            trap: Trap,
+        ) -> Result<i32, runtime::Fault> {
+            let mut step = sink.dispatch(&trap, &mut self.guest)?;
+            loop {
+                match step {
+                    HostStep::Done(value) => return Ok(value),
+                    HostStep::Nested(nested) => {
+                        let answer = self.call(sink, nested);
+                        step = sink.nested_done(nested, answer, &mut self.guest)?;
+                    }
+                }
+            }
+        }
+    }
+    impl UiGuest for ScriptedUi {
+        fn call(&mut self, sink: &mut dyn UiTrapSink, call: UiCall) -> Result<i32, runtime::Fault> {
+            sink.enter(call, &self.guest);
+            let result = match call {
+                UiCall::KeyEvent { .. } => self.drive_trap(sink, Trap::new(28, &[])),
+                UiCall::Refresh { .. } => {
+                    self.refreshes += 1;
+                    // Immediate query during nested step: read configstring 1.
+                    let ok = self.drive_trap(sink, Trap::new(45, &[1, 100, 32]))?;
+                    assert_eq!(ok, 1);
+                    self.queried_cs = self.guest.string(100);
+                    if self.budget > 0 {
+                        self.budget -= 1;
+                        self.drive_trap(sink, Trap::new(28, &[]))?;
+                    }
+                    Ok(0)
+                }
+                _ => Ok(0),
+            };
+            if let Ok(v) = result {
+                sink.exit(call, v, &self.guest);
+            }
+            result
+        }
+    }
+    struct NoLoader;
+    impl UiFileLoader for NoLoader {
+        fn load(&mut self, _name: &str) -> Option<Vec<u8>> {
+            None
+        }
+    }
+
+    // Depth-2 nested UI_UPDATESCREEN settles cleanly via erased slot.
+    let mut host = ClientHost::new(
+        ClientCore::default(),
+        FakeTransport,
+        FakeCgame::default(),
+        FakeServices::default(),
+        FakeInput,
+    )
+    .with_ui_guest(Box::new(ScriptedUi::new(1)));
+    host.core.cgame.screen_initialized = true;
+    host.core.state = SessionState::Connecting;
+    host.core.configstrings = vec![Vec::new(), b"dm17".to_vec()];
+
+    let (val, _, _, _, _) = host
+        .call_ui(
+            UiCall::KeyEvent {
+                key: 27,
+                down: true,
+            },
+            &mut NoLoader,
+            FrameArgs {
+                now_ms: 1000,
+                ..FrameArgs::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(val, 0);
+    assert_eq!(host.core.cgame.screen_recursive, 0);
+    assert_eq!(
+        host.services
+            .screen
+            .iter()
+            .filter(|c| **c == client::ScreenCall::EndFrame)
+            .count(),
+        2
+    );
+
+    // Depth-3 nested UI_UPDATESCREEN faults cleanly and leaves
+    // screen_recursive reset to 0 for subsequent frames.
+    host.set_ui_guest(Box::new(ScriptedUi::new(2)));
+    let err = host
+        .call_ui(
+            UiCall::KeyEvent {
+                key: 27,
+                down: true,
+            },
+            &mut NoLoader,
+            FrameArgs {
+                now_ms: 1050,
+                ..FrameArgs::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(
+        err,
+        runtime::Fault::Fatal(String::from("SCR_UpdateScreen: recursively called"))
+    );
+    assert_eq!(host.core.cgame.screen_recursive, 0);
 }

@@ -377,6 +377,12 @@ impl ClientCore {
     /// recursion past two is a fatal error with C wording, stereo
     /// draws left then right, EndFrame last. No UI and not
     /// dedicated: no fields and no EndFrame, as C.
+    ///
+    /// When this returns a non-empty call list, `screen_recursive`
+    /// stays elevated until the host calls [`Self::finish_update_screen`]
+    /// after those calls complete (or unwind), so nested re-entry
+    /// during `CgameDrawActiveFrame` or `UiRefresh` observes the
+    /// active depth and faults past two.
     pub fn update_screen(&mut self, facts: &ScreenFacts) -> (Vec<ScreenCall>, Effects) {
         let mut effects = Vec::new();
         if !self.cgame.screen_initialized {
@@ -391,7 +397,6 @@ impl ClientCore {
             });
             return (Vec::new(), Self::done(effects));
         }
-        self.cgame.screen_recursive = 1;
         let mut calls = Vec::new();
         if facts.ui_present {
             if facts.stereo_enabled || facts.anaglyph {
@@ -401,9 +406,19 @@ impl ClientCore {
                 calls.extend(self.draw_screen_field(StereoFrame::Center, facts));
             }
             calls.push(ScreenCall::EndFrame);
+        } else {
+            // No screen calls returned; unwind depth immediately.
+            self.cgame.screen_recursive = self.cgame.screen_recursive.saturating_sub(1);
         }
-        self.cgame.screen_recursive = 0;
         (calls, Self::done(effects))
+    }
+
+    /// Complete one active `update_screen` frame, unwinding the
+    /// recursion counter that [`Self::update_screen`] entered.
+    pub fn finish_update_screen(&mut self) {
+        if self.cgame.screen_recursive > 0 {
+            self.cgame.screen_recursive -= 1;
+        }
     }
 }
 
@@ -479,6 +494,9 @@ mod tests {
         let mut core = ClientCore::default();
         core.cgame.screen_initialized = true;
         let (calls, _) = core.update_screen(&facts);
+        assert_eq!(core.cgame.screen_recursive, 1);
+        core.finish_update_screen();
+        assert_eq!(core.cgame.screen_recursive, 0);
         assert_eq!(
             calls,
             alloc::vec![
@@ -496,6 +514,7 @@ mod tests {
             ..facts
         };
         let (calls, _) = core.update_screen(&facts);
+        core.finish_update_screen();
         assert_eq!(
             calls,
             alloc::vec![
@@ -515,13 +534,25 @@ mod tests {
             pos(ScreenCall::CgameDrawActiveFrame(StereoFrame::Center))
                 < pos(ScreenCall::UiDrawConnectScreen { loading: true })
         );
-        // Uninitialized screen is a no-op; recursion errors.
+        // Uninitialized screen is a no-op and does not bump depth.
         core.cgame.screen_initialized = false;
         assert!(core.update_screen(&facts).0.is_empty());
+        assert_eq!(core.cgame.screen_recursive, 0);
+        // Real nested re-entry: depth 1 and 2 succeed; depth 3 errors
+        // with C wording and resets depth to 0.
         core.cgame.screen_initialized = true;
-        core.cgame.screen_recursive = 2;
-        let (_, e) = core.update_screen(&facts);
-        assert!(e.effects.iter().any(|x| matches!(x,
+        let (outer, e1) = core.update_screen(&facts);
+        assert!(!outer.is_empty());
+        assert!(e1.effects.is_empty());
+        assert_eq!(core.cgame.screen_recursive, 1);
+        let (nested, e2) = core.update_screen(&facts);
+        assert!(!nested.is_empty());
+        assert!(e2.effects.is_empty());
+        assert_eq!(core.cgame.screen_recursive, 2);
+        let (third, e3) = core.update_screen(&facts);
+        assert!(third.is_empty());
+        assert_eq!(core.cgame.screen_recursive, 0);
+        assert!(e3.effects.iter().any(|x| matches!(x,
             Effect::Error { code: 1, reason } if reason == b"SCR_UpdateScreen: recursively called")));
     }
 

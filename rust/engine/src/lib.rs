@@ -18,6 +18,7 @@
 //! slot without recompiling the engine when a game crate
 //! changes.
 #![no_std]
+#![forbid(unsafe_code)]
 
 extern crate alloc;
 

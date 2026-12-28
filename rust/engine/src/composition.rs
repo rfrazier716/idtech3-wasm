@@ -88,16 +88,18 @@ pub const BASEOA_PAKS: [&str; 8] = [
     "baseoa/pak6-patch088.pk3",
 ];
 
-/// Asset-only pack overlay configuration: which game
-/// directory and which pk3 packs composition fetches and
-/// mounts. This is the raw host's overlay contract: an
-/// SDK game ships its own asset packs beside the binary
-/// and names them here, instead of the composition
-/// hardcoding one game's pack set. Packs are asset-only;
-/// module code is linked in or, for legacy content, read
-/// from `vm/*.qvm` inside the packs as before.
+/// Asset-only pack overlay configuration: which base game,
+/// which `fs_game` directory, and which pk3 packs
+/// composition fetches and mounts. This is the raw host's
+/// overlay contract: an SDK game ships its own asset packs
+/// beside the binary and names them here, instead of the
+/// composition hardcoding one game's pack set. Packs are
+/// asset-only; module code is linked in or, for legacy
+/// content, read from `vm/*.qvm` inside the packs as before.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssetConfig {
+    /// Base game directory underneath any overlay (default `"baseoa"`).
+    pub base_game: String,
     /// The `fs_game` directory packs live under.
     pub fs_game: String,
     /// Pack paths fetched through storage in order, as
@@ -108,6 +110,7 @@ pub struct AssetConfig {
 impl Default for AssetConfig {
     fn default() -> Self {
         Self {
+            base_game: String::from("baseoa"),
             fs_game: String::from("baseoa"),
             packs: BASEOA_PAKS.iter().map(|pak| String::from(*pak)).collect(),
         }
@@ -115,15 +118,55 @@ impl Default for AssetConfig {
 }
 
 impl AssetConfig {
-    /// An overlay for one game directory and its packs,
-    /// spelled as bare pack file names under `fs_game`.
+    /// An overlay mod on top of `baseoa`: includes the base
+    /// packs first, followed by the overlay's own packs under
+    /// `fs_game`.
     pub fn overlay(fs_game: &str, pack_names: &[&str]) -> Self {
+        let mut packs: Vec<String> = BASEOA_PAKS.iter().map(|pak| String::from(*pak)).collect();
+        for name in pack_names {
+            let path = alloc::format!("{fs_game}/{name}");
+            if !packs.contains(&path) {
+                packs.push(path);
+            }
+        }
         Self {
+            base_game: String::from("baseoa"),
             fs_game: String::from(fs_game),
+            packs,
+        }
+    }
+
+    /// A standalone game with its own base directory and no
+    /// `baseoa` base packs.
+    pub fn standalone(game: &str, pack_names: &[&str]) -> Self {
+        Self {
+            base_game: String::from(game),
+            fs_game: String::from(game),
             packs: pack_names
                 .iter()
-                .map(|name| alloc::format!("{fs_game}/{name}"))
+                .map(|name| alloc::format!("{game}/{name}"))
                 .collect(),
+        }
+    }
+
+    /// Value for the `fs_game` cvar: empty when running the
+    /// base game directly (stock ioquake3 convention), or the
+    /// mod directory when overlaying on top of `base_game`.
+    pub fn mod_dir(&self) -> &str {
+        if self.fs_game.is_empty() || self.fs_game == self.base_game {
+            ""
+        } else {
+            &self.fs_game
+        }
+    }
+
+    /// Active content directory for pack referencing and pure
+    /// reporting: `fs_game` when set, otherwise `base_game`.
+    pub fn current_game_dir(&self) -> &str {
+        if self.fs_game.is_empty() {
+            &self.base_game
+        } else {
+            &self.fs_game
         }
     }
 }
@@ -138,19 +181,10 @@ impl AssetConfig {
 /// adapter slice remainder named in the campaign issue,
 /// so registration alone does not change the product
 /// path yet.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct CompositionConfig {
     pub assets: AssetConfig,
     pub modules: Option<crate::modules::SdkModuleSpec>,
-}
-
-impl Default for CompositionConfig {
-    fn default() -> Self {
-        Self {
-            assets: AssetConfig::default(),
-            modules: None,
-        }
-    }
 }
 
 /// Render host services settled against composition state:
@@ -159,6 +193,7 @@ impl Default for CompositionConfig {
 /// counting. Math legs are exact-enough series; the flip
 /// replaces them with the host imports if profiling asks.
 pub struct CompositionHost {
+    pub base_game: String,
     pub files: BTreeMap<String, Vec<u8>>,
     pub requests: Vec<HostRequest>,
     pub clock_ms: i32,
@@ -178,6 +213,7 @@ pub struct CompositionHost {
 impl Default for CompositionHost {
     fn default() -> Self {
         Self {
+            base_game: String::from("baseoa"),
             files: BTreeMap::new(),
             requests: Vec::new(),
             clock_ms: 0,
@@ -371,12 +407,14 @@ impl CompositionHost {
 
     /// PakChecksums from the mount table: loaded and
     /// referenced lists publish_info and the cp judge read.
+    /// Uses `self.base_game` rather than hardcoding `"baseoa"`.
     pub fn pak_checksums(&self) -> runtime::server_host::PakChecksums {
+        let base = self.base_game.as_bytes();
         runtime::server_host::PakChecksums {
             loaded: self.mounts.loaded_checksums(),
-            referenced: self.mounts.needed_checksums(b"baseoa"),
+            referenced: self.mounts.needed_checksums(base),
             loaded_names: self.mounts.loaded_names(),
-            referenced_names: self.mounts.needed_names(b"baseoa"),
+            referenced_names: self.mounts.needed_names(base),
             loaded_pure: self.mounts.loaded_pure_checksums(),
         }
     }
@@ -840,11 +878,35 @@ impl<G: Gpu> EngineComposition<G> {
         let mut mixer = Mixer::new(output, MixerConfig::default());
         mixer.enable_session();
         let harness = Harness::shared();
-        let services = GuestServices::with_harness(
-            CompositionHost::default(),
-            mixer,
-            alloc::rc::Rc::clone(&harness),
+        let mod_dir = config.assets.mod_dir();
+        if !mod_dir.is_empty() {
+            harness
+                .borrow_mut()
+                .cvars
+                .insert(String::from("fs_game"), String::from(mod_dir));
+        }
+        let host = CompositionHost {
+            base_game: config.assets.base_game.clone(),
+            ..CompositionHost::default()
+        };
+        let mut services = GuestServices::with_harness(host, mixer, alloc::rc::Rc::clone(&harness));
+        let _ = services.cvars.register(
+            b"fs_basegame",
+            config.assets.base_game.as_bytes(),
+            runtime::cvars::flag::INIT,
+            &mut services.out,
         );
+        let _ = services.cvars.register(
+            b"fs_game",
+            mod_dir.as_bytes(),
+            runtime::cvars::flag::INIT | runtime::cvars::flag::SYSTEMINFO,
+            &mut services.out,
+        );
+        services.out.take();
+        let client_settings = ClientSettings {
+            fs_game: mod_dir.as_bytes().to_vec(),
+            ..ClientSettings::default()
+        };
         let loopback_client_outbox: Rc<RefCell<VecDeque<Vec<u8>>>> =
             Rc::new(RefCell::new(VecDeque::new()));
         let outbox = Rc::clone(&loopback_client_outbox);
@@ -881,7 +943,7 @@ impl<G: Gpu> EngineComposition<G> {
             dma_pos_samples: 0,
             audio_open: None,
             client_host: Box::new(ClientHost::new(
-                runtime::ClientCore::new(ClientSettings::default()),
+                runtime::ClientCore::new(client_settings),
                 transport,
                 QvmCgame::empty(),
                 services,
@@ -1735,7 +1797,7 @@ impl<G: Gpu> EngineComposition<G> {
     /// Con_DrawConsole in the product. Notify only; the
     /// solid console and chat legs reuse ConsoleDraw
     /// lines/field/chat when they wire.
-    fn draw_console_notify(&mut self, now_ms: i32) {
+    fn draw_console_notify(&mut self, now_ms: i32) -> bool {
         // Refresh config from cvars, binder refresh shape.
         let (notify_ms, notify_lines, autoclear, autochat) = {
             let cvars = &self.client_host.services.cvars;
@@ -1764,7 +1826,7 @@ impl<G: Gpu> EngineComposition<G> {
             });
         let lines = self.client_host.console.notify_lines(now_ms);
         if lines.is_empty() || self.client_host.services.renderer.is_none() {
-            return;
+            return false;
         }
         if self.console_charset.is_none() {
             let services = &mut self.client_host.services;
@@ -1774,7 +1836,7 @@ impl<G: Gpu> EngineComposition<G> {
                 .ok();
         }
         let Some(charset) = self.console_charset else {
-            return;
+            return false;
         };
         // g_color_table (q_math.c), index by ^X digit.
         const COLORS: [[f32; 4]; 8] = [
@@ -1790,6 +1852,7 @@ impl<G: Gpu> EngineComposition<G> {
         let services = &mut self.client_host.services;
         let renderer = services.renderer.as_mut().expect("checked");
         let mut v = 0.0f32;
+        let mut drew_any = false;
         for line in &lines {
             let mut color = 7usize;
             renderer.set_color(Some(COLORS[color]));
@@ -1797,15 +1860,14 @@ impl<G: Gpu> EngineComposition<G> {
             let mut chars = line.text.chars().peekable();
             let mut drew = false;
             while let Some(c) = chars.next() {
-                if c == '^' {
-                    if let Some(&next) = chars.peek() {
-                        if next.is_ascii_alphanumeric() {
-                            chars.next();
-                            color = (next as u8).wrapping_sub(b'0') as usize & 7;
-                            renderer.set_color(Some(COLORS[color]));
-                            continue;
-                        }
-                    }
+                if c == '^'
+                    && let Some(&next) = chars.peek()
+                    && next.is_ascii_alphanumeric()
+                {
+                    chars.next();
+                    color = (next as u8).wrapping_sub(b'0') as usize & 7;
+                    renderer.set_color(Some(COLORS[color]));
+                    continue;
                 }
                 if c != ' ' {
                     let ch = c as u32 & 255;
@@ -1829,9 +1891,11 @@ impl<G: Gpu> EngineComposition<G> {
             }
             if drew {
                 v += 16.0;
+                drew_any = true;
             }
         }
         renderer.set_color(None);
+        drew_any
     }
 
     /// Execute one command line. Returns false when the
@@ -2173,6 +2237,7 @@ impl<G: Gpu> EngineComposition<G> {
                                 let e = self.client_host.core.client_init();
                                 self.settle_effects(e, requests);
                             }
+                            self.leave_ui_menu(requests);
                             let e =
                                 self.client_host
                                     .core
@@ -2220,6 +2285,7 @@ impl<G: Gpu> EngineComposition<G> {
                             let e = self.client_host.core.client_init();
                             self.settle_effects(e, requests);
                         }
+                        self.leave_ui_menu(requests);
                         self.seed_userinfo(now_ms, requests);
                         self.client_host.transport.set_endpoint(facts.clone());
                         self.snapshot_reseeded = false;
@@ -2927,7 +2993,8 @@ impl<G: Gpu> EngineComposition<G> {
             // Common cvars the binder console shares with
             // the server host in the product; the raw
             // server console is its own, so stamp the
-            // protocol the client speaks.
+            // protocol and master game name the client speaks.
+            let mod_dir = String::from(self.config.assets.mod_dir());
             let console = self.server_host.console_mut();
             let _ = console
                 .cvars
@@ -2935,10 +3002,19 @@ impl<G: Gpu> EngineComposition<G> {
             let _ = console
                 .cvars
                 .set_safe(b"com_gamename", Some(b"baseoa"), &mut console.out);
+            if !mod_dir.is_empty() {
+                let _ = console.cvars.register(
+                    b"fs_game",
+                    mod_dir.as_bytes(),
+                    runtime::cvars::flag::INIT | runtime::cvars::flag::SYSTEMINFO,
+                    &mut console.out,
+                );
+            }
             self.sync_server_cvars();
-            // sv_pure stays at its product default: the
-            // referenced-pack report joins from the mount
-            // table (pak_facts, pak_checksums).
+            // sv_pure stays at its product default (honest):
+            // the referenced-pack report joins from the mount
+            // table (pak_facts, pak_checksums), and sv_pure
+            // disables only when explicitly set to 0.
         }
         let facts = self.lifecycle_facts(now_ms, true);
         let order = runtime::server::MapOrder {
@@ -2977,6 +3053,21 @@ impl<G: Gpu> EngineComposition<G> {
                 self.client_host.core.server_time_ms
             ),
         );
+    }
+
+    /// Active content game directory: reads `fs_game` from
+    /// live cvars first, falling back to the configured base
+    /// directory when `fs_game` is empty.
+    fn active_game_dir(&self) -> String {
+        let client_fs_game = self.client_host.services.cvars.string(b"fs_game");
+        if !client_fs_game.is_empty() {
+            return String::from_utf8_lossy(client_fs_game).into_owned();
+        }
+        let server_fs_game = self.server_host.console().cvars.string(b"fs_game");
+        if !server_fs_game.is_empty() {
+            return String::from_utf8_lossy(server_fs_game).into_owned();
+        }
+        String::from(self.config.assets.current_game_dir())
     }
 
     /// Loopback datagram exchange: client sends drain into
@@ -3018,9 +3109,9 @@ impl<G: Gpu> EngineComposition<G> {
                 .collect(),
             referenced_checksums: checksums.referenced,
             referenced_pure_report: host.mounts.proof(),
-            base_dir: b"baseoa".to_vec(),
+            base_dir: self.config.assets.base_game.as_bytes().to_vec(),
             base_paks: 1,
-            current_game_dir: b"baseoa".to_vec(),
+            current_game_dir: self.active_game_dir().into_bytes(),
             ..runtime::client::PakFacts::default()
         }
     }
@@ -3807,6 +3898,7 @@ impl<G: Gpu> EngineComposition<G> {
         // CL_StartHunkUsers and redraws the table.
         let mut carried_noise = None;
         self.console_charset = None;
+        self.client_host.services.white_shader = None;
         if let Some(mut renderer) = self.client_host.services.renderer.take() {
             if carry_noise {
                 carried_noise = Some(renderer.noise.clone());
@@ -3819,7 +3911,10 @@ impl<G: Gpu> EngineComposition<G> {
             &mut self.client_host.services.host,
             carried_noise,
         ) {
-            Ok(renderer) => self.client_host.services.renderer = Some(Box::new(renderer)),
+            Ok(renderer) => {
+                self.client_host.services.renderer = Some(Box::new(renderer));
+                self.client_host.core.cgame.screen_initialized = true;
+            }
             Err(fault) => requests.push(HostRequest::Log {
                 text: alloc::format!("renderer reopen failed: {}", fault.message),
             }),
@@ -3895,6 +3990,7 @@ impl<G: Gpu> EngineComposition<G> {
             match loaded {
                 Ok(_) => {
                     self.ui_menu_active = true;
+                    self.sync_ui_fullscreen_requests(requests);
                     requests.push(HostRequest::Log {
                         text: String::from("raw page: UI guest loaded, main menu active"),
                     });
@@ -3913,6 +4009,7 @@ impl<G: Gpu> EngineComposition<G> {
     /// order and the settled leg count.
     pub fn step(&mut self, frame: &FrameInput) -> (usize, Vec<HostRequest>) {
         let mut requests = Vec::new();
+        self.client_host.services.screen_presented = false;
         self.scan_startup_cvars();
         // Boot steps before the UI guest loads are the
         // Com_Init equivalent: pack fetches issue, storage
@@ -3985,7 +4082,8 @@ impl<G: Gpu> EngineComposition<G> {
                             &mut self.client_host.services.host,
                         ) {
                             Ok(renderer) => {
-                                self.client_host.services.renderer = Some(Box::new(renderer))
+                                self.client_host.services.renderer = Some(Box::new(renderer));
+                                self.client_host.core.cgame.screen_initialized = true;
                             }
                             Err(fault) => requests.push(HostRequest::Log {
                                 text: alloc::format!("renderer open failed: {}", fault.message),
@@ -3995,6 +4093,8 @@ impl<G: Gpu> EngineComposition<G> {
                 }
                 HostEvent::GlContextLost => {
                     self.gl_lost = true;
+                    self.client_host.core.cgame.screen_initialized = false;
+                    self.client_host.services.white_shader = None;
                     if let Some(mut renderer) = self.client_host.services.renderer.take() {
                         renderer.shutdown();
                     }
@@ -4289,73 +4389,108 @@ impl<G: Gpu> EngineComposition<G> {
         self.settle_loopback(now_ms, &mut requests, second_pass_done, !second_pass_done);
         self.drain_harness(&mut requests);
         // Renderer frame settlement: begin, gamma values,
-        // present. Scene submission (cgame traps) is the
-        // guest-host remainder named in the module doc.
+        // present. When ClientHost::update_screen or a guest
+        // trap 17/28 already presented this step through
+        // GuestServices::screen_call, do not call begin_frame
+        // a second time (r_clear would wipe the frame); only
+        // overlay console notify and flush/capture if needed.
         if !self.gl_lost && self.client_host.services.renderer.is_some() {
-            {
+            if self.client_host.services.screen_presented && self.harness_scene.is_none() {
+                let drew_notify = self.draw_console_notify(now_ms);
+                let gamma = runtime::render::gamma_postprocess(
+                    self.render_config.gamma,
+                    self.render_config.intensity,
+                );
+                requests.push(HostRequest::Gamma {
+                    exponent: gamma.exponent,
+                    intensity: gamma.intensity,
+                    enabled: gamma.enabled,
+                });
                 let services = &mut self.client_host.services;
-                let renderer = services.renderer.as_mut().expect("checked");
-                renderer.begin_frame(&mut services.host);
-            }
-            // Menu draw leg: UI_REFRESH between begin and
-            // end frame, where CL_DrawScreen settles it in
-            // the product. Trap settlement draws through
-            // the composed renderer.
-            if let Some((name, scene_frame)) = self.harness_scene.clone() {
-                // Harness scene drawn instead of cgame/UI,
-                // the cl_harness.c contract. Frame-locked:
-                // scene time advances 50ms per step.
-                match self.client_host.services.host.read_named(&name) {
-                    Some(bytes) => {
-                        match self
-                            .client_host
-                            .services
-                            .draw_harness_scene(&bytes, scene_frame)
-                        {
-                            Ok(pieces) => {
-                                if scene_frame == 0 {
-                                    // cl_harness.c Com_Printf: the
-                                    // print refreshes notify each
-                                    // scene, which is what the
-                                    // cl_noprint negative judges.
-                                    self.console_print(&alloc::format!(
-                                        "HARNESS_SCENE {name} marks={pieces}\n"
-                                    ));
-                                    requests.push(HostRequest::Log {
-                                        text: alloc::format!("HARNESS_SCENE {name} marks={pieces}"),
-                                    });
-                                }
-                                self.harness_scene = Some((name, scene_frame + 1));
-                            }
-                            Err(e) => {
-                                requests.push(HostRequest::Log { text: e });
-                                self.harness_scene = None;
-                            }
-                        }
+                let needs_flush = drew_notify
+                    || services
+                        .renderer
+                        .as_ref()
+                        .is_some_and(|r| r.has_pending_screenshot());
+                if needs_flush {
+                    if matches!(services.host.requests.last(), Some(HostRequest::Present)) {
+                        services.host.requests.pop();
                     }
-                    None => {
-                        requests.push(HostRequest::Log {
-                            text: alloc::format!("harness_scene: no file '{name}'"),
-                        });
-                        self.harness_scene = None;
+                    if let Some(renderer) = services.renderer.as_mut() {
+                        renderer.end_frame(&mut services.host);
                     }
                 }
-            } else if self.ui_menu_active && self.demo_feed.is_none() && !self.loopback_connected {
-                let _ = self.call_ui(UiCall::Refresh { time_ms: now_ms });
-            }
-            self.draw_console_notify(now_ms);
-            let gamma = runtime::render::gamma_postprocess(
-                self.render_config.gamma,
-                self.render_config.intensity,
-            );
-            requests.push(HostRequest::Gamma {
-                exponent: gamma.exponent,
-                intensity: gamma.intensity,
-                enabled: gamma.enabled,
-            });
-            let services = &mut self.client_host.services;
-            if let Some(renderer) = services.renderer.as_mut() {
-                renderer.end_frame(&mut services.host);
+            } else {
+                {
+                    let services = &mut self.client_host.services;
+                    let renderer = services.renderer.as_mut().expect("checked");
+                    renderer.begin_frame(&mut services.host);
+                }
+                // Menu draw leg: UI_REFRESH between begin and
+                // end frame, where CL_DrawScreen settles it in
+                // the product. Trap settlement draws through
+                // the composed renderer.
+                if let Some((name, scene_frame)) = self.harness_scene.clone() {
+                    // Harness scene drawn instead of cgame/UI,
+                    // the cl_harness.c contract. Frame-locked:
+                    // scene time advances 50ms per step.
+                    match self.client_host.services.host.read_named(&name) {
+                        Some(bytes) => {
+                            match self
+                                .client_host
+                                .services
+                                .draw_harness_scene(&bytes, scene_frame)
+                            {
+                                Ok(pieces) => {
+                                    if scene_frame == 0 {
+                                        // cl_harness.c Com_Printf: the
+                                        // print refreshes notify each
+                                        // scene, which is what the
+                                        // cl_noprint negative judges.
+                                        self.console_print(&alloc::format!(
+                                            "HARNESS_SCENE {name} marks={pieces}\n"
+                                        ));
+                                        requests.push(HostRequest::Log {
+                                            text: alloc::format!(
+                                                "HARNESS_SCENE {name} marks={pieces}"
+                                            ),
+                                        });
+                                    }
+                                    self.harness_scene = Some((name, scene_frame + 1));
+                                }
+                                Err(e) => {
+                                    requests.push(HostRequest::Log { text: e });
+                                    self.harness_scene = None;
+                                }
+                            }
+                        }
+                        None => {
+                            requests.push(HostRequest::Log {
+                                text: alloc::format!("harness_scene: no file '{name}'"),
+                            });
+                            self.harness_scene = None;
+                        }
+                    }
+                } else if self.ui_menu_active
+                    && self.demo_feed.is_none()
+                    && !self.loopback_connected
+                {
+                    let _ = self.call_ui(UiCall::Refresh { time_ms: now_ms });
+                }
+                let _ = self.draw_console_notify(now_ms);
+                let gamma = runtime::render::gamma_postprocess(
+                    self.render_config.gamma,
+                    self.render_config.intensity,
+                );
+                requests.push(HostRequest::Gamma {
+                    exponent: gamma.exponent,
+                    intensity: gamma.intensity,
+                    enabled: gamma.enabled,
+                });
+                let services = &mut self.client_host.services;
+                if let Some(renderer) = services.renderer.as_mut() {
+                    renderer.end_frame(&mut services.host);
+                }
             }
         }
 
@@ -4441,7 +4576,10 @@ impl<G: Gpu> EngineComposition<G> {
         // mounts from the pk3 cache entries, the UI
         // snapshot shape, so game reads of files that
         // exist only inside a pack resolve.
-        let mut packs = CompositionHost::default();
+        let mut packs = CompositionHost {
+            base_game: self.config.assets.base_game.clone(),
+            ..CompositionHost::default()
+        };
         // Server packs mount under the same checksum feed
         // as the client mounts, or pure checksums differ
         // across the loopback seat.
@@ -4482,7 +4620,39 @@ impl<G: Gpu> EngineComposition<G> {
         Ok(count)
     }
 
+    /// Query `UI_IS_FULLSCREEN` from the loaded UI guest and mirror
+    /// the answer into `GuestServices` and `screen_facts`.
+    pub fn sync_ui_fullscreen(&mut self) {
+        let mut requests = Vec::new();
+        self.sync_ui_fullscreen_requests(&mut requests);
+        self.client_host.services.host.requests.extend(requests);
+    }
+
+    fn sync_ui_fullscreen_requests(&mut self, requests: &mut Vec<HostRequest>) {
+        let fs = if self.client_host.ui_loaded() {
+            self.call_ui_requests(UiCall::IsFullscreen, requests)
+                .map(|v| v != 0)
+                .unwrap_or(false)
+        } else {
+            false
+        };
+        self.client_host.services.ui_fullscreen = fs;
+        self.client_host.screen_facts.ui_fullscreen = fs;
+    }
+
+    /// Close any active UI menu (`UI_SET_ACTIVE_MENU`, `UIMENU_NONE`)
+    /// when leaving the menu for a demo or map load, matching
+    /// `CL_InitCGame` / `CL_MapLoading` so `UI_IS_FULLSCREEN` returns
+    /// false during loading and gameplay.
+    fn leave_ui_menu(&mut self, requests: &mut Vec<HostRequest>) {
+        if self.client_host.ui_loaded() {
+            let _ = self.call_ui_requests(UiCall::SetActiveMenu { menu: 0 }, requests);
+        }
+        self.sync_ui_fullscreen_requests(requests);
+    }
+
     fn init_cgame_requests(&mut self, requests: &mut Vec<HostRequest>) -> Result<usize, Fault> {
+        self.leave_ui_menu(requests);
         let image = self.client_host.services.host.read_named("vm/cgame.qvm");
         let step = self.client_host.init_cgame(image.as_deref())?;
         let count = step.effects.effects.len();
@@ -4570,6 +4740,11 @@ impl<G: Gpu> EngineComposition<G> {
         let outcome = self.client_host.call_ui_settled(call, &mut loader, frame);
         self.ui_snapshot = Some(snapshot);
         let (value, effects, ui_requests, cin_requests, _draws) = outcome;
+        if let Ok(ret) = value
+            && call == UiCall::IsFullscreen
+        {
+            self.client_host.services.ui_fullscreen = ret != 0;
+        }
         self.client_host
             .services
             .host
@@ -5568,24 +5743,58 @@ mod tests {
     }
 
     #[test]
-    fn asset_overlay_config_names_game_directory_and_packs() {
+    fn asset_overlay_config_includes_base_packs_sets_fs_game_and_is_pure_honest() {
         let overlay = AssetConfig::overlay("pushcube", &["pak0.pk3", "maps.pk3"]);
+        assert_eq!(overlay.base_game, "baseoa");
         assert_eq!(overlay.fs_game, "pushcube");
-        assert_eq!(
-            overlay.packs,
-            vec!["pushcube/pak0.pk3", "pushcube/maps.pk3"]
-        );
+        assert_eq!(overlay.mod_dir(), "pushcube");
+        let mut expected_overlay_packs: Vec<String> =
+            BASEOA_PAKS.iter().map(|p| String::from(*p)).collect();
+        expected_overlay_packs.push(String::from("pushcube/pak0.pk3"));
+        expected_overlay_packs.push(String::from("pushcube/maps.pk3"));
+        assert_eq!(overlay.packs, expected_overlay_packs);
+
         let default = AssetConfig::default();
+        assert_eq!(default.base_game, "baseoa");
         assert_eq!(default.fs_game, "baseoa");
+        assert_eq!(default.mod_dir(), "");
         assert_eq!(default.packs.len(), BASEOA_PAKS.len());
-        // A configured composition requests its overlay
-        // packs, not the baseoa set.
+
+        // An overlay composition requests baseoa packs first, then overlay packs,
+        // sets fs_game and fs_basegame cvars (without touching com_gamename),
+        // reflects them in pak_facts, and keeps sv_pure honest (true by default).
         let config = CompositionConfig {
             assets: overlay,
             modules: Some(crate::modules::qvm_module_spec()),
         };
         let mut engine = EngineComposition::with_config(StubGpu::default, config);
         assert!(engine.construct_modules().is_some());
+        assert_eq!(
+            engine.client_host.services.cvars.string(b"fs_game"),
+            b"pushcube"
+        );
+        assert_eq!(
+            engine.client_host.services.cvars.string(b"fs_basegame"),
+            b"baseoa"
+        );
+        assert_eq!(engine.active_game_dir(), "pushcube");
+        let facts = engine.pak_facts();
+        assert_eq!(facts.base_dir, b"baseoa");
+        assert_eq!(facts.current_game_dir, b"pushcube");
+        assert!(
+            engine.lifecycle_facts(0, false).pure,
+            "sv_pure must stay true by default even with overlay/modules"
+        );
+        engine
+            .harness
+            .borrow_mut()
+            .cvars
+            .insert(String::from("sv_pure"), String::from("0"));
+        assert!(
+            !engine.lifecycle_facts(0, false).pure,
+            "sv_pure turns off only when explicitly set to 0"
+        );
+
         let (_, requests) = engine.step(&FrameInput::default());
         let fetched: Vec<String> = requests
             .iter()
@@ -5596,6 +5805,166 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(fetched, vec!["pushcube/pak0.pk3", "pushcube/maps.pk3"]);
+        assert_eq!(fetched, expected_overlay_packs);
+    }
+
+    #[test]
+    fn standalone_asset_config_and_pak_checksums_do_not_hardcode_baseoa() {
+        let standalone = AssetConfig::standalone("mygame", &["pak0.pk3"]);
+        assert_eq!(standalone.base_game, "mygame");
+        assert_eq!(standalone.fs_game, "mygame");
+        assert_eq!(standalone.mod_dir(), "");
+        assert_eq!(standalone.packs, vec!["mygame/pak0.pk3"]);
+
+        let config = CompositionConfig {
+            assets: standalone,
+            modules: None,
+        };
+        let mut engine = EngineComposition::with_config(StubGpu::default, config);
+        assert_eq!(
+            engine.client_host.services.cvars.string(b"fs_basegame"),
+            b"mygame"
+        );
+        assert_eq!(engine.client_host.services.cvars.string(b"fs_game"), b"");
+        assert_eq!(engine.active_game_dir(), "mygame");
+
+        let base_pack = stored_pack("maps/test.bsp", b"base");
+        let mod_pack = stored_pack("textures/x.tga", b"mod");
+        let host = &mut engine.client_host.services.host;
+        assert!(
+            host.mount_pack_bytes("mygame/pak0.pk3", &base_pack)
+                .is_some()
+        );
+        assert!(host.mount_pack_bytes("addon/pak1.pk3", &mod_pack).is_some());
+
+        // pak_checksums uses base_game ("mygame"), NOT hardcoded "baseoa":
+        // unreferenced mygame/pak0 is NOT needed, while addon/pak1 IS needed.
+        let checksums = host.pak_checksums();
+        let needed_names = String::from_utf8_lossy(&checksums.referenced_names);
+        assert!(
+            !needed_names.contains("mygame/pak0"),
+            "base_game pack should not appear as unreferenced non-base: {needed_names}"
+        );
+        assert!(
+            needed_names.contains("addon/pak1"),
+            "non-base overlay pack must appear in needed_names: {needed_names}"
+        );
+        let facts = engine.pak_facts();
+        assert_eq!(facts.base_dir, b"mygame");
+        assert_eq!(facts.current_game_dir, b"mygame");
+
+        let (_, requests) = engine.step(&FrameInput::default());
+        let fetched: Vec<String> = requests
+            .iter()
+            .filter_map(|request| match request {
+                HostRequest::Storage(storage) if storage.kind == StorageKind::Fetch => {
+                    Some(storage.path.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fetched, vec!["mygame/pak0.pk3"]);
+    }
+
+    #[test]
+    fn guest_services_screen_leg_presents_on_ui_updatescreen_and_tracks_fullscreen() {
+        use runtime::client_host::{UiGuest, UiTrapSink};
+        use runtime::server_host::{GuestBytes, Trap};
+
+        struct ScreenUi {
+            guest: GuestBytes,
+            fullscreen: bool,
+            refreshes: usize,
+        }
+        impl UiGuest for ScreenUi {
+            fn call(&mut self, sink: &mut dyn UiTrapSink, call: UiCall) -> Result<i32, Fault> {
+                match call {
+                    UiCall::IsFullscreen => Ok(i32::from(self.fullscreen)),
+                    UiCall::SetActiveMenu { menu } => {
+                        self.fullscreen = menu != 0;
+                        Ok(0)
+                    }
+                    UiCall::KeyEvent { .. } => {
+                        let mut step = sink.dispatch(&Trap::new(28, &[]), &mut self.guest)?;
+                        loop {
+                            match step {
+                                runtime::client_host::UiTrapStep::Done(v) => return Ok(v),
+                                runtime::client_host::UiTrapStep::Nested(nested) => {
+                                    let ans = self.call(sink, nested);
+                                    step = sink.nested_done(nested, ans, &mut self.guest)?;
+                                }
+                            }
+                        }
+                    }
+                    UiCall::Refresh { .. } => {
+                        self.refreshes += 1;
+                        Ok(0)
+                    }
+                    _ => Ok(0),
+                }
+            }
+        }
+
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        // Open renderer via GlContextCreated (sets screen_initialized).
+        let init = FrameInput {
+            now_ms: 0,
+            events: alloc::vec![gl_event()],
+            ..FrameInput::default()
+        };
+        let _ = engine.step(&init);
+        assert!(engine.client_host.core.cgame.screen_initialized);
+        assert!(engine.client_host.services.renderer.is_some());
+
+        engine.client_host.set_ui_guest(Box::new(ScreenUi {
+            guest: GuestBytes::new(4096),
+            fullscreen: true,
+            refreshes: 0,
+        }));
+        engine.client_host.core.state = runtime::client::SessionState::Connecting;
+        engine.client_host.core.input.catcher = runtime::client::KEYCATCH_UI;
+
+        // Sync fullscreen: GuestServices::ui_is_fullscreen reflects UI guest.
+        engine.sync_ui_fullscreen();
+        assert!(engine.client_host.services.ui_fullscreen);
+        assert!(
+            runtime::client_host::RetainedServices::ui_is_fullscreen(
+                &mut engine.client_host.services
+            ),
+            "GuestServices::ui_is_fullscreen must report real UI fullscreen state"
+        );
+
+        // Clear accumulated boot requests, then drive trap 28 directly.
+        engine.client_host.services.host.requests.clear();
+        let before_presents = engine.client_host.services.screen_presents;
+        engine
+            .call_ui(UiCall::KeyEvent {
+                key: 27,
+                down: true,
+            })
+            .unwrap();
+        assert_eq!(
+            engine.client_host.services.screen_presents,
+            before_presents + 1,
+            "trap 28 UI_UPDATESCREEN must invoke renderer end_frame, not a no-op"
+        );
+        assert!(
+            engine
+                .client_host
+                .services
+                .host
+                .requests
+                .iter()
+                .any(|r| matches!(r, HostRequest::Present)),
+            "trap 28 UI_UPDATESCREEN must emit HostRequest::Present"
+        );
+
+        // Leaving menu sets UIMENU_NONE -> ui_is_fullscreen flips to false.
+        let mut reqs = Vec::new();
+        engine.leave_ui_menu(&mut reqs);
+        assert!(!engine.client_host.services.ui_fullscreen);
+        assert!(!runtime::client_host::RetainedServices::ui_is_fullscreen(
+            &mut engine.client_host.services
+        ));
     }
 }

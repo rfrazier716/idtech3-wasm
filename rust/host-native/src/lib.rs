@@ -683,6 +683,16 @@ mod tests {
             fn avi_frame(&mut self, _a: FrameArgs) -> Step {
                 Step::Done
             }
+            fn screen_call(
+                &mut self,
+                _call: runtime::client::ScreenCall,
+                _args: FrameArgs,
+            ) -> Step {
+                Step::Done
+            }
+            fn ui_is_fullscreen(&mut self) -> bool {
+                false
+            }
         }
         impl InputService for Fake {
             fn poll(&mut self, _c: &mut ClientCore) -> Step {

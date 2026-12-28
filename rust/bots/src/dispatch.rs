@@ -620,20 +620,93 @@ impl BotDispatch {
     }
 }
 
+/// Host plus guest-memory access for one botlib trap, so world
+/// queries (`BotHost`) and guest struct marshaling share the
+/// same backing guest slice without aliasing `&mut [u8]` borrows.
+pub trait BotTrapMemory: BotHost {
+    fn guest_data(&mut self) -> &mut [u8];
+}
+
+struct SplitTrapMemory<'a> {
+    host: &'a mut dyn BotHost,
+    guest: &'a mut [u8],
+}
+
+impl script::FileLoader for SplitTrapMemory<'_> {
+    fn load(&mut self, filename: &str) -> Option<Vec<u8>> {
+        self.host.load(filename)
+    }
+}
+
+impl BotHost for SplitTrapMemory<'_> {
+    fn trace(
+        &mut self,
+        start: Vec3,
+        mins: Option<Vec3>,
+        maxs: Option<Vec3>,
+        end: Vec3,
+        pass_entity: i32,
+        content_mask: i32,
+    ) -> crate::instance::HostTrace {
+        self.host
+            .trace(start, mins, maxs, end, pass_entity, content_mask)
+    }
+    fn entity_trace(
+        &mut self,
+        start: Vec3,
+        mins: Option<Vec3>,
+        maxs: Option<Vec3>,
+        end: Vec3,
+        entity: i32,
+        content_mask: i32,
+    ) -> crate::instance::HostTrace {
+        self.host
+            .entity_trace(start, mins, maxs, end, entity, content_mask)
+    }
+    fn point_contents(&mut self, point: Vec3) -> i32 {
+        self.host.point_contents(point)
+    }
+    fn in_pvs(&mut self, p1: Vec3, p2: Vec3) -> bool {
+        self.host.in_pvs(p1, p2)
+    }
+    fn bsp_entity_data(&mut self) -> Vec<u8> {
+        self.host.bsp_entity_data()
+    }
+    fn model_bounds(&mut self, model: i32, angles: Vec3) -> (Vec3, Vec3, Vec3) {
+        self.host.model_bounds(model, angles)
+    }
+    fn client_command(&mut self, client: i32, command: &str) {
+        self.host.client_command(client, command)
+    }
+}
+
+impl BotTrapMemory for SplitTrapMemory<'_> {
+    fn guest_data(&mut self) -> &mut [u8] {
+        self.guest
+    }
+}
+
+fn guest_view(data: &mut [u8]) -> Guest<'_> {
+    Guest {
+        mask: data.len().saturating_sub(1),
+        data,
+    }
+}
+
 /// Host wrapper capturing client commands the Rust instance
 /// emits during one trap, in order.
-struct CommandCapture<'h> {
-    inner: &'h mut dyn BotHost,
+struct CommandCapture<'h, H: ?Sized> {
+    inner: &'h mut H,
     commands: Vec<(i32, String)>,
 }
 
-impl script::FileLoader for CommandCapture<'_> {
+impl<H: script::FileLoader + ?Sized> script::FileLoader for CommandCapture<'_, H> {
     fn load(&mut self, filename: &str) -> Option<Vec<u8>> {
         self.inner.load(filename)
     }
 }
 
-impl BotHost for CommandCapture<'_> {
+impl<H: BotHost + ?Sized> BotHost for CommandCapture<'_, H> {
     fn trace(
         &mut self,
         start: Vec3,
@@ -675,6 +748,12 @@ impl BotHost for CommandCapture<'_> {
     }
 }
 
+impl<H: BotTrapMemory + ?Sized> BotTrapMemory for CommandCapture<'_, H> {
+    fn guest_data(&mut self) -> &mut [u8] {
+        self.inner.guest_data()
+    }
+}
+
 impl BotDispatch {
     fn any_rust(&self) -> bool {
         self.assignment.iter().any(|&rust| rust)
@@ -690,13 +769,30 @@ impl BotDispatch {
         self.assignment.len() >= 64 && self.assignment.iter().all(|&rust| rust)
     }
 
-    /// Serve one botlib trap. `args[0]` is the trap number.
+    /// Serve one botlib trap with disjoint host and guest memory.
+    /// `args[0]` is the trap number.
     pub fn trap(
         &mut self,
         host: &mut dyn BotHost,
         c: &mut dyn CBackend,
         args: &[i32; 16],
         guest_data: &mut [u8],
+    ) -> Result<DispatchAnswer, DispatchError> {
+        let mut memory = SplitTrapMemory {
+            host,
+            guest: guest_data,
+        };
+        self.trap_with_memory(&mut memory, c, args)
+    }
+
+    /// Serve one botlib trap where the host itself owns the
+    /// guest memory slice (so world traces and struct marshaling
+    /// borrow guest memory sequentially without aliasing).
+    pub fn trap_with_memory(
+        &mut self,
+        host: &mut dyn BotTrapMemory,
+        c: &mut dyn CBackend,
+        args: &[i32; 16],
     ) -> Result<DispatchAnswer, DispatchError> {
         let trap = args[0];
         // All-C assignment: pure C passthrough, lifecycle fan-out
@@ -706,16 +802,14 @@ impl BotDispatch {
                 200 => self.setup(host, c),
                 201 => self.shutdown(c),
                 206 => {
-                    let guest = Guest {
-                        mask: guest_data.len().saturating_sub(1),
-                        data: guest_data,
-                    };
-                    let name = guest.string(args[1]).unwrap_or_default();
+                    let name = guest_view(host.guest_data())
+                        .string(args[1])
+                        .unwrap_or_default();
                     self.load_map(host, c, &name)
                 }
                 _ => {
                     self.stats.c_served += 1;
-                    c.trap(args, guest_data)
+                    c.trap(args, host.guest_data())
                 }
             });
         }
@@ -723,26 +817,22 @@ impl BotDispatch {
             Coverage::Uncovered => Err(DispatchError::Uncovered { trap }),
             Coverage::PcParser => {
                 self.stats.pc_served += 1;
-                Ok(c.trap(args, guest_data))
+                Ok(c.trap(args, host.guest_data()))
             }
-            Coverage::Character => self.load_character_trap(host, c, args, guest_data),
-            Coverage::World => self.world_trap(host, c, args, guest_data),
-            Coverage::PerSlot => self.per_slot_trap(host, c, args, guest_data),
+            Coverage::Character => self.load_character_trap(host, c, args),
+            Coverage::World => self.world_trap(host, c, args),
+            Coverage::PerSlot => self.per_slot_trap(host, c, args),
         }
     }
 
     fn load_character_trap(
         &mut self,
-        host: &mut dyn BotHost,
+        host: &mut dyn BotTrapMemory,
         c: &mut dyn CBackend,
         args: &[i32; 16],
-        guest_data: &mut [u8],
     ) -> Result<DispatchAnswer, DispatchError> {
         let (filename, skill) = {
-            let guest = Guest {
-                mask: guest_data.len().saturating_sub(1),
-                data: guest_data,
-            };
+            let guest = guest_view(host.guest_data());
             (guest.string(args[1]).unwrap_or_default(), f32_word(args[2]))
         };
         // Fan out: owner is not known until goal allocation.
@@ -750,7 +840,7 @@ impl BotDispatch {
         let c_answer = if self.all_rust() {
             DispatchAnswer::default()
         } else {
-            c.trap(args, guest_data)
+            c.trap(args, host.guest_data())
         };
         let rust_handle = self.rust.load_character(host, &filename, skill);
         self.stats.character_loads += 1;
@@ -778,10 +868,9 @@ impl BotDispatch {
     /// answer and guest writes stand when Rust slots exist.
     fn world_trap(
         &mut self,
-        host: &mut dyn BotHost,
+        host: &mut dyn BotTrapMemory,
         c: &mut dyn CBackend,
         args: &[i32; 16],
-        guest_data: &mut [u8],
     ) -> Result<DispatchAnswer, DispatchError> {
         let trap = args[0];
         // Lifecycle traps have dedicated entry points.
@@ -789,13 +878,7 @@ impl BotDispatch {
             200 => return Ok(self.setup(host, c)),
             201 => return Ok(self.shutdown(c)),
             206 => {
-                let name = {
-                    let guest = Guest {
-                        mask: guest_data.len().saturating_sub(1),
-                        data: guest_data,
-                    };
-                    guest.string(args[1])
-                };
+                let name = guest_view(host.guest_data()).string(args[1]);
                 return Ok(match name {
                     Some(name) => self.load_map(host, c, &name),
                     None => {
@@ -803,7 +886,7 @@ impl BotDispatch {
                         let answer = if self.all_rust() {
                             DispatchAnswer::default()
                         } else {
-                            c.trap(args, guest_data)
+                            c.trap(args, host.guest_data())
                         };
                         self.rust.load_map(host, None);
                         answer
@@ -815,13 +898,13 @@ impl BotDispatch {
         let c_answer = if self.all_rust() {
             DispatchAnswer::default()
         } else {
-            c.trap(args, guest_data)
+            c.trap(args, host.guest_data())
         };
         let mut capture = CommandCapture {
             inner: host,
             commands: Vec::new(),
         };
-        let value = self.rust_world_trap(&mut capture, args, guest_data)?;
+        let value = self.rust_world_trap(&mut capture, args)?;
         self.stats.world_fanout += 1;
         let mut commands = c_answer.client_commands;
         commands.extend(capture.commands);
@@ -833,15 +916,124 @@ impl BotDispatch {
 
     fn rust_world_trap(
         &mut self,
-        host: &mut dyn BotHost,
+        host: &mut dyn BotTrapMemory,
         args: &[i32; 16],
-        guest_data: &mut [u8],
     ) -> Result<i32, DispatchError> {
         let trap = args[0];
-        let mut guest = Guest {
-            mask: guest_data.len().saturating_sub(1),
-            data: guest_data,
-        };
+        // Arms that query `host` read inputs before the host call
+        // and write outputs after, so guest memory is never
+        // borrowed across a host world query.
+        match trap {
+            207 => {
+                let state = {
+                    let guest = guest_view(host.guest_data());
+                    guest.offset(args[2]).map(|at| EntityState {
+                        ty: guest.read_i32(at),
+                        flags: guest.read_i32(at + 4),
+                        origin: guest.vec3_at(at + 8),
+                        angles: guest.vec3_at(at + 20),
+                        old_origin: guest.vec3_at(at + 32),
+                        mins: guest.vec3_at(at + 44),
+                        maxs: guest.vec3_at(at + 56),
+                        groundent: guest.read_i32(at + 68),
+                        solid: guest.read_i32(at + 72),
+                        modelindex: guest.read_i32(at + 76),
+                        modelindex2: guest.read_i32(at + 80),
+                        frame: guest.read_i32(at + 84),
+                        event: guest.read_i32(at + 88),
+                        event_parm: guest.read_i32(at + 92),
+                        powerups: guest.read_i32(at + 96),
+                        weapon: guest.read_i32(at + 100),
+                        legs_anim: guest.read_i32(at + 104),
+                        torso_anim: guest.read_i32(at + 108),
+                    })
+                };
+                return Ok(self.rust.update_entity(host, args[1], state.as_ref()));
+            }
+            309 => {
+                let point = guest_view(host.guest_data()).vec3(args[1]);
+                return Ok(self.rust.aas_point_contents(host, point));
+            }
+            317 => {
+                let origin = guest_view(host.guest_data()).vec3(args[1]);
+                return Ok(i32::from(self.rust.aas_swimming(host, origin)));
+            }
+            318 => {
+                let params = {
+                    let guest = guest_view(host.guest_data());
+                    PredictParams {
+                        entnum: args[2],
+                        origin: guest.vec3(args[3]),
+                        presencetype: args[4],
+                        onground: args[5] != 0,
+                        velocity: guest.vec3(args[6]),
+                        cmdmove: guest.vec3(args[7]),
+                        cmdframes: args[8],
+                        maxframes: args[9],
+                        frametime: f32_word(args[10]),
+                        stopevent: args[11],
+                        stopareanum: args[12],
+                        // args[13] is visualize (debug lines only).
+                    }
+                };
+                return Ok(match self.rust.aas_predict_client_movement(host, &params) {
+                    Some(movement) => {
+                        let mut guest = guest_view(host.guest_data());
+                        if let Some(at) = guest.offset(args[1]) {
+                            guest.write_vec3_at(at, movement.endpos);
+                            guest.write_i32(at + 12, movement.endarea);
+                            guest.write_vec3_at(at + 16, movement.velocity);
+                            // aas_trace_t at +28.
+                            guest.write_i32(at + 28, i32::from(movement.trace.startsolid));
+                            guest.write_f32(at + 32, movement.trace.fraction);
+                            guest.write_vec3_at(at + 36, movement.trace.endpos);
+                            guest.write_i32(at + 48, movement.trace.ent);
+                            guest.write_i32(at + 52, movement.trace.lastarea);
+                            guest.write_i32(at + 56, movement.trace.area);
+                            guest.write_i32(at + 60, movement.trace.planenum);
+                            guest.write_i32(at + 64, movement.presencetype);
+                            guest.write_i32(at + 68, movement.stopevent);
+                            guest.write_i32(at + 72, movement.endcontents);
+                            guest.write_f32(at + 76, movement.time);
+                            guest.write_i32(at + 80, movement.frames);
+                        }
+                        1
+                    }
+                    None => 0,
+                });
+            }
+            541 => {
+                self.rust.init_level_items(host);
+                return Ok(0);
+            }
+            542 => {
+                self.rust.update_entity_items(host);
+                return Ok(0);
+            }
+            572 => {
+                let (origin, goal) = {
+                    let guest = guest_view(host.guest_data());
+                    (guest.vec3(args[1]), guest.goal(args[3]))
+                };
+                return Ok(
+                    match self.rust.predict_visible_position(
+                        host,
+                        origin,
+                        args[2],
+                        goal.as_ref(),
+                        args[4],
+                    ) {
+                        Some(target) => {
+                            guest_view(host.guest_data()).write_vec3(args[5], target);
+                            1
+                        }
+                        None => 0,
+                    },
+                );
+            }
+            _ => {}
+        }
+        let mut guest = guest_view(host.guest_data());
         let value = match trap {
             202 => {
                 let name = guest.string(args[1]).unwrap_or_default();
@@ -855,29 +1047,6 @@ impl BotDispatch {
                 0
             }
             205 => self.rust.start_frame(f32_word(args[1])),
-            207 => {
-                let state = guest.offset(args[2]).map(|at| EntityState {
-                    ty: guest.read_i32(at),
-                    flags: guest.read_i32(at + 4),
-                    origin: guest.vec3_at(at + 8),
-                    angles: guest.vec3_at(at + 20),
-                    old_origin: guest.vec3_at(at + 32),
-                    mins: guest.vec3_at(at + 44),
-                    maxs: guest.vec3_at(at + 56),
-                    groundent: guest.read_i32(at + 68),
-                    solid: guest.read_i32(at + 72),
-                    modelindex: guest.read_i32(at + 76),
-                    modelindex2: guest.read_i32(at + 80),
-                    frame: guest.read_i32(at + 84),
-                    event: guest.read_i32(at + 88),
-                    event_parm: guest.read_i32(at + 92),
-                    powerups: guest.read_i32(at + 96),
-                    weapon: guest.read_i32(at + 100),
-                    legs_anim: guest.read_i32(at + 104),
-                    torso_anim: guest.read_i32(at + 108),
-                });
-                self.rust.update_entity(host, args[1], state.as_ref())
-            }
             208 => self.rust.test(),
             300 => i32::from(self.rust.aas_enable_routing_area(args[1], args[2] != 0)),
             301 => {
@@ -935,10 +1104,6 @@ impl BotDispatch {
                     }
                 }
                 areas.len() as i32
-            }
-            309 => {
-                let point = guest.vec3(args[1]);
-                self.rust.aas_point_contents(host, point)
             }
             310 => self.rust.aas_next_bsp_entity(args[1]),
             311 => {
@@ -1007,50 +1172,6 @@ impl BotDispatch {
                 let origin = guest.offset(args[2]).map(|_| guest.vec3(args[2]));
                 self.rust
                     .aas_area_travel_time_to_goal_area(args[1], origin, args[3], args[4])
-            }
-            317 => {
-                let origin = guest.vec3(args[1]);
-                i32::from(self.rust.aas_swimming(host, origin))
-            }
-            318 => {
-                let params = PredictParams {
-                    entnum: args[2],
-                    origin: guest.vec3(args[3]),
-                    presencetype: args[4],
-                    onground: args[5] != 0,
-                    velocity: guest.vec3(args[6]),
-                    cmdmove: guest.vec3(args[7]),
-                    cmdframes: args[8],
-                    maxframes: args[9],
-                    frametime: f32_word(args[10]),
-                    stopevent: args[11],
-                    stopareanum: args[12],
-                    // args[13] is visualize (debug lines only).
-                };
-                match self.rust.aas_predict_client_movement(host, &params) {
-                    Some(movement) => {
-                        if let Some(at) = guest.offset(args[1]) {
-                            guest.write_vec3_at(at, movement.endpos);
-                            guest.write_i32(at + 12, movement.endarea);
-                            guest.write_vec3_at(at + 16, movement.velocity);
-                            // aas_trace_t at +28.
-                            guest.write_i32(at + 28, i32::from(movement.trace.startsolid));
-                            guest.write_f32(at + 32, movement.trace.fraction);
-                            guest.write_vec3_at(at + 36, movement.trace.endpos);
-                            guest.write_i32(at + 48, movement.trace.ent);
-                            guest.write_i32(at + 52, movement.trace.lastarea);
-                            guest.write_i32(at + 56, movement.trace.area);
-                            guest.write_i32(at + 60, movement.trace.planenum);
-                            guest.write_i32(at + 64, movement.presencetype);
-                            guest.write_i32(at + 68, movement.stopevent);
-                            guest.write_i32(at + 72, movement.endcontents);
-                            guest.write_f32(at + 76, movement.time);
-                            guest.write_i32(at + 80, movement.frames);
-                        }
-                        1
-                    }
-                    None => 0,
-                }
             }
             517 => {
                 let haystack = guest.string(args[1]).unwrap_or_default();
@@ -1128,14 +1249,6 @@ impl BotDispatch {
                     None => -1,
                 }
             }
-            541 => {
-                self.rust.init_level_items(host);
-                0
-            }
-            542 => {
-                self.rust.update_entity_items(host);
-                0
-            }
             564 => {
                 let ranks: Vec<f32> = guest
                     .offset(args[2])
@@ -1177,23 +1290,6 @@ impl BotDispatch {
                 match self.rust.get_map_location_goal(&name) {
                     Some(goal) => {
                         guest.write_goal(args[2], &goal);
-                        1
-                    }
-                    None => 0,
-                }
-            }
-            572 => {
-                let origin = guest.vec3(args[1]);
-                let goal = guest.goal(args[3]);
-                match self.rust.predict_visible_position(
-                    host,
-                    origin,
-                    args[2],
-                    goal.as_ref(),
-                    args[4],
-                ) {
-                    Some(target) => {
-                        guest.write_vec3(args[5], target);
                         1
                     }
                     None => 0,
@@ -1322,10 +1418,9 @@ impl BotDispatch {
 
     fn per_slot_trap(
         &mut self,
-        host: &mut dyn BotHost,
+        host: &mut dyn BotTrapMemory,
         c: &mut dyn CBackend,
         args: &[i32; 16],
-        guest_data: &mut [u8],
     ) -> Result<DispatchAnswer, DispatchError> {
         let trap = args[0];
         match trap {
@@ -1337,21 +1432,21 @@ impl BotDispatch {
                         inner: host,
                         commands: Vec::new(),
                     };
-                    let value = self.rust_ea_trap(&mut capture, args, guest_data);
+                    let value = self.rust_ea_trap(&mut capture, args);
                     Ok(DispatchAnswer {
                         value,
                         client_commands: capture.commands,
                     })
                 } else {
                     self.stats.c_served += 1;
-                    Ok(c.trap(args, guest_data))
+                    Ok(c.trap(args, host.guest_data()))
                 }
             }
             // Character handle traps.
-            501..=506 => self.character_trap(host, c, args, guest_data),
+            501..=506 => self.character_trap(host, c, args),
             // Chat handle traps + alloc.
-            507 => Ok(self.alloc_trap(c, args, guest_data, HandleKind::Chat)),
-            508..=516 | 522..=524 => self.handle_trap(host, c, args, guest_data, HandleKind::Chat),
+            507 => Ok(self.alloc_trap(c, args, host.guest_data(), HandleKind::Chat)),
+            508..=516 | 522..=524 => self.handle_trap(host, c, args, HandleKind::Chat),
             // Goal handle traps + alloc.
             525..=531 | 533..=536 | 540 | 543..=547 | 565 | 566 | 571 | 573 => {
                 if trap == 546 {
@@ -1362,9 +1457,9 @@ impl BotDispatch {
                         let owner = self.setup_owner();
                         self.characters.bind(character, owner);
                     }
-                    return Ok(self.alloc_trap(c, args, guest_data, HandleKind::Goal));
+                    return Ok(self.alloc_trap(c, args, host.guest_data(), HandleKind::Goal));
                 }
-                self.handle_trap(host, c, args, guest_data, HandleKind::Goal)
+                self.handle_trap(host, c, args, HandleKind::Goal)
             }
             538 => {
                 // Item goal in vis: viewer client routes.
@@ -1374,22 +1469,22 @@ impl BotDispatch {
                         inner: host,
                         commands: Vec::new(),
                     };
-                    let value = self.rust_handle_trap(&mut capture, args, guest_data, 0)?;
+                    let value = self.rust_handle_trap(&mut capture, args, 0)?;
                     Ok(DispatchAnswer {
                         value,
                         client_commands: capture.commands,
                     })
                 } else {
                     self.stats.c_served += 1;
-                    Ok(c.trap(args, guest_data))
+                    Ok(c.trap(args, host.guest_data()))
                 }
             }
             // Move handle traps + alloc.
             548..=552 | 554..=557 | 574 => {
                 if trap == 555 {
-                    return Ok(self.alloc_trap(c, args, guest_data, HandleKind::Move));
+                    return Ok(self.alloc_trap(c, args, host.guest_data(), HandleKind::Move));
                 }
-                self.handle_trap(host, c, args, guest_data, HandleKind::Move)
+                self.handle_trap(host, c, args, HandleKind::Move)
             }
             553 => {
                 // Reachability area: client routes.
@@ -1399,24 +1494,24 @@ impl BotDispatch {
                         inner: host,
                         commands: Vec::new(),
                     };
-                    let value = self.rust_handle_trap(&mut capture, args, guest_data, 0)?;
+                    let value = self.rust_handle_trap(&mut capture, args, 0)?;
                     Ok(DispatchAnswer {
                         value,
                         client_commands: capture.commands,
                     })
                 } else {
                     self.stats.c_served += 1;
-                    Ok(c.trap(args, guest_data))
+                    Ok(c.trap(args, host.guest_data()))
                 }
             }
             // Weapon handle traps + alloc.
             558..=563 => {
                 if trap == 561 {
-                    return Ok(self.alloc_trap(c, args, guest_data, HandleKind::Weapon));
+                    return Ok(self.alloc_trap(c, args, host.guest_data(), HandleKind::Weapon));
                 }
-                self.handle_trap(host, c, args, guest_data, HandleKind::Weapon)
+                self.handle_trap(host, c, args, HandleKind::Weapon)
             }
-            569 | 570 => self.handle_trap(host, c, args, guest_data, HandleKind::Chat),
+            569 | 570 => self.handle_trap(host, c, args, HandleKind::Chat),
             _ => Err(DispatchError::Uncovered { trap }),
         }
     }
@@ -1482,10 +1577,9 @@ impl BotDispatch {
 
     fn handle_trap(
         &mut self,
-        host: &mut dyn BotHost,
+        host: &mut dyn BotTrapMemory,
         c: &mut dyn CBackend,
         args: &[i32; 16],
-        guest_data: &mut [u8],
         kind: HandleKind,
     ) -> Result<DispatchAnswer, DispatchError> {
         let trap = args[0];
@@ -1512,7 +1606,7 @@ impl BotDispatch {
                 return Ok(self.c_with_handles(
                     c,
                     args,
-                    guest_data,
+                    host.guest_data(),
                     &[
                         (1, entries[0].handle),
                         (2, entries[1].handle),
@@ -1535,16 +1629,19 @@ impl BotDispatch {
                 handle: guest_handle,
             })?;
         match entry.owner {
-            Owner::C => {
-                Ok(self.c_with_handles(c, args, guest_data, &[(handle_index, entry.handle)]))
-            }
+            Owner::C => Ok(self.c_with_handles(
+                c,
+                args,
+                host.guest_data(),
+                &[(handle_index, entry.handle)],
+            )),
             Owner::Rust => {
                 self.stats.rust_served += 1;
                 let mut capture = CommandCapture {
                     inner: host,
                     commands: Vec::new(),
                 };
-                let value = self.rust_handle_trap(&mut capture, args, guest_data, entry.handle)?;
+                let value = self.rust_handle_trap(&mut capture, args, entry.handle)?;
                 // Free traps retire the guest handle.
                 if matches!(trap, 508 | 547 | 556 | 562) {
                     self.table_mut(kind).free(guest_handle);
@@ -1559,10 +1656,9 @@ impl BotDispatch {
 
     fn character_trap(
         &mut self,
-        host: &mut dyn BotHost,
+        host: &mut dyn BotTrapMemory,
         c: &mut dyn CBackend,
         args: &[i32; 16],
-        guest_data: &mut [u8],
     ) -> Result<DispatchAnswer, DispatchError> {
         let trap = args[0];
         let guest_handle = args[1];
@@ -1579,13 +1675,13 @@ impl BotDispatch {
             let answer = if self.all_rust() {
                 DispatchAnswer::default()
             } else {
-                self.c_with_handles(c, args, guest_data, &[(1, entry.c_handle)])
+                self.c_with_handles(c, args, host.guest_data(), &[(1, entry.c_handle)])
             };
             self.characters.free(guest_handle);
             return Ok(answer);
         }
         if entry.bound && entry.owner == Owner::C {
-            return Ok(self.c_with_handles(c, args, guest_data, &[(1, entry.handle)]));
+            return Ok(self.c_with_handles(c, args, host.guest_data(), &[(1, entry.handle)]));
         }
         // Rust-owned, or unbound (both copies identical; answer
         // from Rust and count as fan-out until binding).
@@ -1594,11 +1690,7 @@ impl BotDispatch {
         } else {
             self.stats.world_fanout += 1;
         }
-        let _ = host;
-        let mut guest = Guest {
-            mask: guest_data.len().saturating_sub(1),
-            data: guest_data,
-        };
+        let mut guest = guest_view(host.guest_data());
         let handle = entry.handle;
         let value = match trap {
             502 => word_f32(self.rust.characteristic_float(handle, args[2])),
@@ -1629,28 +1721,25 @@ impl BotDispatch {
         })
     }
 
-    fn rust_ea_trap(
-        &mut self,
-        host: &mut dyn BotHost,
-        args: &[i32; 16],
-        guest_data: &mut [u8],
-    ) -> i32 {
+    fn rust_ea_trap(&mut self, host: &mut dyn BotTrapMemory, args: &[i32; 16]) -> i32 {
         let client = args[1];
-        let mut guest = Guest {
-            mask: guest_data.len().saturating_sub(1),
-            data: guest_data,
-        };
         match args[0] {
             400 => {
-                let text = guest.string(args[2]).unwrap_or_default();
+                let text = guest_view(host.guest_data())
+                    .string(args[2])
+                    .unwrap_or_default();
                 self.rust.ea_say(host, client, &text);
             }
             401 => {
-                let text = guest.string(args[2]).unwrap_or_default();
+                let text = guest_view(host.guest_data())
+                    .string(args[2])
+                    .unwrap_or_default();
                 self.rust.ea_say_team(host, client, &text);
             }
             402 => {
-                let text = guest.string(args[2]).unwrap_or_default();
+                let text = guest_view(host.guest_data())
+                    .string(args[2])
+                    .unwrap_or_default();
                 self.rust.ea_command(host, client, &text);
             }
             403 => self.rust.ea_action(client, args[2]),
@@ -1670,16 +1759,17 @@ impl BotDispatch {
             417 => self.rust.ea_jump(client),
             418 => self.rust.ea_delayed_jump(client),
             419 => {
-                let dir = guest.vec3(args[2]);
+                let dir = guest_view(host.guest_data()).vec3(args[2]);
                 self.rust.ea_move(client, dir, f32_word(args[3]));
             }
             420 => {
-                let angles = guest.vec3(args[2]);
+                let angles = guest_view(host.guest_data()).vec3(args[2]);
                 self.rust.ea_view(client, angles);
             }
             421 => self.rust.ea_end_regular(client, f32_word(args[2])),
             422 => {
                 let input = self.rust.ea_get_input(client, f32_word(args[2]));
+                let mut guest = guest_view(host.guest_data());
                 if let Some(at) = guest.offset(args[3]) {
                     guest.write_f32(at, input.thinktime);
                     guest.write_vec3_at(at + 4, input.dir);
@@ -1699,16 +1789,135 @@ impl BotDispatch {
     /// implementation handle (0 for client-routed traps).
     fn rust_handle_trap(
         &mut self,
-        host: &mut dyn BotHost,
+        host: &mut dyn BotTrapMemory,
         args: &[i32; 16],
-        guest_data: &mut [u8],
         handle: i32,
     ) -> Result<i32, DispatchError> {
         let trap = args[0];
-        let mut guest = Guest {
-            mask: guest_data.len().saturating_sub(1),
-            data: guest_data,
-        };
+        // Arms that query `host` read guest inputs before the
+        // host call and write guest outputs after, avoiding any
+        // simultaneous borrow of `host` and `guest_data`.
+        match trap {
+            516 => {
+                self.rust.enter_chat(host, handle, args[2], args[3]);
+                return Ok(0);
+            }
+            522 => {
+                let (chatfile, chatname) = {
+                    let guest = guest_view(host.guest_data());
+                    (
+                        guest.string(args[2]).unwrap_or_default(),
+                        guest.string(args[3]).unwrap_or_default(),
+                    )
+                };
+                return Ok(self.rust.load_chat_file(host, handle, &chatfile, &chatname));
+            }
+            535 => {
+                let (origin, inventory) = {
+                    let guest = guest_view(host.guest_data());
+                    (guest.vec3(args[2]), guest.inventory(args[3]))
+                };
+                return Ok(i32::from(
+                    self.rust
+                        .choose_ltg_item(host, handle, origin, &inventory, args[4]),
+                ));
+            }
+            536 => {
+                let (origin, inventory, ltg) = {
+                    let guest = guest_view(host.guest_data());
+                    (
+                        guest.vec3(args[2]),
+                        guest.inventory(args[3]),
+                        guest.goal(args[5]),
+                    )
+                };
+                return Ok(i32::from(self.rust.choose_nbg_item(
+                    host,
+                    handle,
+                    origin,
+                    &inventory,
+                    args[4],
+                    ltg,
+                    f32_word(args[6]),
+                )));
+            }
+            538 => {
+                let (eye, goal) = {
+                    let guest = guest_view(host.guest_data());
+                    (guest.vec3(args[2]), guest.goal(args[4]))
+                };
+                return Ok(match goal {
+                    Some(goal) => i32::from(
+                        self.rust
+                            .item_goal_in_vis_but_not_visible(host, args[1], eye, &goal),
+                    ),
+                    None => 0,
+                });
+            }
+            543 => {
+                let filename = guest_view(host.guest_data())
+                    .string(args[2])
+                    .unwrap_or_default();
+                return Ok(self.rust.load_item_weights(host, handle, &filename));
+            }
+            549 => {
+                let goal = guest_view(host.guest_data()).goal(args[3]);
+                let result = self.rust.move_to_goal(host, handle, goal.as_ref(), args[4]);
+                let mut guest = guest_view(host.guest_data());
+                if let Some(at) = guest.offset(args[1]) {
+                    guest.write_i32(at, i32::from(result.failure));
+                    guest.write_i32(at + 4, result.result_type);
+                    guest.write_i32(at + 8, i32::from(result.blocked));
+                    guest.write_i32(at + 12, result.blockentity);
+                    guest.write_i32(at + 16, result.traveltype);
+                    guest.write_i32(at + 20, result.flags);
+                    guest.write_i32(at + 24, result.weapon);
+                    guest.write_vec3_at(at + 28, result.movedir);
+                    guest.write_vec3_at(at + 40, result.ideal_viewangles);
+                }
+                return Ok(0);
+            }
+            550 => {
+                let dir = guest_view(host.guest_data()).vec3(args[2]);
+                return Ok(i32::from(self.rust.move_in_direction(
+                    host,
+                    handle,
+                    dir,
+                    f32_word(args[3]),
+                    args[4],
+                )));
+            }
+            553 => {
+                let origin = guest_view(host.guest_data()).vec3(args[1]);
+                return Ok(self.rust.reachability_area(host, origin, args[2]));
+            }
+            554 => {
+                let goal = guest_view(host.guest_data()).goal(args[2]);
+                return Ok(
+                    match self.rust.movement_view_target(
+                        host,
+                        handle,
+                        goal.as_ref(),
+                        args[3],
+                        f32_word(args[4]),
+                    ) {
+                        Some(target) => {
+                            guest_view(host.guest_data()).write_vec3(args[5], target);
+                            1
+                        }
+                        None => 0,
+                    },
+                );
+            }
+            560 => {
+                let filename = guest_view(host.guest_data())
+                    .string(args[2])
+                    .unwrap_or_default();
+                return Ok(self.rust.load_weapon_weights(host, handle, &filename));
+            }
+            _ => {}
+        }
+        let mut guest = guest_view(host.guest_data());
         let vars = |guest: &Guest, first: usize| -> [Option<String>; 8] {
             core::array::from_fn(|i| guest.string(args[first + i]))
         };
@@ -1763,15 +1972,6 @@ impl BotDispatch {
                 )
             }
             515 => self.rust.chat_length(handle),
-            516 => {
-                self.rust.enter_chat(host, handle, args[2], args[3]);
-                0
-            }
-            522 => {
-                let chatfile = guest.string(args[2]).unwrap_or_default();
-                let chatname = guest.string(args[3]).unwrap_or_default();
-                self.rust.load_chat_file(host, handle, &chatfile, &chatname)
-            }
             523 => {
                 self.rust.set_chat_gender(handle, args[2]);
                 0
@@ -1835,43 +2035,7 @@ impl BotDispatch {
                 }
                 None => 0,
             },
-            535 => {
-                let origin = guest.vec3(args[2]);
-                let inventory = guest.inventory(args[3]);
-                i32::from(
-                    self.rust
-                        .choose_ltg_item(host, handle, origin, &inventory, args[4]),
-                )
-            }
-            536 => {
-                let origin = guest.vec3(args[2]);
-                let inventory = guest.inventory(args[3]);
-                let ltg = guest.goal(args[5]);
-                i32::from(self.rust.choose_nbg_item(
-                    host,
-                    handle,
-                    origin,
-                    &inventory,
-                    args[4],
-                    ltg,
-                    f32_word(args[6]),
-                ))
-            }
-            538 => {
-                let eye = guest.vec3(args[2]);
-                match guest.goal(args[4]) {
-                    Some(goal) => i32::from(
-                        self.rust
-                            .item_goal_in_vis_but_not_visible(host, args[1], eye, &goal),
-                    ),
-                    None => 0,
-                }
-            }
             540 => word_f32(self.rust.avoid_goal_time(handle, args[2])),
-            543 => {
-                let filename = guest.string(args[2]).unwrap_or_default();
-                self.rust.load_item_weights(host, handle, &filename)
-            }
             544 => {
                 self.rust.free_item_weights(handle);
                 0
@@ -1903,32 +2067,6 @@ impl BotDispatch {
                 self.rust.reset_move_state(handle);
                 0
             }
-            549 => {
-                let goal = guest.goal(args[3]);
-                let result = self.rust.move_to_goal(host, handle, goal.as_ref(), args[4]);
-                if let Some(at) = guest.offset(args[1]) {
-                    guest.write_i32(at, i32::from(result.failure));
-                    guest.write_i32(at + 4, result.result_type);
-                    guest.write_i32(at + 8, i32::from(result.blocked));
-                    guest.write_i32(at + 12, result.blockentity);
-                    guest.write_i32(at + 16, result.traveltype);
-                    guest.write_i32(at + 20, result.flags);
-                    guest.write_i32(at + 24, result.weapon);
-                    guest.write_vec3_at(at + 28, result.movedir);
-                    guest.write_vec3_at(at + 40, result.ideal_viewangles);
-                }
-                0
-            }
-            550 => {
-                let dir = guest.vec3(args[2]);
-                i32::from(self.rust.move_in_direction(
-                    host,
-                    handle,
-                    dir,
-                    f32_word(args[3]),
-                    args[4],
-                ))
-            }
             551 => {
                 self.rust.reset_avoid_reach(handle);
                 0
@@ -1936,26 +2074,6 @@ impl BotDispatch {
             552 => {
                 self.rust.reset_last_avoid_reach(handle);
                 0
-            }
-            553 => {
-                let origin = guest.vec3(args[1]);
-                self.rust.reachability_area(host, origin, args[2])
-            }
-            554 => {
-                let goal = guest.goal(args[2]);
-                match self.rust.movement_view_target(
-                    host,
-                    handle,
-                    goal.as_ref(),
-                    args[3],
-                    f32_word(args[4]),
-                ) {
-                    Some(target) => {
-                        guest.write_vec3(args[5], target);
-                        1
-                    }
-                    None => 0,
-                }
             }
             556 => {
                 self.rust.free_move_state(handle);
@@ -1996,10 +2114,6 @@ impl BotDispatch {
                     guest.zero(args[3], 552);
                 }
                 0
-            }
-            560 => {
-                let filename = guest.string(args[2]).unwrap_or_default();
-                self.rust.load_weapon_weights(host, handle, &filename)
             }
             562 => {
                 self.rust.free_weapon_state(handle);
@@ -2316,5 +2430,87 @@ mod tests {
             dispatch.trap(&mut host, &mut c, &args(999, &[]), &mut guest),
             Err(DispatchError::Uncovered { trap: 999 })
         );
+    }
+
+    #[test]
+    fn trap_with_memory_shares_guest_buffer_without_aliasing() {
+        struct SharedGuestHost {
+            guest: Vec<u8>,
+            contents_queries: usize,
+        }
+        impl script::FileLoader for SharedGuestHost {
+            fn load(&mut self, _filename: &str) -> Option<Vec<u8>> {
+                None
+            }
+        }
+        impl BotHost for SharedGuestHost {
+            fn trace(
+                &mut self,
+                _start: Vec3,
+                _mins: Option<Vec3>,
+                _maxs: Option<Vec3>,
+                end: Vec3,
+                _pass: i32,
+                _mask: i32,
+            ) -> HostTrace {
+                // Read guest memory during a host query without aliasing.
+                let _ = self.guest[0];
+                HostTrace {
+                    fraction: 1.0,
+                    end_pos: end,
+                    ..HostTrace::default()
+                }
+            }
+            fn entity_trace(
+                &mut self,
+                start: Vec3,
+                mins: Option<Vec3>,
+                maxs: Option<Vec3>,
+                end: Vec3,
+                pass: i32,
+                mask: i32,
+            ) -> HostTrace {
+                self.trace(start, mins, maxs, end, pass, mask)
+            }
+            fn point_contents(&mut self, _point: Vec3) -> i32 {
+                self.contents_queries += 1;
+                // Read a sentinel byte directly from the shared guest buffer.
+                i32::from(self.guest[64])
+            }
+            fn in_pvs(&mut self, _p1: Vec3, _p2: Vec3) -> bool {
+                true
+            }
+            fn bsp_entity_data(&mut self) -> Vec<u8> {
+                Vec::new()
+            }
+            fn model_bounds(&mut self, _model: i32, _angles: Vec3) -> (Vec3, Vec3, Vec3) {
+                ([0.0; 3], [0.0; 3], [0.0; 3])
+            }
+            fn client_command(&mut self, _client: i32, _command: &str) {}
+        }
+        impl BotTrapMemory for SharedGuestHost {
+            fn guest_data(&mut self) -> &mut [u8] {
+                &mut self.guest
+            }
+        }
+
+        let mut dispatch = BotDispatch::new(BotLibInstance::default(), vec![true; 64]);
+        let mut c = FakeC::default();
+        let mut host = SharedGuestHost {
+            guest: vec![0u8; 4096],
+            contents_queries: 0,
+        };
+        host.guest[64] = 0x20;
+        // Write point [1.0, 2.0, 3.0] at offset 128 and invoke trap 309
+        // (AAS_POINT_CONTENTS), which reads guest[128..140] then calls
+        // host.point_contents (reading guest[64]).
+        for (i, v) in [1.0f32, 2.0, 3.0].iter().enumerate() {
+            host.guest[128 + i * 4..132 + i * 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let ans = dispatch
+            .trap_with_memory(&mut host, &mut c, &args(309, &[128]))
+            .unwrap();
+        assert_eq!(ans.value, 0x20);
+        assert_eq!(host.contents_queries, 1);
     }
 }

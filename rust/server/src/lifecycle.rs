@@ -4,9 +4,9 @@
 //! domain steps it calls, in C's order (sv_init.c).
 
 use alloc::vec::Vec;
+use game_api::WorldEntities;
 
 use crate::server::{EntityData, SeatSlot, SeatState, Server};
-use crate::world::GuestEntities;
 
 /// `MAX_CLIENTS` (q_shared.h:64): the bound's ceiling.
 const MAX_CLIENTS: i32 = 64;
@@ -115,23 +115,23 @@ impl Server {
     }
 
     /// `SV_CreateBaseline` (sv_init.c:321): linked
-    /// entities from 1 up take their current guest state
-    /// as baseline, `s.number` written back. The walk is
-    /// bounded by the guest array the game located
+    /// entities from 1 up take their current state as
+    /// baseline, `s.number` written back. The walk is
+    /// bounded by the world the game located
     /// (`sv.num_entities`) and by the domain array; an
     /// entity the domain has no slot for is skipped
     /// rather than grown into, as spawn sizes both.
-    pub fn create_baselines(&mut self, guest: &mut GuestEntities<'_>) {
+    pub fn create_baselines(&mut self, world: &mut dyn WorldEntities) {
         for entity in self.entities_mut() {
             entity.baseline = crate::frame::NO_BASELINE;
         }
-        let count = guest.count().min(self.entities().len());
+        let count = world.count().min(self.entities().len());
         for number in 1..count {
-            if !guest.entity(number).linked() {
+            if !world.is_linked(number) {
                 continue;
             }
-            guest.entity_mut(number).set_number(number as i32);
-            let state = guest.entity(number).state();
+            world.set_number(number, number as i32);
+            let state = world.entity_state(number);
             self.entities_mut()[number].baseline = state;
         }
     }
@@ -169,7 +169,7 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::{EntityFields, GuestLayout};
+    use crate::world::{EntityFields, GuestEntities, GuestLayout};
 
     fn server_with_seats(states: &[SeatState]) -> Server {
         let mut server = Server::new();
@@ -304,5 +304,122 @@ mod tests {
         assert_eq!(word(516), 1);
         assert_eq!(word(2 * 516), 777);
         assert_eq!(word(3 * 516), 3);
+    }
+
+    #[test]
+    fn baselines_work_on_native_world_with_zero_full_entity_copies() {
+        use core::cell::Cell;
+        use game_api::{EntityBody, EntityClip, EntitySnapshotMeta, NativeWorld, SharedEntity};
+
+        struct CountingWorld {
+            inner: NativeWorld,
+            full_copies: Cell<usize>,
+            linked_checks: Cell<usize>,
+            state_reads: Cell<usize>,
+        }
+        impl WorldEntities for CountingWorld {
+            fn count(&self) -> usize {
+                self.inner.count()
+            }
+            fn entity(&self, number: usize) -> SharedEntity {
+                self.full_copies.set(self.full_copies.get() + 1);
+                self.inner.entity(number)
+            }
+            fn is_linked(&self, number: usize) -> bool {
+                self.linked_checks.set(self.linked_checks.get() + 1);
+                self.inner.is_linked(number)
+            }
+            fn sv_flags(&self, number: usize) -> i32 {
+                self.inner.sv_flags(number)
+            }
+            fn abs_bounds(&self, number: usize) -> ([f32; 3], [f32; 3]) {
+                self.inner.abs_bounds(number)
+            }
+            fn entity_body(&self, number: usize) -> EntityBody {
+                self.inner.entity_body(number)
+            }
+            fn entity_clip(&self, number: usize) -> EntityClip {
+                self.inner.entity_clip(number)
+            }
+            fn snapshot_meta(&self, number: usize) -> EntitySnapshotMeta {
+                self.inner.snapshot_meta(number)
+            }
+            fn portal_fields(&self, number: usize) -> ([f32; 3], [f32; 3], i32) {
+                self.inner.portal_fields(number)
+            }
+            fn entity_state(&self, number: usize) -> abi::EntityState {
+                self.state_reads.set(self.state_reads.get() + 1);
+                self.inner.entity_state(number)
+            }
+            fn set_linked(&mut self, number: usize, linked: bool) {
+                self.inner.set_linked(number, linked);
+            }
+            fn bump_linkcount(&mut self, number: usize) {
+                self.inner.bump_linkcount(number);
+            }
+            fn set_solid(&mut self, number: usize, solid: i32) {
+                self.inner.set_solid(number, solid);
+            }
+            fn set_abs_box(&mut self, number: usize, absmin: [f32; 3], absmax: [f32; 3]) {
+                self.inner.set_abs_box(number, absmin, absmax);
+            }
+            fn set_number(&mut self, number: usize, number_value: i32) {
+                self.inner.set_number(number, number_value);
+            }
+            fn set_bounds(&mut self, number: usize, mins: [f32; 3], maxs: [f32; 3]) {
+                self.inner.set_bounds(number, mins, maxs);
+            }
+            fn set_contents(&mut self, number: usize, contents: i32) {
+                self.inner.set_contents(number, contents);
+            }
+            fn set_bmodel(&mut self, number: usize, bmodel: bool) {
+                self.inner.set_bmodel(number, bmodel);
+            }
+            fn set_modelindex(&mut self, number: usize, modelindex: i32) {
+                self.inner.set_modelindex(number, modelindex);
+            }
+            fn set_sv_flags(&mut self, number: usize, sv_flags: i32) {
+                self.inner.set_sv_flags(number, sv_flags);
+            }
+            fn player_count(&self) -> usize {
+                self.inner.player_count()
+            }
+            fn player_state(&self, seat: usize) -> abi::PlayerState {
+                self.inner.player_state(seat)
+            }
+            fn write_player_ping(&mut self, seat: usize, ping: i32) {
+                self.inner.write_player_ping(seat, ping);
+            }
+        }
+
+        let mut server = Server::new();
+        server.resize(2, 5);
+        let mut native = NativeWorld::new(5, 2);
+        native.entities[0].linked = true;
+        native.entities[1].linked = true;
+        native.entities[1].set_number(999);
+        native.entities[1].state[1] = abi::Word::from_i32(42);
+        native.entities[3].linked = true;
+        native.entities[3].set_number(888);
+        native.entities[3].state[1] = abi::Word::from_i32(99);
+        let mut counting = CountingWorld {
+            inner: native,
+            full_copies: Cell::new(0),
+            linked_checks: Cell::new(0),
+            state_reads: Cell::new(0),
+        };
+
+        server.create_baselines(&mut counting);
+
+        assert_eq!(counting.full_copies.get(), 0);
+        assert_eq!(counting.linked_checks.get(), 4);
+        assert_eq!(counting.state_reads.get(), 2);
+        assert_eq!(server.entities()[1].baseline[0].as_i32(), 1);
+        assert_eq!(server.entities()[1].baseline[1].as_i32(), 42);
+        assert_eq!(server.entities()[2].baseline[1].as_i32(), 0);
+        assert_eq!(server.entities()[3].baseline[0].as_i32(), 3);
+        assert_eq!(server.entities()[3].baseline[1].as_i32(), 99);
+        assert_eq!(counting.inner.entities[1].number(), 1);
+        assert_eq!(counting.inner.entities[3].number(), 3);
     }
 }

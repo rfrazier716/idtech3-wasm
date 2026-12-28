@@ -44,7 +44,7 @@ use runtime::audio::MixSettings;
 use runtime::audio::Mixer;
 use runtime::audio::bank::Reservation;
 use runtime::audio::spatial::SpatialVec;
-use runtime::bots::dispatch::{BotDispatch, CBackend, DispatchAnswer};
+use runtime::bots::dispatch::{BotDispatch, BotTrapMemory, CBackend, DispatchAnswer};
 use runtime::bots::instance::{BotHost, HostTrace};
 use runtime::client::Step;
 use runtime::client_host::{FrameArgs, InputService, RetainedServices};
@@ -180,6 +180,15 @@ pub struct GuestServices<G: Gpu> {
     scratch: Scratch,
     pub script: SourceSet,
     pub harness: SharedHarness,
+    /// Last `UI_IS_FULLSCREEN` answer synced from the active UI guest.
+    pub ui_fullscreen: bool,
+    /// Cached `"white"` shader handle for `ScreenCall::WideAspectClear`.
+    pub white_shader: Option<i32>,
+    /// True after `ScreenCall::EndFrame` presented during this step.
+    pub screen_presented: bool,
+    /// Count of `ScreenCall::EndFrame` presentations performed through
+    /// `RetainedServices::screen_call`.
+    pub screen_presents: u64,
 }
 
 impl<G: Gpu> GuestServices<G> {
@@ -204,6 +213,10 @@ impl<G: Gpu> GuestServices<G> {
             scratch: Scratch::default(),
             script: SourceSet::new(),
             harness,
+            ui_fullscreen: false,
+            white_shader: None,
+            screen_presented: false,
+            screen_presents: 0,
         }
     }
 
@@ -1444,6 +1457,79 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
     fn avi_frame(&mut self, _args: FrameArgs) -> Step {
         Step::Done
     }
+    fn screen_call(&mut self, call: runtime::client::ScreenCall, args: FrameArgs) -> Step {
+        use runtime::client::ScreenCall as S;
+        match call {
+            S::BeginFrame(_stereo) => {
+                if let Some(mut renderer) = self.renderer.take() {
+                    renderer.begin_frame(&mut self.host);
+                    self.renderer = Some(renderer);
+                }
+            }
+            S::WideAspectClear => {
+                if let Some(mut renderer) = self.renderer.take() {
+                    let white = match self.white_shader {
+                        Some(handle) => handle,
+                        None => {
+                            let handle = renderer
+                                .register_shader("white", false, &mut self.host)
+                                .unwrap_or(0);
+                            self.white_shader = Some(handle);
+                            handle
+                        }
+                    };
+                    let w = renderer.config.vid_width as f32;
+                    let h = renderer.config.vid_height as f32;
+                    renderer.set_color(Some([0.0, 0.0, 0.0, 1.0]));
+                    renderer.draw_stretch_pic(
+                        0.0,
+                        0.0,
+                        w,
+                        h,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        white,
+                        &mut self.host,
+                    );
+                    renderer.set_color(None);
+                    self.renderer = Some(renderer);
+                }
+            }
+            S::DrawCinematic => {
+                self.host.run_cinematics(args.now_ms);
+            }
+            S::StopAllSounds => {
+                self.mixer.flush_playback();
+                self.stop_background();
+            }
+            S::EndFrame => {
+                if let Some(mut renderer) = self.renderer.take() {
+                    renderer.end_frame(&mut self.host);
+                    self.renderer = Some(renderer);
+                }
+                self.screen_presented = true;
+                self.screen_presents = self.screen_presents.wrapping_add(1);
+            }
+            // UiIsFullscreen is answered via ui_is_fullscreen();
+            // UiRefresh and CgameDrawActiveFrame nest through their
+            // dispatches; ConsoleDraw and overlays settle in step().
+            S::UiIsFullscreen
+            | S::UiSetActiveMenuMain
+            | S::UiRefresh
+            | S::UiDrawConnectScreen { .. }
+            | S::CgameDrawActiveFrame(_)
+            | S::DrawDemoRecording
+            | S::DrawVoipMeter
+            | S::ConsoleDraw
+            | S::DrawDebugGraph => {}
+        }
+        Step::Done
+    }
+    fn ui_is_fullscreen(&mut self) -> bool {
+        self.ui_fullscreen
+    }
 
     fn ui_call_hook(
         &mut self,
@@ -2047,6 +2133,12 @@ impl BotHost for WorldBotHost<'_> {
     }
 }
 
+impl BotTrapMemory for WorldBotHost<'_> {
+    fn guest_data(&mut self) -> &mut [u8] {
+        self.world.guest_data()
+    }
+}
+
 /// Server host engine services over composition state.
 /// One seat's netchan in the raw composition, the binder
 /// SeatChannel shape: sequencing and fragmentation are
@@ -2374,24 +2466,11 @@ impl Engine for CompositionEngine {
             packs,
             commands: Vec::new(),
         };
-        // Guest bytes ride the world view; dispatch reads
-        // and writes them through the masked slice. The
-        // slice aliases the world guest allocation, as in
-        // C: botlib writes guest structs and trace reads
-        // shared entities from the same memory. Cloning
-        // the whole guest per bot trap dominated match
-        // wall time. The allocation outlives the trap and
-        // no guest reference is held across a host call
-        // except the dispatch slice itself.
-        let (guest_ptr, guest_len) = {
-            let guest = host.world.guest_data();
-            (guest.as_mut_ptr(), guest.len())
-        };
-        // SAFETY: guest_ptr and guest_len come from the
-        // live world guest allocation above; the world
-        // is not resized or freed during bots.trap.
-        let guest = unsafe { core::slice::from_raw_parts_mut(guest_ptr, guest_len) };
-        let result = bots.trap(&mut host, c_backend, &args, guest);
+        // Guest bytes ride the world view sequentially through
+        // `BotTrapMemory::guest_data`: struct reads/writes and
+        // world traces never overlap in safe Rust, with zero
+        // guest cloning and zero aliasing.
+        let result = bots.trap_with_memory(&mut host, c_backend, &args);
         let captured = core::mem::take(&mut host.commands);
         match result {
             Ok(answer) => self.bot_answer(world, answer, captured),

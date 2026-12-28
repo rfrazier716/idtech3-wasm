@@ -91,7 +91,7 @@ cbot -> nothing (runtime names cbot; no cbot -> collision edge)
   and `binder`. Clocks, files, and threads are then unavailable rather
   than merely discouraged.
 - Every crate is `#![forbid(unsafe_code)]` except the exemptions
-  declared in `guardrails.toml` (`unsafe = true`: binder, host-web, engine for the one botlib guest-aliasing slice,
+  declared in `guardrails.toml` (`unsafe = true`: binder, host-web,
   legacy guest crates, and check shims).
 
 ### SDK tiers
@@ -119,8 +119,9 @@ Tier 1  <game>-game, <game>-cgame, <game>-ui, <game>-shared
         (no_std, forbid unsafe, zero globals)
 ```
 
-- Tier 0 depends only on Tier 0, and a module API never depends on
-  another module API.
+- Tier 0 depends only on Tier 0, and no Tier 0 crate depends on a
+  module API (so the three APIs cannot reach each other directly or
+  through a shared Tier 0 crate).
 - Tier 1 game, cgame, and UI crates depend on their own module API,
   the non-API Tier 0 crates, and Tier 1 shared crates. They cannot name
   each other or any engine crate, so the cgame observes the world only
@@ -135,7 +136,11 @@ Tier 1  <game>-game, <game>-cgame, <game>-ui, <game>-shared
   directory.
 - Nondeterministic crates (entropy, wall clocks, randomized hashing,
   global-state helpers) are banned in `guardrails.toml`. Time and
-  randomness are inputs the host passes in.
+  randomness are inputs the host passes in. Hardware FMA (`mul_add`)
+  is disallowed in `rust/clippy.toml` and `check-rust-guardrails.py`,
+  `core::arch` / `std::arch` is disallowed outside `unsafe = true`
+  crates, and `wasm32-unknown-unknown` builds pin
+  `-C target-feature=-relaxed-simd`.
 
 ## Interfaces
 

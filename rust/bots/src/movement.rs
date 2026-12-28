@@ -310,19 +310,12 @@ pub trait MovementWorld {
 // Small vector helpers (q_math.c semantics)
 // ---------------------------------------------------------------------------
 
-/// Deterministic `sqrt` for `no_std` (Newton iterations from a
-/// bit-hack seed, as in `rust/cbot`). Inputs are squared lengths
-/// or heights; negative input yields 0 where C `sqrt` yields NaN
-/// (only reachable via negative gravity settings).
+/// Deterministic `f32` Newton `sqrt` through the shared math
+/// crate, preserving the exact bot trajectory rounding. Inputs are
+/// squared lengths or heights; non-positive input yields 0 where C
+/// `sqrt` yields NaN (only reachable via negative gravity settings).
 fn sqrt(value: f32) -> f32 {
-    if value <= 0.0 {
-        return 0.0;
-    }
-    let mut guess = f32::from_bits((value.to_bits() >> 1) + 0x1fc0_0000);
-    for _ in 0..6 {
-        guess = 0.5 * (guess + value / guess);
-    }
-    guess
+    math::sqrt_f32_newton(value)
 }
 
 fn dot(a: Vec3, b: Vec3) -> f32 {
@@ -347,42 +340,13 @@ fn normalize(v: &mut Vec3) -> f32 {
     len
 }
 
-/// sin/cos of degrees via range reduction + Taylor series; C
-/// `AngleVectors` uses libm (q_math.c:489-520). Accuracy ~1e-7,
-/// far below the movement constants' precision.
-fn sin_cos_deg(degrees: f32) -> (f32, f32) {
-    // Reduce to [-180, 180] degrees, then to radians in [-pi, pi].
-    let mut deg = degrees % 360.0;
-    if deg > 180.0 {
-        deg -= 360.0;
-    } else if deg < -180.0 {
-        deg += 360.0;
-    }
-    let x = deg * (core::f32::consts::PI / 180.0);
-    let x2 = x * x;
-    // sin: x - x^3/3! + x^5/5! - ... + x^13/13!
-    let sin = x
-        * (1.0
-            + x2 * (-1.0 / 6.0
-                + x2 * (1.0 / 120.0
-                    + x2 * (-1.0 / 5040.0
-                        + x2 * (1.0 / 362880.0
-                            + x2 * (-1.0 / 39916800.0 + x2 * (1.0 / 6227020800.0)))))));
-    // cos: 1 - x^2/2! + x^4/4! - ... + x^12/12!
-    let cos = 1.0
-        + x2 * (-0.5
-            + x2 * (1.0 / 24.0
-                + x2 * (-1.0 / 720.0
-                    + x2 * (1.0 / 40320.0 + x2 * (-1.0 / 3628800.0 + x2 * (1.0 / 479001600.0))))));
-    (sin, cos)
-}
-
 /// `AngleVectors` forward/right (q_math.c:489-520), angles in
-/// degrees as `[pitch, yaw, roll]`.
+/// degrees as `[pitch, yaw, roll]`, using the shared `f32`
+/// degree trig helper for corpus-exact bot movement vectors.
 fn angle_vectors(angles: Vec3) -> (Vec3, Vec3) {
-    let (sy, cy) = sin_cos_deg(angles[1]);
-    let (sp, cp) = sin_cos_deg(angles[0]);
-    let (sr, cr) = sin_cos_deg(angles[2]);
+    let (sy, cy) = math::sin_cos_deg_f32(angles[1]);
+    let (sp, cp) = math::sin_cos_deg_f32(angles[0]);
+    let (sr, cr) = math::sin_cos_deg_f32(angles[2]);
     let forward = [cp * cy, cp * sy, -sp];
     let right = [-sr * sp * cy - cr * -sy, -sr * sp * sy - cr * cy, -sr * cp];
     (forward, right)
@@ -1928,6 +1892,82 @@ mod tests {
         vec_near(set_movedir([0.0, 90.0, 0.0]), [0.0, 1.0, 0.0]);
         vec_near(set_movedir([90.0, 0.0, 0.0]), [0.0, 0.0, -1.0]);
         vec_near(set_movedir([-90.0, 0.0, 0.0]), [0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn movement_math_bit_matches_pre_unification_formulas() {
+        fn ref_sqrt(value: f32) -> f32 {
+            if value <= 0.0 {
+                return 0.0;
+            }
+            let mut guess = f32::from_bits((value.to_bits() >> 1) + 0x1fc0_0000);
+            for _ in 0..6 {
+                guess = 0.5 * (guess + value / guess);
+            }
+            guess
+        }
+        fn ref_sin_cos_deg(degrees: f32) -> (f32, f32) {
+            let mut deg = degrees % 360.0;
+            if deg > 180.0 {
+                deg -= 360.0;
+            } else if deg < -180.0 {
+                deg += 360.0;
+            }
+            let x = deg * (core::f32::consts::PI / 180.0);
+            let x2 = x * x;
+            let sin = x
+                * (1.0
+                    + x2 * (-1.0 / 6.0
+                        + x2 * (1.0 / 120.0
+                            + x2 * (-1.0 / 5040.0
+                                + x2 * (1.0 / 362880.0
+                                    + x2 * (-1.0 / 39916800.0 + x2 * (1.0 / 6227020800.0)))))));
+            let cos = 1.0
+                + x2 * (-0.5
+                    + x2 * (1.0 / 24.0
+                        + x2 * (-1.0 / 720.0
+                            + x2 * (1.0 / 40320.0
+                                + x2 * (-1.0 / 3628800.0 + x2 * (1.0 / 479001600.0))))));
+            (sin, cos)
+        }
+        fn ref_angle_vectors(angles: Vec3) -> (Vec3, Vec3) {
+            let (sy, cy) = ref_sin_cos_deg(angles[1]);
+            let (sp, cp) = ref_sin_cos_deg(angles[0]);
+            let (sr, cr) = ref_sin_cos_deg(angles[2]);
+            let forward = [cp * cy, cp * sy, -sp];
+            let right = [-sr * sp * cy - cr * -sy, -sr * sp * sy - cr * cy, -sr * cp];
+            (forward, right)
+        }
+
+        let angles = [
+            -540.0f32, -270.0, -180.0, -135.25, -45.5, -0.0, 0.0, 17.3, 90.0, 179.9, 180.0, 247.8,
+            360.0, 725.25,
+        ];
+        for &pitch in &angles {
+            for &yaw in &angles {
+                for &roll in &[-45.0f32, 0.0, 30.0, 180.0] {
+                    let a = [pitch, yaw, roll];
+                    let (gf, gr) = angle_vectors(a);
+                    let (wf, wr) = ref_angle_vectors(a);
+                    for axis in 0..3 {
+                        assert_eq!(
+                            gf[axis].to_bits(),
+                            wf[axis].to_bits(),
+                            "forward({a:?})[{axis}]"
+                        );
+                        assert_eq!(
+                            gr[axis].to_bits(),
+                            wr[axis].to_bits(),
+                            "right({a:?})[{axis}]"
+                        );
+                    }
+                }
+            }
+        }
+        for i in -5i32..=1000 {
+            let v = (i as f32) * 1.13;
+            assert_eq!(sqrt(v).to_bits(), ref_sqrt(v).to_bits(), "sqrt({v})");
+        }
     }
 
     #[test]

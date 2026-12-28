@@ -14,6 +14,7 @@
 //! assigned outside the engine, pluggable signaling outside the
 //! contract, loopback peer behind the same interface.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use client::{
     BrowserEntry, BrowserList, ClientCore, Effect, Effects, InputAction, LifecycleCall, PakFacts,
@@ -198,13 +199,12 @@ pub trait RetainedServices {
     fn guest_free_hook(&mut self, _kind: i32, _guest: &[u8]) {}
     /// One ordered screen call (cl_scrn.c order decided in client
     /// domain). CgameDrawActiveFrame is performed by the host guest
-    /// call, never through here.
-    fn screen_call(&mut self, _call: ScreenCall, _args: FrameArgs) -> Step {
-        Step::Done
-    }
-    fn ui_is_fullscreen(&mut self) -> bool {
-        false
-    }
+    /// call, never through here. Required with no default body so
+    /// no retained-services impl can silently drop screen updates.
+    fn screen_call(&mut self, call: ScreenCall, args: FrameArgs) -> Step;
+    /// Whether the UI currently covers the full screen
+    /// (`UI_IS_FULLSCREEN`). Required with no default body.
+    fn ui_is_fullscreen(&mut self) -> bool;
     /// One ordered M6.5 lifecycle/retained call. Owners per
     /// client::LifecycleCall variant (8.1/8.3/8.4/Phase 9).
     fn lifecycle_call(&mut self, _call: &LifecycleCall, _args: FrameArgs) -> Step {
@@ -263,6 +263,25 @@ pub type UiTrapOutcome = (
     Vec<i32>,
 );
 
+/// Settled UI call outcome carrying effects and requests alongside
+/// any guest fault.
+pub type UiSettledOutcome = (
+    Result<i32, Fault>,
+    Vec<Effect>,
+    Vec<Request>,
+    Vec<crate::cinematics::CinRequest>,
+    Vec<i32>,
+);
+
+/// One suspended screen-update frame on a dispatch stack:
+/// remaining screen calls after the active nested guest call,
+/// paired with the suspended trap that started the update.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingScreen {
+    pub remaining: Vec<ScreenCall>,
+    pub trap: Trap,
+}
+
 /// Client host beside the product. No product wiring in M5.4.
 pub struct ClientHost<T, G, S, I> {
     pub core: ClientCore,
@@ -281,16 +300,15 @@ pub struct ClientHost<T, G, S, I> {
     /// packets until the message completes (net_chan.c fragment
     /// buffer in netchan_t).
     pub fragment_pieces: Vec<u8>,
-    pub pending_screen: Vec<(Vec<client::ScreenCall>, Option<crate::server_host::Trap>)>,
+    pub pending_screen: Vec<PendingScreen>,
     /// Last host pak facts, for cp after cgame init.
     pub last_paks: Option<PakFacts>,
     pub defer_host_actions: bool,
     pub pending_actions: Vec<HostAction>,
-    /// E2 subsystems owned by the host. Product guest
-    /// lifecycle for UI remains C-loaded until deletion
-    /// verdict; trap dispatch, console, and cinematics run
-    /// from these values now.
-    pub ui_guest: QvmUi,
+    /// UI guest slot erased behind [`UiGuest`], defaulting to
+    /// [`QvmUi::empty`]. Any QVM or scripted/native UI guest
+    /// plugs in without changing `ClientHost`'s type parameters.
+    pub ui_guest: Box<dyn UiGuest>,
     pub ui_transcript: Vec<UiEvent>,
     pub console: crate::console_ui::ConsoleUi,
     pub cinematics: crate::cinematics::Cinematics,
@@ -324,13 +342,24 @@ where
             last_paks: None,
             defer_host_actions: false,
             pending_actions: Vec::new(),
-            ui_guest: QvmUi::empty(),
+            ui_guest: Box::new(QvmUi::empty()),
             ui_transcript: Vec::new(),
             console: crate::console_ui::ConsoleUi::new(),
             cinematics: crate::cinematics::Cinematics::new(),
             script: script::SourceSet::new(),
             screen_suppressed: false,
         }
+    }
+
+    /// Install a custom UI guest behind the erased [`UiGuest`] slot.
+    pub fn with_ui_guest(mut self, ui_guest: Box<dyn UiGuest>) -> Self {
+        self.ui_guest = ui_guest;
+        self
+    }
+
+    /// Replace the active UI guest slot.
+    pub fn set_ui_guest(&mut self, ui_guest: Box<dyn UiGuest>) {
+        self.ui_guest = ui_guest;
     }
 
     /// External UI trap dispatch: C-loaded guest calls in,
@@ -364,9 +393,14 @@ where
                 loader,
                 screen_facts: self.screen_facts,
                 pending_screen: Vec::new(),
-                pending_trap: None,
             };
-            dispatch.dispatch(trap, guest)
+            let step = dispatch.dispatch(trap, guest);
+            if !matches!(step, Ok(sdk_types::HostStep::Done(_))) {
+                for _ in 0..dispatch.pending_screen.len() {
+                    dispatch.core.finish_update_screen();
+                }
+            }
+            step
         };
         // UI_UPDATESCREEN through the external path would need
         // a nested refresh on a guest this host does not own.
@@ -448,13 +482,7 @@ where
         call: UiCall,
         loader: &mut dyn UiFileLoader,
         frame: FrameArgs,
-    ) -> (
-        Result<i32, Fault>,
-        Vec<Effect>,
-        Vec<Request>,
-        Vec<crate::cinematics::CinRequest>,
-        Vec<i32>,
-    ) {
+    ) -> UiSettledOutcome {
         // Reuse call_ui shape by catching through a second
         // dispatch would double-run the guest, so this is
         // implemented in call_ui_inner below.
@@ -466,13 +494,7 @@ where
         call: UiCall,
         loader: &mut dyn UiFileLoader,
         frame: FrameArgs,
-    ) -> (
-        Result<i32, Fault>,
-        Vec<Effect>,
-        Vec<Request>,
-        Vec<crate::cinematics::CinRequest>,
-        Vec<i32>,
-    ) {
+    ) -> UiSettledOutcome {
         let mut effects = Vec::new();
         let mut requests = Vec::new();
         let mut cin_requests = Vec::new();
@@ -505,9 +527,19 @@ where
             loader,
             screen_facts,
             pending_screen: Vec::new(),
-            pending_trap: None,
         };
         let value = ui_guest.call(&mut dispatch, call);
+        if value.is_err() {
+            for _ in 0..dispatch.pending_screen.len() {
+                dispatch.core.finish_update_screen();
+            }
+        }
+        drop(dispatch);
+        if let Ok(ret) = value
+            && call == UiCall::IsFullscreen
+        {
+            self.screen_facts.ui_fullscreen = ret != 0;
+        }
         (value, effects, requests, cin_requests, cin_draws)
     }
 
