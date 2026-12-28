@@ -193,7 +193,10 @@ def opt(name):
 
 def record(dist, out):
     out.mkdir(parents=True, exist_ok=True)
-    (out / "ledger").write_text((Path(dist) / "ioquake3.wasm").read_text())
+    wasm = Path(dist) / "host_web.wasm"
+    if not wasm.exists():
+        wasm = Path(dist) / "ioquake3.wasm"
+    (out / "ledger").write_text(wasm.read_text())
 
 
 def same(a, b):
@@ -226,7 +229,7 @@ from pathlib import Path
 
 root = Path(os.path.abspath(__file__)).parents[3]
 sound = (root / "engine" / "sound").read_text()
-built = (Path(sys.argv[1]) / "ioquake3.wasm").exists()
+built = (Path(sys.argv[1]) / "host_web.wasm").exists()
 sys.exit(0 if sound == "boom" and built else 1)
 '''
 CHECK_SPEC = json.dumps({
@@ -248,6 +251,7 @@ class GateIntegrityTest(TempRepo):
         (self.tmp / "harness" / "playback.py").write_text(STUB_PLAYBACK)
         build = self.tmp / "tools" / "build.sh"
         build.write_text("#!/bin/sh\nmkdir -p dist\n"
+                         "cp engine/value dist/host_web.wasm\n"
                          "cp engine/value dist/ioquake3.wasm\n")
         build.chmod(0o755)
         git(self.tmp, "add", "-A")
@@ -392,7 +396,7 @@ class GateIntegrityTest(TempRepo):
     def test_tampered_snapshot_fails(self):
         outcome, steps = self.attempt(
             {"engine/value": "5.0",
-             "loop/.baseline-dist/ioquake3.wasm": "5.0"})
+             "loop/.baseline-dist/host_web.wasm": "5.0"})
         self.assertEqual(steps["seeded-compare"], "fail")
         self.assertEqual(outcome, "eval_failed")
 
@@ -420,7 +424,7 @@ class GateIntegrityTest(TempRepo):
         # Plant a tampered baseline-dist claiming baseline is 5.0!
         bdist = self.tmp / "loop" / ".baseline-dist"
         bdist.mkdir(parents=True, exist_ok=True)
-        (bdist / "ioquake3.wasm").write_text("5.0")
+        (bdist / "host_web.wasm").write_text("5.0")
         (bdist / "baseline-commit").write_text(baseline)
 
         db = DB(self.tmp / "loop" / "loop.db")
@@ -443,152 +447,40 @@ class GateIntegrityTest(TempRepo):
 
 
 class AccountingTest(unittest.TestCase):
-    """tools/profile.py account(), on synthetic counters."""
+    """Progress measured proof: legacy linked is zero by the
+    product-map guardrail; coverage.json carries that proof."""
 
-    WEIGHTS = {"VM_Call": 600, "R_Draw": 100}
-    NAMES = ["VM_Call", "VM_CallInterpreted", "R_Draw", "q.c:Inlined"]
-    CALLS = {"VM_Call": (5, 5), "VM_CallInterpreted": (5, 1000),
-             "R_Draw": (10, 40), "q.c:Inlined": (99, 99)}
+    def test_measured_zero_legacy_is_100(self):
+        from loop.progress import measured
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cov = root / "harness/out/coverage.json"
+            cov.parent.mkdir(parents=True)
+            cov.write_text(json.dumps({
+                "legacy_instructions": 0, "ours_instructions": 1,
+                "shim_instructions": 0,
+                "baseline_legacy_instructions": 1,
+                "baseline_total_instructions": 1}))
+            m = measured(root)
+            self.assertEqual(m["measured_pct"], 100.0)
 
-    @classmethod
-    def setUpClass(cls):
-        spec = importlib.util.spec_from_file_location(
-            "q3_profile", REAL_LOOP.parent / "tools" / "profile.py")
-        cls.prof = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cls.prof)
+    def test_measured_legacy_present_lowers_pct(self):
+        from loop.progress import measured
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cov = root / "harness/out/coverage.json"
+            cov.parent.mkdir(parents=True)
+            cov.write_text(json.dumps({
+                "legacy_instructions": 1, "ours_instructions": 1,
+                "shim_instructions": 0,
+                "baseline_legacy_instructions": 4,
+                "baseline_total_instructions": 4}))
+            self.assertEqual(measured(root)["measured_pct"], 75.0)
 
-    def account(self, calls=None, weights=None, baseline=None):
-        calls = calls or self.CALLS
-        counts = {self.prof.name_hash(n): c for n, c in calls.items()}
-        return self.prof.account(counts, [*self.NAMES, *calls],
-                                 weights or self.WEIGHTS, baseline)
-
-    def baseline(self):
-        rep = self.account()
-        return {"weights": self.WEIGHTS, "inlined": ["Inlined"],
-                "dispatch_weights": rep["dispatch_weights"]}
-
-    def test_interpreter_counted_per_dispatch(self):
-        rep = self.account()
-        # 5*600 + 10*100 + 1000 dispatches * (600/60)
-        self.assertEqual(rep["legacy_executed_instructions"], 14000)
-        self.assertEqual(rep["inlined_calls"], 99)
-        self.assertEqual(
-            self.account(baseline=self.baseline())
-            ["legacy_executed_instructions"], 14000)
-
-    def test_codegen_changes_do_not_move_progress(self):
-        rep = self.account(weights={"VM_Call": 900, "R_Draw": 50,
-                                    "Inlined": 70},
-                           baseline=self.baseline())
-        self.assertEqual(rep["legacy_executed_instructions"], 14000)
-
-    def test_vm_replacement_registers(self):
-        calls = {k: v for k, v in self.CALLS.items()
-                 if k != "VM_CallInterpreted"}
-        calls["idt3_rs_vm_run"] = (5, 1000)
-        calls["idt3_shim_vm_call"] = (5, 5)
-        rep = self.account(calls, {**self.WEIGHTS, "idt3_rs_vm_run": 300,
-                                   "idt3_shim_vm_call": 20},
-                           self.baseline())
-        self.assertEqual(rep["legacy_executed_instructions"], 4000)
-        self.assertEqual(rep["ours_executed_instructions"], 5000)
-        self.assertEqual(rep["shim_executed_instructions"], 100)
-
-    def test_renamed_c_is_still_legacy(self):
-        calls = {**self.CALLS, "R_Draw2": self.CALLS["R_Draw"]}
-        del calls["R_Draw"]
-        rep = self.account(calls, {"VM_Call": 600, "R_Draw2": 100},
-                           self.baseline())
-        self.assertEqual(rep["legacy_executed_instructions"], 14000)
-        self.assertEqual(rep["unfrozen_legacy_functions"], ["R_Draw2"])
-
-    def test_uninstrumented_rust_is_an_error(self):
-        with self.assertRaises(SystemExit):
-            self.account(weights={**self.WEIGHTS, "idt3_rs_fs_read": 50},
-                         baseline=self.baseline())
-
-    def test_old_baseline_leaves_interpreter_out(self):
-        rep = self.account(baseline={"weights": self.WEIGHTS})
-        self.assertEqual(rep["legacy_executed_instructions"], 4000)
-        self.assertFalse(rep["interpreter_counted"])
-
-    def test_lost_counters_are_an_error(self):
-        # A C function that still runs but is no longer counted would
-        # read as eliminated.
-        base = {**self.baseline(), "instrumented": self.NAMES}
-
-        def account(instrumented, weights):
-            h = self.prof.name_hash
-            counts = {h(n): self.CALLS[n] for n in instrumented
-                      if n in self.CALLS}
-            return self.prof.account(counts, instrumented, weights, base)
-
-        account(self.NAMES, self.WEIGHTS)
-        without = [n for n in self.NAMES if n != "R_Draw"]
-        with self.assertRaisesRegex(SystemExit, "R_Draw"):
-            account(without, self.WEIGHTS)
-        # No longer linked: that is real progress.
-        rep = account(without, {"VM_Call": 600})
-        self.assertEqual(rep["legacy_executed_instructions"], 13000)
-
-    def test_lost_counters_with_shared_static_names(self):
-        base = {"instrumented": ["a.c:run", "a.c:init", "b.c:run"]}
-        lost = self.prof.lost_counters
-        both = {"run": 5, "run_12": 5, "init": 5}
-        self.assertEqual(lost(base, base["instrumented"], both), [])
-        self.assertEqual(lost(base, ["a.c:init", "b.c:run"], both),
-                         ["a.c:run"])
-        self.assertEqual(lost(base, ["b.c:run"], both),
-                         ["a.c:init", "a.c:run"])
-        # a.c was replaced; the remaining body is b.c's.
-        self.assertEqual(lost(base, ["b.c:run"], {"run": 5}), [])
-        # One body, but a.c is still built: do not guess.
-        self.assertEqual(lost(base, ["a.c:init", "b.c:run"],
-                              {"run": 5, "init": 5}), ["a.c:run"])
-
-    def test_harness_jpeg_is_not_engine_cost(self):
-        calls = {**self.CALLS, "jchuff.c:emit_bits_s": (50, 50)}
-        weights = {**self.WEIGHTS, "emit_bits_s": 10}
-        rep = self.account(calls, weights)
-        self.assertEqual(rep["legacy_executed_instructions"], 14000)
-        self.assertEqual(rep["harness_executed_instructions"], 500)
-        self.assertEqual(rep["harness_functions"], ["jchuff.c:emit_bits_s"])
-        self.assertNotIn("jchuff.c:emit_bits_s",
-                         [t["name"] for t in rep["top"]])
-        # A baseline that charged it must be compared like for like.
-        old = {**self.baseline(), "weights": weights}
-        self.assertEqual(self.account(calls, weights, old)
-                         ["legacy_executed_instructions"], 14500)
-        # Texture loading is engine work and stays charged.
-        for name in ("jdhuff.c:decode_mcu", "jpeg_idct_islow",
-                     "jpeg_read_header", "jmemmgr.c:alloc_small",
-                     "jpeg_alloc_quant_table", "R_LoadJPG",
-                     "huffman.c:increment", "jpeg_destroy"):
-            self.assertIsNone(self.prof.HARNESS.match(name), name)
-
-    def test_misread_dump_is_rejected(self):
-        # A wrong record stride gives repeatable counts for the wrong
-        # functions: that is how the first frozen baseline went bad.
-        h = self.prof.name_hash
-        good = {h("Com_Frame"): (9, 9), h("R_Draw"): (1, 1)}
-        names = ["Com_Frame", "R_Draw"]
-        self.prof.check_dump(good, 0, names, {})
-        for counts, remainder in (
-                ({h("R_Draw"): (1, 1)}, 0),            # frame loop missing
-                ({**good, "00000000deadbeef": (1, 1)}, 0),
-                (good, 8), (good, None)):              # None: old hook
-            with self.assertRaises(SystemExit):
-                self.prof.check_dump(counts, remainder, names, {})
-
-    def test_origin(self):
-        for name, want in (
-                ("_RNvCs1_4idt34step", "ours"),
-                ("_ZN4idt34step17h0123456789abcdefE", "ours"),
-                ("_ZNSt3__26vectorE", "legacy"),
-                ("R_Draw", "legacy"), ("idt3_shim_x", "shim")):
-            self.assertEqual(self.prof.origin_of(name), want, name)
-
+    def test_measured_missing_coverage_is_none(self):
+        from loop.progress import measured
+        with tempfile.TemporaryDirectory() as td:
+            self.assertIsNone(measured(Path(td)))
 
 class ProgressTest(unittest.TestCase):
     def test_proxy_and_measured(self):
@@ -1827,7 +1719,8 @@ ap.add_argument("--dist")
 ap.add_argument("--out")
 ap.add_argument("--golden")
 a = ap.parse_args()
-value = (Path(a.dist) / "ioquake3.wasm").read_text()
+wasm = Path(a.dist) / "host_web.wasm"
+value = (wasm if wasm.exists() else Path(a.dist) / "ioquake3.wasm").read_text()
 if a.mode == "record":
     Path(a.out).mkdir(parents=True, exist_ok=True)
     (Path(a.out) / "ledger.jsonl").write_text(value)
@@ -2067,11 +1960,6 @@ class CorpusSessionsTest(TempRepo):
                          f'{{ package = "idt3-{dep}", '
                          f'path = "../{dep}" }}\n')
             (d / "Cargo.toml").write_text(text)
-        (self.tmp / "binder").mkdir(exist_ok=True)
-        (self.tmp / "binder/Cargo.toml").write_text(
-            '[package]\nname = "idt3-binder"\n[dependencies]\n'
-            + "".join(f'{m} = {{ package = "idt3-{m}", '
-                      f'path = "../rust/{m}" }}\n' for m in members))
 
     def _commit(self, msg):
         git(self.tmp, "add", "-A")
@@ -2198,11 +2086,10 @@ class CorpusSessionsTest(TempRepo):
         def selected(changed):
             return sorted(n for n, s in scopes.items()
                           if check_applies(n, s, changed, graph))
-        # Binder/shim/build-script: no root depends on the binder,
-        # so no differential checks; build+corpus+sanity judge it.
-        self.assertEqual(selected(["binder/src/lib.rs"]), [])
-        self.assertEqual(selected(["binder/seams.toml",
-                                   "tools/build.sh"]), [])
+        # Shim/build-script paths in no crate select no
+        # differential checks; build+corpus+sanity judge them.
+        self.assertEqual(selected(["engine/code/client/cl_rust.c"]), [])
+        self.assertEqual(selected(["tools/build.sh"]), [])
         # Shared formats: downstream render+audio, not qvm or C-only.
         self.assertEqual(selected(["rust/formats/src/script.rs"]),
                          ["audio-check", "render-check"])
@@ -2222,8 +2109,8 @@ class CorpusSessionsTest(TempRepo):
             graph))
 
     def test_real_checks_select_by_crate_graph(self):
-        # The merged specs against the real graph: binder/shim
-        # selects none, render only render-rooted ones, docs none.
+        # The merged specs against the real graph: shim C selects
+        # none, render only render-rooted ones, docs none.
         # Corpus-session checks are judged by corpus.
         from loop.gate import check_applies, check_scope, crate_graph
         root = REAL_LOOP.parent
@@ -2238,7 +2125,7 @@ class CorpusSessionsTest(TempRepo):
         def selected(changed):
             return sorted(n for n, s in specs.items()
                           if check_applies(n, s, changed, graph))
-        self.assertEqual(selected(["binder/src/lib.rs"]), [])
+        self.assertEqual(selected(["engine/code/client/cl_rust.c"]), [])
         render = selected(["rust/render/src/world.rs"])
         self.assertTrue(render)
         self.assertLess(len(render), len(specs))
@@ -2436,7 +2323,7 @@ class PipelineTest(TempRepo):
         self.assertEqual(merge_decision(["a.c"], ["a.c"]),
                          "rebase_reeval")
         self.assertEqual(
-            merge_decision(["binder/seams.toml"], ["rust/x.rs"]),
+            merge_decision(["rust/Cargo.toml"], ["rust/x.rs"]),
             "rebase_reeval")
         self.assertEqual(merge_decision([], ["rust/x.rs"]), "merge")
         active = [{"attempt_id": "a1", "task_key": "sound mixer",

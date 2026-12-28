@@ -26,7 +26,7 @@ fi
 "$EMSDK_DIR/emsdk" install "$EMSDK_VERSION"
 "$EMSDK_DIR/emsdk" activate "$EMSDK_VERSION"
 
-# Rust for binder/. The version is pinned in binder/rust-toolchain.toml.
+# Rust for the product. The version is pinned in rust/rust-toolchain.toml.
 command -v rustup >/dev/null || PATH="$HOME/.cargo/bin:$PATH"
 if ! command -v rustup >/dev/null; then
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |

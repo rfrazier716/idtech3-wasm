@@ -43,7 +43,7 @@ deps = ["abi", "formats"]
 
 # Preprocessor script tokenizer (the PC_* host traps). Historically in
 # botlib; not bot behavior. Bots, client, and runtime consume it; it
-# depends on nothing, not even abi (the binder marshals pc_token_t).
+# depends on nothing, not even abi.
 [crate.script]
 path = "rust/script"
 deps = []
@@ -82,14 +82,6 @@ path = "rust/host-native"
 deps = ["runtime"]
 std = true
 
-# Harness/reference only since the raw entry flip: links retained
-# C to Rust subsystems for comparison. Not in the product artifact.
-[crate.binder]
-path = "binder"
-deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "runtime", "script"]
-std = true
-unsafe = true
-
 # M3.8 bot dry run, never shipped: host-links real botlib and the
 # adapter against the server host; nothing may depend on it.
 [crate.bot-dry-run]
@@ -99,8 +91,8 @@ std = true
 unsafe = true
 
 # Check-only domain shims (M7.3 gate re-roots): snapshot-codec and
-# collision coverage calls the domain crates through these instead of
-# the retired binder crossings. Never shipped; nothing may depend on
+# collision coverage calls the domain crates through these.
+# Never shipped; nothing may depend on
 # them (no other crate lists them).
 [crate.snapshot-codec-shim]
 path = "harness/checks/snapshot-codec/shim"
@@ -142,7 +134,7 @@ unsafe = true
 # Generated Rust guest trap bindings (M1, Rust QVM game libraries):
 # not a Cargo package yet, the M2 guest crate consumes these files.
 # unsafe because the extern declarations are the QVM trap boundary
-# itself, the guest-side mirror of the binder crossings.
+# itself, the guest-side trap boundary.
 [crate.qvm-guest-bindings]
 path = "harness/checks/qvm-traps/generated"
 deps = []

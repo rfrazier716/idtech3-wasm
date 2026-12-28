@@ -38,12 +38,12 @@ renderer, the server host, the client host and transport, and
 botlib are Rust. The C client, server, renderer, and botlib are out
 of the product build; their source stays in `engine/` as reference
 for the harness and differential checks, not built into the
-product. What C remains in the harness/reference build is the
-binder (`binder/`, 318 declared crossings in `binder/seams.toml`,
-155 retired sources in `binder/retired.toml`) and two retained
-adapters (`cl_retained.c`, `net_retained.c`) whose surfaces have
-named later owners; see
-[docs/architecture.md](docs/architecture.md).
+product, and no C is linked into the shipped artifact at all:
+the product guardrail proves every linked object is a Rust
+codegen unit. The binder and the Emscripten harness build are
+deleted; Emscripten remains only for the differential checks'
+C reference arms and for building the frozen all-C reference
+from history. See [docs/architecture.md](docs/architecture.md).
 
 Equivalence is checked, not asserted: seeded deterministic playback
 (two runs of the bundled demo, seed 1337, byte-identical ledgers and
@@ -157,11 +157,11 @@ python3 -m http.server -d dist 8000  # open http://localhost:8000/ and pick a ga
 ./tools/corpus.py run S1             # one corpus session vs its locked golden
 ```
 
-The product build needs no Emscripten. The Emscripten/CMake build
-is the harness and reference build (`tools/build-harness.sh`); it
-needs emsdk sourced (`source ~/.emsdk/emsdk_env.sh`), and after a
-failed CMake configure, `rm -rf build` before retrying. Never export
-`CC=emcc` globally: host tools need the host compiler.
+The product build needs no Emscripten. emsdk (installed by
+`tools/setup.sh`) is only for the differential checks that compile
+C reference arms with emcc, and for building the frozen all-C
+reference from history. Never export `CC=emcc` globally: host
+tools need the host compiler.
 
 `tools/sanity.py` is the first tier: forbidden paths, asset guard,
 doc images referenced from a kept doc, generated docs fresh
@@ -178,8 +178,6 @@ evaluations (corpus ledgers, checks) are the second tier.
   `idtech3-wasm:` so upstream merges stay clean); retained C source
   is reference for the harness, not product code
 - `rust/` — the Rust engine's crates and their design rules
-- `binder/` — Rust static library linked into the harness/reference
-  C build; not in the product artifact
 - `web/` — embedding page and JS shell (the consumer contract)
 - `guest/` — Rust guest modules and the QVM authoring libraries
 - `examples/` — example games and guests
@@ -187,7 +185,7 @@ evaluations (corpus ledgers, checks) are the second tier.
 - `docs/` — architecture, harness design, coverage, perf, tutorials
 - `tools/` — build, asset fetch, harness pack, asset guard,
   `sanity.py`, `corpus.py`
-- `loop/` — gate, corpus, and profile machinery
+- `loop/` — gate and corpus machinery
 
 Every developer tool is indexed with exact invocations in
 [docs/tools/README.md](docs/tools/README.md); the slice checks are

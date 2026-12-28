@@ -5,32 +5,10 @@
   check-rust-guardrails.py product           needs tools/build.sh output;
                                              judges dist/host_web.wasm
                                              imports, cbot absence, size,
-                                             and retired C absence in
+                                             and C absence in
                                              build/host_web.map
-  check-rust-guardrails.py harness           needs tools/build-harness.sh
-                                             output and emsdk; judges the
-                                             harness/reference default
-                                             (rust-pc + rust-botlib on,
-                                             cbot off)
-  check-rust-guardrails.py harness --feature cbot
-                                             the harness build also had
-                                             that binder feature on
-                                             (IDT3_CBOT=1 profiling build)
-  check-rust-guardrails.py harness --without-feature rust-pc
-                                             escape-hatch harness build
-                                             (IDT3_RUST_PC=0, likewise
-                                             rust-botlib); feature seams
-                                             not in the judged set must be
-                                             absent from the library and
-                                             unlinked in the harness build
-  check-rust-guardrails.py harness --write-imports
-                                             accept the current harness
-                                             host imports
-  check-rust-guardrails.py needs-reference   exit 0 if `harness` needs
-                                             tools/build-reference-map.sh
-
-Policy: rust/guardrails.toml, rust/DEPENDENCIES.md, rust/wasm-imports.txt,
-rust/host-imports-target.txt, binder/seams.toml, binder/retired.toml.
+Policy: rust/guardrails.toml, rust/DEPENDENCIES.md,
+rust/host-imports-target.txt.
 Exit 1 if any check fails.
 Tests, one seeded violation or more per rule: tools/tests/.
 
@@ -55,15 +33,6 @@ from datetime import date
 from pathlib import Path
 
 WASM_TARGET = "wasm32-unknown-unknown"
-# Binder features tools/build-harness.sh enables in the
-# harness/reference default (M5 flip, 2026-12-25): Rust PC parser
-# and Rust botlib, C kept behind IDT3_RUST_PC=0 /
-# IDT3_RUST_BOTLIB=0 escape hatches. `harness` judges this
-# configuration unless --feature / --without-feature say
-# otherwise, so the default harness build must link these seams
-# and must not link cbot's. The shipped raw product has no binder
-# features; `product` judges its imports and cbot absence.
-PRODUCT_FEATURES = ("rust-pc", "rust-botlib")
 TEST_DIRS = {"tests", "benches", "examples"}
 TEST_KINDS = {"test", "bench", "example"}
 
@@ -560,92 +529,6 @@ def check_checks_have_teeth(repo: Repo):
     return errors, ", ".join(d.name for d in dirs)
 
 
-def binder_features(repo: Repo) -> set[str]:
-    """Feature names binder/Cargo.toml declares."""
-    path = repo.root / "binder/Cargo.toml"
-    if not path.is_file():
-        return set()
-    with open(path, "rb") as f:
-        return set(tomllib.load(f).get("features", {}))
-
-
-def check_manifests(repo: Repo):
-    """Form of seams.toml and retired.toml; `harness` checks they are true."""
-    errors, seen = [], set()
-    seams = repo.toml_list("binder/seams.toml", "seam")
-    features = binder_features(repo)
-    for s in seams:
-        name = s.get("symbol", "?")
-        if set(s) - {"unlinked_until", "feature"} != {"symbol", "direction",
-                                            "kind", "callers", "pointers",
-                                            "removed_by"}:
-            errors.append(f"seam {name}: wrong set of fields")
-            continue
-        if "feature" in s and s["feature"] not in features:
-            # A feature seam exists only in builds with that binder
-            # feature on (cbot: IDT3_CBOT=1 profiling builds). Naming
-            # a feature the binder does not have would make the seam
-            # unconditionally absent and the harness check vacuous.
-            errors.append(f"seam {name}: feature {s['feature']!r} is not "
-                          "a binder Cargo feature")
-        if "unlinked_until" in s:
-            # Declared seam whose C caller is dead, so the linker GCs
-            # it out of the product. Allowed only with an expiry: by
-            # then it must be retired or re-linked (harness check).
-            try:
-                date.fromisoformat(s["unlinked_until"])
-            except (TypeError, ValueError):
-                errors.append(f"seam {name}: unlinked_until is not a "
-                              "YYYY-MM-DD date")
-            if s["direction"] != "c-to-rust":
-                errors.append(f"seam {name}: unlinked_until only makes "
-                              "sense for c-to-rust seams")
-        if name in seen:
-            errors.append(f"seam {name}: listed twice")
-        seen.add(name)
-        if s["kind"] not in ("contract", "seam"):
-            errors.append(f"seam {name}: kind {s['kind']!r} must be contract or seam")
-        if s["direction"] not in ("c-to-rust", "rust-to-c"):
-            errors.append(f"seam {name}: direction {s['direction']!r}")
-        if not s["callers"] or not s["removed_by"]:
-            errors.append(f"seam {name}: callers and removed_by must not be empty")
-        if any(set(p) != {"name", "owner", "lifetime"} for p in s["pointers"]):
-            errors.append(f"seam {name}: a pointer needs name, owner, lifetime")
-    retired = repo.toml_list("binder/retired.toml", "retired")
-    for r in retired:
-        name = r.get("symbol", r.get("source", "?"))
-        if "check" not in r and "oracle" in r:  # pre-rename tree
-            r = dict(r)
-            r["check"] = r.pop("oracle")
-        if set(r) | {"symbol", "scope"} != {"symbol", "source", "slice",
-                                              "check", "scope"}:
-            errors.append(f"retired {name}: wrong set of fields")
-            continue
-        # scope = "product": retired from the shipped raw product
-        # at the entry flip, retained in the harness/reference
-        # build. Product mode proves absence in the product map;
-        # harness mode proves presence in the harness map, so the
-        # reference leg cannot silently vanish either. No scope:
-        # retired everywhere, absent from the harness map and
-        # present in the all-C reference map.
-        if r.get("scope") not in (None, "product"):
-            errors.append(f"retired {name}: scope {r['scope']!r} "
-                          "must be \"product\" or absent")
-        if not re.fullmatch(r"engine/.+\.c", r["source"]):
-            errors.append(f"retired {name}: source must be a C file in engine/")
-        if not r["slice"]:
-            errors.append(f"retired {name}: slice must not be empty")
-        if not r["check"] or not (
-                (repo.root / "harness/checks" / r["check"]
-                 / "check.json").is_file()
-                or (repo.root / "harness/oracles" / r["check"]
-                    / "oracle.json").is_file()):
-            errors.append(f"retired {name}: no check {r['check']!r}")
-    gated = sum(1 for s in seams if "feature" in s)
-    note = f"{len(seams)} seams"
-    if gated:
-        note += f" ({gated} feature-gated)"
-    return errors, f"{note}, {len(retired)} retired"
 
 
 TARGET_IMPORT_GROUPS = {"log", "clock", "random", "gl", "audio",
@@ -655,8 +538,7 @@ TARGET_IMPORT_GROUPS = {"log", "clock", "random", "gl", "audio",
 def check_target_imports(repo: Repo):
     """Form of rust/host-imports-target.txt, the product import
     contract: grouped module.name lines, known groups only, no
-    duplicates, and the gl group matching the binder GL surface,
-    the harness build's direct _gl imports, and the raw product
+    duplicates, and the gl group matching the raw product
     declarations in rust/host-web/src/gl_imports.rs exactly.
     Product mode judges the shipped module's imports as a subset
     of this list; the non-gl names are declared contract the
@@ -683,31 +565,6 @@ def check_target_imports(repo: Repo):
                           f"unknown group {group!r}")
         if group == "gl":
             gl_target.add(name)
-    gl_seams = {s["symbol"] for s in repo.toml_list("binder/seams.toml",
-                                                     "seam")
-                if s["symbol"].startswith("gl")}
-    imports_path = repo.root / "rust/wasm-imports.txt"
-    gl_current = set()
-    if imports_path.exists():
-        gl_current = {entry[1:] for entry in
-                      (line.split("#")[0].strip()
-                       for line in imports_path.read_text().splitlines())
-                      if entry.startswith("_gl")}
-    for name in sorted(gl_seams - gl_target):
-        errors.append(f"host-imports-target: gl.{name} is a binder "
-                      "GL seam but not in the target allowlist")
-    for name in sorted(gl_target - gl_seams):
-        errors.append(f"host-imports-target: gl.{name} is in the "
-                      "target allowlist but is not a binder GL seam")
-    if gl_current:
-        for name in sorted(gl_current - gl_target):
-            errors.append(f"host-imports-target: gl.{name} is "
-                          "imported today as _" + name + " but not "
-                          "in the target allowlist")
-        for name in sorted(gl_target - gl_current):
-            errors.append(f"host-imports-target: gl.{name} is in "
-                          "the target allowlist but not imported "
-                          "today; the rename must not invent calls")
     gl_declared = set()
     gl_path = repo.root / "rust/host-web/src/gl_imports.rs"
     if gl_path.is_file():
@@ -732,12 +589,11 @@ def check_cbot_default_off(repo: Repo):
 
     Dependency direction allows runtime -> cbot regardless of
     features, so the feature graph itself needs this leg: no
-    default feature in host-web, runtime, or binder may enable
-    cbot directly or transitively.
+    default feature in host-web or runtime may enable cbot
+    directly or transitively.
     """
     errors = []
-    for rel in ("rust/host-web/Cargo.toml", "rust/runtime/Cargo.toml",
-                "binder/Cargo.toml"):
+    for rel in ("rust/host-web/Cargo.toml", "rust/runtime/Cargo.toml"):
         path = repo.root / rel
         if not path.is_file():
             continue
@@ -759,61 +615,9 @@ def check_cbot_default_off(repo: Repo):
 
 # ----------------------------------------------------------- artifact checks
 
-RUST_ARCHIVE = "libidt3_binder.a("
-LINKER_SYMBOLS = {"__indirect_function_table", "__stack_pointer",
-                  "__linear_memory", "__memory_base", "__table_base"}
 
 
-def library_symbols(lib: Path, nm: str) -> tuple[set[str], set[str]]:
-    """(exported, imported) symbols of a static library."""
-    r = subprocess.run([nm, "--extern-only", str(lib)], capture_output=True, text=True)
-    if r.returncode:
-        raise CheckError(f"{nm} {lib}: {r.stderr.strip()}")
-    exported, imported = set(), set()
-    for line in r.stdout.splitlines():
-        m = re.fullmatch(r"\s*(?:[0-9a-f]+\s+)?([A-Za-z])\s+(\S+)", line)
-        if m:
-            (imported if m[1] in "Uwv" else exported).add(m[2])
-    return exported, imported - exported - LINKER_SYMBOLS
 
-
-def unknown_features(seams, features) -> list[str]:
-    """--feature names no seam declares: a typo would silently judge
-    the wrong build configuration, so it is an error, not a no-op."""
-    declared = {s["feature"] for s in seams if "feature" in s}
-    return [f"--feature {f}: no seam in seams.toml declares it"
-            for f in sorted(set(features) - declared)]
-
-
-def check_seams_declared(repo: Repo, lib: Path, nm: str, features=()):
-    seams = repo.toml_list("binder/seams.toml", "seam")
-    errors = unknown_features(seams, features)
-    declared = {"c-to-rust": set(), "rust-to-c": set()}
-    gated_off = {"c-to-rust": {}, "rust-to-c": {}}
-    for s in seams:
-        if "feature" in s and s["feature"] not in features:
-            gated_off.setdefault(s["direction"], {})[s["symbol"]] = s["feature"]
-        else:
-            declared.setdefault(s["direction"], set()).add(s["symbol"])
-    exported, imported = library_symbols(lib, nm)
-    for have, direction, word in ((exported, "c-to-rust", "exported"),
-                                  (imported, "rust-to-c", "imported")):
-        # A feature seam in a build without its feature is the
-        # distribution leak this check exists to catch (cbot in a
-        # shipped client); name it as such, not as undeclared.
-        errors += [f"{s} is a feature {gated_off[direction][s]!r} seam "
-                   f"but is {word} in a build without that feature"
-                   for s in sorted(have & gated_off[direction].keys())]
-        errors += [f"{s} is {word} but not a {direction} seam in seams.toml"
-                   for s in sorted(have - declared[direction]
-                                   - gated_off[direction].keys())]
-        errors += [f"{s} is a {direction} seam in seams.toml but not {word}"
-                   for s in sorted(declared[direction] - have)]
-    absent = sum(len(v) for v in gated_off.values())
-    note = f"{len(exported)} exported, {len(imported)} imported"
-    if absent:
-        note += f", {absent} feature seam(s) gated off in this configuration"
-    return errors, note
 
 
 def read_link_map(path: Path) -> dict[str, set[str]]:
@@ -833,93 +637,8 @@ def read_link_map(path: Path) -> dict[str, set[str]]:
     return symbols
 
 
-def check_retired(repo: Repo, map_path: Path, reference_path: Path,
-                  features=()):
-    product, errors = read_link_map(map_path), []
-    seams = repo.toml_list("binder/seams.toml", "seam")
-    errors += unknown_features(seams, features)
-    # Also shows that this is the map of a product that links our library.
-    unlinked_allowed = 0
-    feature_absent = 0
-    for s in seams:
-        if "feature" in s and s["feature"] not in features:
-            # Declared but gated off in this build (cbot in a
-            # distribution build): absence is required, not excused.
-            # Linked anyway means the feature leaked into a build
-            # that must not carry it.
-            if any(RUST_ARCHIVE in o
-                   for o in product.get(s["symbol"], ())):
-                errors.append(
-                    f"seam {s['symbol']} is a feature {s['feature']!r} "
-                    "seam but is linked into a build without that feature")
-            else:
-                feature_absent += 1
-            continue
-        if s["direction"] == "c-to-rust" and not any(
-                RUST_ARCHIVE in o for o in product.get(s["symbol"], ())):
-            until = s.get("unlinked_until")
-            if until and date.fromisoformat(until) >= date.today():
-                unlinked_allowed += 1
-                continue
-            if until:
-                errors.append(f"seam {s['symbol']} is not linked into "
-                              f"the product and its unlinked_until "
-                              f"{until} has expired; retire or re-link it")
-            else:
-                errors.append(f"seam {s['symbol']} is not linked into "
-                              "the product")
-    retired = repo.toml_list("binder/retired.toml", "retired")
-    if not retired:
-        note = "VACUOUS: binder/retired.toml is empty, no C replaced yet"
-        if unlinked_allowed:
-            note += f", {unlinked_allowed} unlinked seam(s) within expiry"
-        if feature_absent:
-            note += f", {feature_absent} feature seam(s) absent as required"
-        return errors, note
-    if not reference_path.is_file():
-        raise CheckError(f"{reference_path} is missing; run tools/build-reference-map.sh")
-    reference = read_link_map(reference_path)
 
-    for r in retired:
-        source = "/" + r["source"].removeprefix("engine/") + ".o"
-
-        def from_source(objects):
-            return {o for o in objects if o.endswith((source, source + ")"))}
-        if r.get("scope") == "product":
-            # Retired from the product only: the harness build is
-            # the retained reference and must still link it.
-            # Absence from the shipped product is judged in
-            # product mode against the product linker map.
-            if not any(from_source(o) for o in product.values()):
-                errors.append(f"{r['source']} is product-retired but "
-                              "not linked into the harness reference")
-            continue
-        symbol = r.get("symbol")
-        if symbol is None:
-            if not any(from_source(o) for o in reference.values()):
-                errors.append(f"{r['source']} is not in the reference build")
-            left = sorted(s for s, o in product.items() if from_source(o))
-            if left:
-                errors.append(f"{r['source']} is still linked: {', '.join(left[:5])}")
-            continue
-        before = reference.get(symbol, set())
-        if not from_source(before):
-            errors.append(f"{symbol} ({r['source']}) is not in the reference build")
-        # Rust may export the same name, and an unrelated C file may have a
-        # static of that name, but only if the reference has it too.
-        unrelated = before - from_source(before)
-        left = {o for o in product.get(symbol, ()) if RUST_ARCHIVE not in o} - unrelated
-        if left:
-            errors.append(f"{symbol} is still linked from {', '.join(sorted(left))}")
-    note = f"{len(retired)} entries"
-    if unlinked_allowed:
-        note += f", {unlinked_allowed} unlinked seam(s) within expiry"
-    if feature_absent:
-        note += f", {feature_absent} feature seam(s) absent as required"
-    return errors, note
-
-
-def check_size(repo: Repo, wasm: Path, mode: str = "harness"):
+def check_size(repo: Repo, wasm: Path, mode: str = "product"):
     """Report shipped-file sizes. Ryan nuked the size ceiling
     2026-12-24: size is trend signal, never a failing guardrail."""
     policy = repo.policy["size"]
@@ -992,42 +711,9 @@ def wasm_imports(path: Path) -> list[tuple[str, str, str]]:
     return imports
 
 
-def host_imports(wasm: Path) -> set[str]:
-    """Readable names of the imports. Emscripten shortens them to `a.ib`;
-    its JS file says which host function each one is."""
-    names, js = {}, wasm.with_suffix(".js")
-    if js.is_file():
-        tables = re.findall(r"\bwasmImports\s*=\s*\{([^{}]*)\}", js.read_text())
-        if len(tables) != 1:
-            raise CheckError(f"{js}: expected one plain wasmImports table, "
-                             f"found {len(tables)}")
-        for entry in filter(None, (e.strip() for e in tables[0].split(","))):
-            m = re.fullmatch(r"""(["']?)([\w$]+)\1(?:\s*:\s*([\w$]+))?""", entry)
-            if not m:
-                raise CheckError(f"{js}: cannot read wasmImports entry {entry!r}")
-            names[m[2]] = m[3] or m[2]
-    return {names.get(field, f"{module}.{field}") if kind == "func"
-            else f"{kind} {module}.{field}"
-            for kind, module, field in wasm_imports(wasm)}
 
 
-IMPORTS_HEADER = """\
-# Host functions the harness build imports, one per line. Must match it
-# exactly. The goal is to shorten this list; a new entry needs a reason in
-# the commit message.
-# Regenerate: python3 tools/check-rust-guardrails.py harness --write-imports
-"""
 
-
-def check_imports(repo: Repo, wasm: Path):
-    text = (repo.root / "rust/wasm-imports.txt").read_text()
-    allowed = {s for s in (line.split("#")[0].strip() for line in text.splitlines()) if s}
-    actual = host_imports(wasm)
-    errors = [f"{s} is imported but not in rust/wasm-imports.txt"
-              for s in sorted(actual - allowed)]
-    errors += [f"{s} is in rust/wasm-imports.txt but not imported"
-               for s in sorted(allowed - actual)]
-    return errors, f"{len(actual)} imports"
 
 def check_product_imports(repo: Repo, wasm: Path):
     """Shipped raw module imports: subset of the target contract.
@@ -1040,6 +726,9 @@ def check_product_imports(repo: Repo, wasm: Path):
     allowed = {s for s in (line.split("#")[0].strip()
                            for line in text.splitlines()) if s}
     errors, actual = [], set()
+    gl_target = {name.split(".", 1)[1] for name in allowed
+                 if name.startswith("gl.")}
+    gl_actual = set()
     for kind, module, field in wasm_imports(wasm):
         name = f"{module}.{field}"
         if kind != "func":
@@ -1050,7 +739,16 @@ def check_product_imports(repo: Repo, wasm: Path):
                           "rust/host-imports-target.txt")
         else:
             actual.add(name)
-    return errors, f"{len(actual)} imports, subset of {len(allowed)} target"
+            if module == "gl":
+                gl_actual.add(field)
+    # The gl group is exact, not subset: every declared GL entry
+    # point is imported and none is invented. Non-gl groups stay
+    # subset (declared contract not yet imported).
+    errors += [f"gl.{name} is in the target allowlist but not imported"
+               for name in sorted(gl_target - gl_actual)]
+    return errors, (f"{len(actual)} imports, gl exact "
+                    f"({len(gl_actual)}/{len(gl_target)}), subset of "
+                    f"{len(allowed)} target")
 
 
 CBOT_MARKERS = (b"cl_cbot", b"cl_cbot_seed", b"cl_cbot_debug",
@@ -1073,14 +771,13 @@ def check_product_cbot_absent(repo: Repo, wasm: Path):
 
 
 def check_product_retired(repo: Repo, map_path: Path):
-    """Retired C is absent from the shipped raw product.
+    """No C is linked into the shipped raw product.
 
     The product linker map (tools/build.sh writes
     build/host_web.map) names every linked object. Every object
-    must be a Rust codegen unit or the linker internal object,
-    and no retired source may appear. This is the product leg
-    for scope = "product" retired entries and a second leg for
-    the rest; harness mode judges the harness map.
+    must be a Rust codegen unit or the linker internal object.
+    That is stronger than a retired-source list: any C object,
+    retired or not, fails.
     """
     product = read_link_map(map_path)
     errors = []
@@ -1089,16 +786,7 @@ def check_product_retired(repo: Repo, map_path: Path):
         inner = o.rsplit("(", 1)[-1].rstrip(")")
         if o != "<internal>" and not inner.endswith(".rcgu.o"):
             errors.append(f"non-Rust object linked into the product: {o}")
-    for r in repo.toml_list("binder/retired.toml", "retired"):
-        source = "/" + r["source"].removeprefix("engine/") + ".o"
-        left = sorted(s for s, objs in product.items()
-                      if any(o.endswith((source, source + ")"))
-                             for o in objs))
-        if left:
-            errors.append(f"{r['source']} is still linked into the "
-                          f"product: {', '.join(left[:5])}")
-    retired = repo.toml_list("binder/retired.toml", "retired")
-    return errors, f"{len(retired)} retired absent, {len(objects)} objects"
+    return errors, f"{len(objects)} objects, all Rust"
 
 
 # ---------------------------------------------------------------------- main
@@ -1121,36 +809,15 @@ def run(checks) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("mode", choices=("source", "product", "harness",
-                                     "needs-reference"))
+    ap.add_argument("mode", choices=("source", "product"))
     ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
     ap.add_argument("--wasm", type=Path,
-                    help="default: dist/host_web.wasm for product, "
-                         "dist-harness/ioquake3.wasm for harness; "
-                         "the .js file is expected next to it")
+                    help="product: default dist/host_web.wasm")
     ap.add_argument("--map", type=Path,
-                    help="product: default build/host_web.map; "
-                         "harness: default build/ioquake3.map")
-    ap.add_argument("--reference-map", type=Path,
-                    help="harness: default build/reference.map")
-    ap.add_argument("--binder-lib", type=Path,
-                    help="harness: default build/rust/libidt3_binder.a")
-    ap.add_argument("--nm", default="emnm")
-    ap.add_argument("--write-imports", action="store_true",
-                    help="harness only: accept current harness imports")
-    ap.add_argument("--feature", action="append", default=[],
-                    help="harness: extra binder feature the build had "
-                         "on beyond the harness default (repeatable)")
-    ap.add_argument("--without-feature", action="append", default=[],
-                    help="harness: harness-default binder feature the "
-                         "build had off, e.g. an IDT3_RUST_PC=0 escape "
-                         "hatch (repeatable); its seams must be absent")
+                    help="product: default build/host_web.map")
     args = ap.parse_args(argv)
     repo = Repo(args.root)
     root = repo.root
-
-    if args.mode == "needs-reference":
-        return 0 if repo.toml_list("binder/retired.toml", "retired") else 1
     if args.mode == "source":
         return run([
             ("policy paths exist", check_policy_paths, repo),
@@ -1162,47 +829,16 @@ def main(argv=None) -> int:
             ("dependencies approved", check_dependencies_approved, repo),
             ("no banned crates", check_no_banned_crates, repo),
             ("checks have teeth", check_checks_have_teeth, repo),
-            ("binder manifests", check_manifests, repo),
             ("target host imports", check_target_imports, repo),
             ("cbot default off", check_cbot_default_off, repo),
         ])
-    if args.mode == "product":
-        if (args.feature or args.without_feature or args.write_imports
-                or args.reference_map or args.binder_lib):
-            ap.error("product mode takes no binder feature or "
-                     "--write-imports options; those judge the harness build")
-        wasm = args.wasm or root / "dist/host_web.wasm"
-        return run([
-            ("size report", check_size, repo, wasm, "product"),
-            ("product imports", check_product_imports, repo, wasm),
-            ("product cbot absent", check_product_cbot_absent, repo, wasm),
-            ("product retired C absent", check_product_retired, repo,
-             args.map or root / "build/host_web.map"),
-        ])
-    wasm = args.wasm or root / "dist-harness/ioquake3.wasm"
-    if args.write_imports:
-        (root / "rust/wasm-imports.txt").write_text(
-            IMPORTS_HEADER + "".join(s + "\n" for s in sorted(host_imports(wasm))))
-    # A typo here would silently judge the wrong configuration.
-    bad = sorted(set(args.without_feature) - set(PRODUCT_FEATURES))
-    if bad:
-        ap.error(f"--without-feature {bad[0]}: not a harness-default "
-                 f"feature {PRODUCT_FEATURES}")
-    both = sorted(set(args.feature) & set(args.without_feature))
-    if both:
-        ap.error(f"--feature and --without-feature both name {both[0]}")
-    features = tuple(f for f in PRODUCT_FEATURES
-                     if f not in args.without_feature) + tuple(args.feature)
+    wasm = args.wasm or root / "dist/host_web.wasm"
     return run([
-        ("seams declared", check_seams_declared, repo,
-         args.binder_lib or root / "build/rust/libidt3_binder.a", args.nm,
-         features),
-        ("retired C is gone", check_retired, repo,
-         args.map or root / "build/ioquake3.map",
-         args.reference_map or root / "build/reference.map",
-         features),
-        ("size report", check_size, repo, wasm, "harness"),
-        ("host imports", check_imports, repo, wasm),
+        ("size report", check_size, repo, wasm, "product"),
+        ("product imports", check_product_imports, repo, wasm),
+        ("product cbot absent", check_product_cbot_absent, repo, wasm),
+        ("product C absent", check_product_retired, repo,
+         args.map or root / "build/host_web.map"),
     ])
 
 if __name__ == "__main__":

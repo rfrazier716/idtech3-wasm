@@ -67,7 +67,12 @@ session twice from the reference, refuses if the two differ, and writes
 the lock. Sessions S2-S8 (bot match, CTF, lifecycle, network schedule, scenes,
 synthetic VMs) fold the checks below into channels of a few boots.
 Corpus scenarios are law: they run on every attempt, and no new
-per-layer evals are added beside them. A per-module differential
+per-layer evals are added beside them. The raw lifecycle movement
+matches locked v4 tick for tick:
+
+![Raw lifecycle movement vs locked v4](images/raw-lifecycle-movement-sbs.jpg)
+
+![Raw product after harness retirement](images/harness-retirement-sbs.jpg) A per-module differential
 check is provisional, scoped to its module, and expires (below).
 
 ## Slice checks (deterministic checks)
@@ -131,7 +136,7 @@ output):
   itself), computed from the cargo dependency graph, so a
   shared-crate (formats, abi) diff selects every downstream
   check automatically and there are no hand-declared paths to
-  drift. No root depends on the binder, so binder, shim C and
+  drift. Shim C and
   build-script diffs select no differential checks; build, corpus
   and sanity judge those. There is no pseudo-crate or
   mutate-everything fallback for them. A check covering only C, with no crate to root
@@ -153,7 +158,7 @@ output):
   `{python}` is the harness Python, `{dist}` the candidate's build with
   the harness pack, `{out}` a scratch directory. The gate runs a copy of
   the check from the baseline commit, with the candidate's `engine/`,
-  `web/`, `rust/`, and `binder/` linked beside it, so paths relative to
+  `web/` and `rust/` linked beside it, so paths relative to
   the check's own file reach the candidate's sources.
 
 Name the check in the `check` field of `task.json`, or say why the

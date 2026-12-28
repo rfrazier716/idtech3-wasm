@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Renderer perf check: timedemo fps / frame time, product vs C baseline.
+"""Renderer perf check: timedemo fps / frame time, raw product vs raw baseline.
 
 Runs the bundled demo (demo088-test1) under `timedemo 1` in a real
 browser via Playwright and parses the engine's own report line
@@ -9,9 +9,10 @@ wall clock, so frames are identical work in every build; wall time
 is the measurement. No fixedtime, no harness ledger: those pin
 determinism for checks and would distort timing.
 
-Defaults: product dist/ and, if present, the C-renderer baseline
-harness/out/c-dist (build it with ./tools/build-c-renderer.sh).
-Runs are interleaved pairs (one Rust, one C, order shuffled per
+Defaults: product dist/ only; --baseline-dist takes a second raw
+dist (a previous main build) for paired comparison. The C-renderer
+baseline retired with the harness build. Runs are interleaved
+pairs (one candidate, one baseline, order shuffled per
 pair) so drift in thermals/background load hits both equally; the
 report gives per-system medians and the paired difference with a 95%
 CI. Default 5 pairs. Browser is headed with real GPU
@@ -22,7 +23,7 @@ on headless hosts, which measures CPU rasterization, not a GPU.
 Usage (repo root, after ./tools/setup.sh and a build):
   .venv/bin/python tools/perf.py
   .venv/bin/python tools/perf.py --runs 5 --width 1920 --height 1080
-  .venv/bin/python tools/perf.py --dist dist --baseline-dist harness/out/c-dist
+  .venv/bin/python tools/perf.py --dist dist --baseline-dist dist-main
 Windows: run inside WSL2 (headed browser needs WSLg or an X server),
 or pass --headless; note WSL2 GPU access goes through the Windows
 driver, which is the point of measuring on your own PC.
@@ -202,11 +203,11 @@ def run_once(dist: Path, args, tag: str = "run", extra_cmds: str = "") -> dict:
                  "+seta r_perfCounters 0", "+wait 20"]
     if os.environ.get("PERF_DEBUG"):
         print(f"debug cmds: {cmds}", file=sys.stderr)
-    url_args = "%20".join(
-        c.replace("+", "%2b").replace(" ", "%20") for c in cmds)
-    harness_config = json.dumps(
-        {"baseoa": {"files": [{"src": "baseoa/harness.pk3",
-                               "dst": "/baseoa"}]}})
+    # Raw entry: ?exec= queues one command line before frame one.
+    # Startup +set/+demo spelling becomes plain commands, in order.
+    import urllib.parse
+    exec_line = ";".join(c.lstrip("+") for c in cmds)
+    url_args = urllib.parse.quote(exec_line, safe="")
     port = free_port()
     server = subprocess.Popen(
         [sys.executable, "-m", "http.server", str(port), "-d", str(dist)],
@@ -263,21 +264,25 @@ def run_once(dist: Path, args, tag: str = "run", extra_cmds: str = "") -> dict:
             page.on("pageerror",
                     lambda e: console.append(f"PAGEERROR: {e}"))
 
-            def route(r):
-                url = r.request.url
-                if url.endswith("ioquake3-config.json") and not args.full:
-                    r.fulfill(content_type="application/json",
-                              body=harness_config)
-                else:
-                    r.continue_()
-            page.route("**/*", route)
-            page.goto(f"http://localhost:{port}/ioquake3.html"
-                      f"?com_basegame=baseoa&args={url_args}")
+            page.goto(f"http://localhost:{port}/raw.html"
+                      f"?exec={url_args}")
             deadline = time.time() + args.timeout
             result = None
             flush_deadline = None
+            seen_logs = 0
             while time.time() < deadline:
                 page.wait_for_timeout(100)
+                try:
+                    logs = page.evaluate(
+                        "window.__rawHost ? __rawHost.logs : []")
+                except Exception:
+                    logs = []
+                console.extend(logs[seen_logs:])
+                seen_logs = len(logs)
+                for line in console:
+                    for tag in ("perf-start", "perf-end"):
+                        if f"screenshots/{tag}.jpg" in line:
+                            stamps.setdefault(tag, time.time())
                 for line in console:
                     m = FPS_RE.search(line)
                     if m:
@@ -307,6 +312,12 @@ def run_once(dist: Path, args, tag: str = "run", extra_cmds: str = "") -> dict:
             if not args.no_frame_times:
                 intervals = trim_intervals(parse_frame_times(console),
                                            WARMUP_FRAMES, args.frames)
+                if not intervals:
+                    raise SystemExit(
+                        "no frame-times-raw lines: the r_perfCounters "
+                        "producer retired with the binder; rerun with "
+                        "--no-frame-times (timedemo report only) until "
+                        "the producer is ported to the raw host")
             browser.close()
         gpu_lines = [l for l in console if "gpu-counters" in l]
         gpu_line = gpu_lines[-1] if gpu_lines else None
@@ -407,17 +418,16 @@ def preflight(dists: list[Path], args):
             if not (d / "baseoa" / "harness.pk3").exists():
                 problems.append(f"{d}/baseoa/harness.pk3 missing")
     for d in dists:
-        if not (d / "ioquake3.html").exists():
-            problems.append(f"{d}/ioquake3.html missing (build first)")
+        if not (d / "host_web.wasm").exists():
+            problems.append(f"{d}/host_web.wasm missing (build first)")
     if problems:
         raise SystemExit(
             "perf.py: cannot run:\n  " + "\n  ".join(problems) + "\n\n"
             "The harness pack is user-supplied, never committed. Create it:\n"
             "  ./tools/fetch-assets.sh          # OpenArena -> dist/baseoa/\n"
             "  python3 tools/make-harness-pack.py   # -> dist/baseoa/harness.pk3\n"
-            "the C baseline links the pack from dist/; if harness/out/c-dist\n"
-            "predates it: ln -sf $PWD/dist/baseoa/harness.pk3 "
-            "harness/out/c-dist/baseoa/harness.pk3\n"
+            "a baseline dist needs the pack too: ln -sf "
+            "$PWD/dist/baseoa/harness.pk3 <baseline>/baseoa/harness.pk3\n"
             "Full sequence: docs/perf.md. (--full skips the pack check.)")
 
 
@@ -448,13 +458,13 @@ def main() -> int:
     ap.add_argument("--dist", default=str(ROOT / "dist"),
                     help="product build (default dist/)")
     ap.add_argument("--baseline-dist",
-                    default=str(ROOT / "harness/out/c-dist"),
-                    help="C-renderer baseline build; skipped if absent "
+                    default=str(ROOT / "dist-main"),
+                    help="second raw dist (previous main); skipped if absent "
                          "unless --require-baseline")
     ap.add_argument("--require-baseline", action="store_true")
     ap.add_argument("--no-baseline", action="store_true")
     ap.add_argument("--runs", type=int, default=5,
-                    help="pairs (one Rust + one C run each, order "
+                    help="pairs (one candidate + one baseline run each, order "
                          "randomized per pair)")
     ap.add_argument("--seed", type=int, default=None,
                     help="seed for the per-pair order shuffle "
@@ -483,7 +493,7 @@ def main() -> int:
                          "(Firefox only; see docs/perf.md)")
     ap.add_argument("--label", default="rust",
                     help="name for the --dist system in the report")
-    ap.add_argument("--baseline-label", default="c-baseline",
+    ap.add_argument("--baseline-label", default="baseline",
                     help="name for the --baseline-dist system")
     ap.add_argument("--cmds", default="",
                     help="extra engine commands for --dist runs (before +demo), "
@@ -505,10 +515,9 @@ def main() -> int:
 
     prod = Path(args.dist)
     base = Path(args.baseline_dist)
-    use_base = not args.no_baseline and (base / "ioquake3.html").exists()
+    use_base = not args.no_baseline and (base / "host_web.wasm").exists()
     if not args.no_baseline and not use_base:
-        msg = (f"baseline {base} not built; "
-               "./tools/build-c-renderer.sh builds it")
+        msg = f"baseline {base} not built (raw dist expected)"
         if args.require_baseline:
             raise SystemExit(msg)
         print(f"note: {msg}", file=sys.stderr)

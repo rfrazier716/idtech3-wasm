@@ -13,7 +13,7 @@ list and never consumes an evaluation.
 
 Checks: forbidden-paths, check-no-assets, doc-images, generated-docs,
 rust-guardrails (includes the check negative-test documentation rule),
-rewrite-stats, cargo-fmt, cargo-check, cargo-clippy, cargo-test,
+cargo-fmt, cargo-check, cargo-clippy, cargo-test,
 python-syntax, check-specs.
 
 Needs no emsdk. Tools must not import loop/, so the forbidden-path
@@ -207,29 +207,6 @@ def c_guardrails(ctx):
         "--negative-test"]
 
 
-def c_rewrite_stats(ctx):
-    """Rewrite-share instrumentation covers every seam (issue #5).
-
-    The generated seam table, C name header, and per-seam guards are
-    committed source derived from binder/seams.toml. Adding a seam
-    without regenerating would leave it silently uncounted, so this
-    fails until the generator is re-run. A tree with neither
-    stats.rs nor seams.toml predates the instrumentation, or
-    postdates binder deletion, and is judged by its era's rules.
-    Seams without stats would silently uncount every crossing.
-    """
-    if not (ctx.root / "binder" / "src" / "stats.rs").is_file():
-        if (ctx.root / "binder" / "seams.toml").is_file():
-            return ["rewrite-stats: binder/seams.toml exists but "
-                    "binder/src/stats.rs is missing"]
-        return []
-    code, out = _run([sys.executable,
-                      str(SCRIPT_DIR / "gen-rewrite-stats.py"),
-                      "--check", "--root", str(ctx.root)], ctx.root, 120)
-    return [] if code == 0 else [
-        f"rewrite-stats: {out[-1500:]}\n    fix: "
-        "python3 tools/gen-rewrite-stats.py, then commit the result"]
-
 
 def _cargo(ctx, name, args, hint, tool=None):
     rust = ctx.root / "rust"
@@ -288,13 +265,13 @@ def c_python(ctx):
 
 
 def _crate_names(root: Path):
-    """Workspace + binder crate names, parsed from the manifests
+    """Workspace crate names, parsed from the manifests
     (tools must not import loop/, so this duplicates the gate's
     graph names; selection itself is the gate's job)."""
     import tomllib
     names = set()
     for manifest in (root / "rust" / "Cargo.toml",
-                     root / "binder" / "Cargo.toml"):
+):
         if not manifest.is_file():
             continue
         try:
@@ -321,7 +298,7 @@ def c_checks(ctx):
     Corpus scenarios are law and run every attempt; a per-module
     differential check is provisional: "crates" roots it in the
     crate(s) whose behavior it covers and the gate selects it by
-    reverse dependency (a shared-crate or binder diff selects every
+    reverse dependency (a shared-crate diff selects every
     downstream check; no hand-declared paths to drift), or
     "c_only": true with "paths" scopes a check covering only C.
     "expires" is the date to retire it into the corpus or renew it,
@@ -474,7 +451,6 @@ CHECKS = [
     ("doc-images", c_doc_images, True),
     ("generated-docs", c_generated_docs, True),
     ("rust-guardrails", c_guardrails, True),
-    ("rewrite-stats", c_rewrite_stats, True),
     ("cargo-fmt", c_fmt, True),
     ("cargo-check", c_check, False),
     ("cargo-clippy", c_clippy, False),

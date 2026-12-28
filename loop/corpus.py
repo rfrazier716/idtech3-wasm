@@ -90,11 +90,12 @@ def reference_dist(root: Path, baseline_sha: str, build,
             and (dst / "ioquake3.wasm").exists()):
         return dst
     tree = gate.export(root, ref["commit"], cache_root(root) /
-                       "reference-src", gate.BUILD_INPUTS)
+                       "reference-src", gate.REFERENCE_BUILD_INPUTS)
     code, out = build(tree)
     if code != 0 or not (tree / "dist" / "ioquake3.wasm").exists():
         raise GoldenError(f"reference build failed:\n{out[-2000:]}")
-    gate.copy_artifacts(tree / "dist", dst, None)
+    gate.copy_artifacts(tree / "dist", dst, None,
+                        gate.REFERENCE_ARTIFACTS)
     stamp.write_text(ref["commit"])
     shutil.rmtree(tree, ignore_errors=True)
     return dst
@@ -102,7 +103,8 @@ def reference_dist(root: Path, baseline_sha: str, build,
 
 def _record(python: str, trusted: Path, session: str, ref: Path,
             pack: Path, out: Path, timeout: int) -> None:
-    dist = gate.copy_artifacts(ref, out.parent / f".{session}-dist", pack)
+    dist = gate.copy_artifacts(ref, out.parent / f".{session}-dist",
+                               pack, gate.REFERENCE_ARTIFACTS)
     try:
         r = subprocess.run(
             [python, str(trusted / CORPUS_DIR / "session.py"), "record",

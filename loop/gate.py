@@ -30,15 +30,24 @@ from pathlib import Path
 
 from .gitutil import git
 
-ARTIFACTS = ("ioquake3.html", "ioquake3.js", "ioquake3.wasm",
-             "ioquake3-config.json")
+ARTIFACTS = ("host_web.wasm", "host.js", "raw.html", "index.html")
+# The frozen all-C reference predates the raw entry flip; its dist
+# carries the Emscripten page. Only the corpus S1 bootstrap and the
+# reference compare boot it, until an operator corpus bump.
+REFERENCE_ARTIFACTS = ("ioquake3.html", "ioquake3.js", "ioquake3.wasm",
+                       "ioquake3-config.json")
 PACK = "baseoa/harness.pk3"
 # Everything that determines the shipped engine build.
-BUILD_INPUTS = ("engine", "web", "rust", "binder", "Cargo.toml",
+BUILD_INPUTS = ("engine", "web", "rust", "Cargo.toml",
                 "Cargo.lock", "tools/build.sh")
+# The frozen reference predates the binder deletion; exporting it
+# needs its era's inputs, binder included.
+REFERENCE_BUILD_INPUTS = ("engine", "web", "rust", "binder",
+                          "Cargo.toml", "Cargo.lock",
+                          "tools/build.sh")
 
 PROTECTED_PREFIXES = ("harness/", "loop/")
-PROTECTED_FILES = ("tools/check-no-assets.sh", "tools/profile.py",
+PROTECTED_FILES = ("tools/check-no-assets.sh",
                    "tools/sanity.py")
 # Attempts and docs are not gate code.
 UNPROTECTED_PREFIXES = ("loop/attempts/",)
@@ -195,16 +204,15 @@ def check_scope(text: str) -> CheckScope:
 
 
 class CrateGraph:
-    """Crate dependency graph of the tree: rust/ workspace members
-    plus the binder package, which wraps them all for the C engine.
+    """Crate dependency graph of the tree: rust/ workspace members.
 
     deps: {crate: {crates it directly depends on}}; dirs: {crate:
     repo-relative manifest directory}. Selection is reverse
     dependency only: a check rooted at R runs when the diff mutates
     any crate in R's transitive closure, so a shared-crate change
     (formats, abi) selects every downstream check automatically.
-    No root depends on the binder, so binder, shim C, build-script
-    and workspace-manifest diffs select no differential checks;
+    Shim C, build-script and workspace-manifest diffs select no
+    differential checks;
     build, corpus and sanity judge those. There is deliberately
     no pseudo-crate or mutate-everything fallback for them."""
 
@@ -226,7 +234,7 @@ class CrateGraph:
 
     def mutated(self, changed) -> set:
         """Crates whose manifest directory the diff touches. Paths
-        in no crate (binder/, engine/, build scripts, workspace
+        in no crate (engine/, build scripts, workspace
         manifest) mutate nothing."""
         out = set()
         for f in changed:
@@ -294,8 +302,7 @@ _graph_cache = {}
 def crate_graph(root: Path) -> CrateGraph:
     """The tree's CrateGraph, cached on the manifests' stamps (the
     pipeline process outlives attempts whose manifests may move)."""
-    manifests = [root / "rust" / "Cargo.toml",
-                 root / "binder" / "Cargo.toml"]
+    manifests = [root / "rust" / "Cargo.toml"]
     manifests = [m for m in manifests if m.is_file()]
     stamp = tuple((str(m), m.stat().st_mtime_ns, m.stat().st_size)
                   for m in manifests)
@@ -323,7 +330,7 @@ def check_applies(name: str, scope, changed, graph=None) -> bool:
 
     The check itself changing always runs it. A crate-rooted check
     runs when the diff mutates a crate in a root's transitive
-    closure (binder/shim/build-script diffs select none; build,
+    closure (shim/build-script diffs select none; build,
     corpus and sanity judge those); a C-only or legacy
     paths-scoped check runs when the diff touches its paths; a spec
     declaring neither (pre-rename legacy) always runs. Corpus
@@ -392,7 +399,7 @@ def load_checks(root: Path, baseline_sha: str, trusted: Path,
                     [merged_loc[n] + n for n in missing])
     # A check that reads engine sources finds the candidate's at the
     # usual place relative to itself.
-    for name in ("engine", "web", "rust", "binder"):
+    for name in ("engine", "web", "rust"):
         link = trusted / name
         if (root / name).is_dir() and not link.exists():
             link.symlink_to(root / name, target_is_directory=True)
@@ -493,16 +500,17 @@ def trusted_checkout(root: Path, sha: str) -> Path:
                   ("harness", "loop", "tools"))
 
 
-def manifest(dist: Path) -> dict:
+def manifest(dist: Path, artifacts=ARTIFACTS) -> dict:
     """{relative path: sha256} of the files that define a dist."""
     return {name: hashlib.sha256((dist / name).read_bytes()).hexdigest()
-            for name in (*ARTIFACTS, PACK) if (dist / name).exists()}
+            for name in (*artifacts, PACK) if (dist / name).exists()}
 
 
-def copy_artifacts(src: Path, dst: Path, pack: Path | None) -> Path:
+def copy_artifacts(src: Path, dst: Path, pack: Path | None,
+                   artifacts=ARTIFACTS) -> Path:
     private_dir(dst)
     (dst / "baseoa").mkdir()
-    for name in ARTIFACTS:
+    for name in artifacts:
         if (src / name).exists():
             shutil.copy2(src / name, dst / name)
     if pack is not None and pack.exists():
@@ -539,19 +547,22 @@ def ensure_reference(root: Path, ref: dict, baseline_sha: str,
     if (stamp.exists() and stamp.read_text() == commit
             and (dst / "ioquake3.wasm").exists()):
         return dst
-    if _inputs(root, commit) == _inputs(root, baseline_sha):
-        # Main still has the reference's exact build inputs, so main's
-        # build is the reference build.
+    if (_inputs(root, commit) == _inputs(root, baseline_sha)
+            and (baseline_dist / "ioquake3.wasm").exists()):
+        # Main still has the reference's exact build inputs and its
+        # build carries the reference artifacts, so main's build is
+        # the reference build. A raw baseline snapshot never does:
+        # the reference is built from its pinned tree instead.
         src = baseline_dist
     else:
         tree = export(root, commit, root / "loop" / ".gate" /
-                      "reference-src", BUILD_INPUTS)
+                      "reference-src", REFERENCE_BUILD_INPUTS)
         code, out = build(tree)
         if code != 0:
             raise RuntimeError(f"reference build failed:\n{out[-2000:]}")
         src = tree / "dist"
     if not (src / "ioquake3.wasm").exists():
         raise RuntimeError(f"no engine artifacts in {src}")
-    copy_artifacts(src, dst, None)
+    copy_artifacts(src, dst, None, REFERENCE_ARTIFACTS)
     stamp.write_text(commit)
     return dst

@@ -84,7 +84,7 @@ def run(root: Path, cfg: dict, db, log_dir: Path, ref: str = "main",
         ok = False
     else:
         trusted = gate.trusted_checkout(tree, sha)
-        for name in ("engine", "web", "rust", "binder"):
+        for name in ("engine", "web", "rust"):
             link = trusted / name
             if not link.exists():
                 link.symlink_to(tree / name, target_is_directory=True)

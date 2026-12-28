@@ -73,14 +73,6 @@ class SanityTest(unittest.TestCase):
         n, _, _ = self.run_sanity(only={"forbidden-paths"})  # vs HEAD: clean
         self.assertEqual(n, 0)
 
-    def test_rewrite_stats_seams_without_stats_fails(self):
-        n, _, _ = self.run_sanity(only={"rewrite-stats"})
-        self.assertEqual(n, 0)
-        (self.root / "binder").mkdir()
-        (self.root / "binder/seams.toml").write_text("")
-        n, _, out = self.run_sanity(only={"rewrite-stats"})
-        self.assertEqual(n, 1)
-        self.assertIn("stats.rs is missing", out)
 
     def test_missing_generator_script_fails_generated_docs(self):
         orig = sanity.SCRIPT_DIR

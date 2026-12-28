@@ -3,13 +3,12 @@
 `tools/perf.py` runs the bundled demo under `timedemo 1` in a real
 browser and reports fps and frame time (min/avg/max/stddev ms)
 from the engine's own timedemo report. Timedemo renders identical
-frames in every build, so product and C baseline do identical
-work; wall time is the measurement.
+frames in every build, so candidate and baseline raw dists do
+identical work; wall time is the measurement.
 
 ## Full sequence from a fresh clone
 
-Order matters: the pack needs the fetched assets, and the C
-baseline links the pack, so build the pack before the baseline.
+Order matters: the pack needs the fetched assets.
 
 ```sh
 # 1. system packages (Debian/Ubuntu/WSL)
@@ -26,30 +25,29 @@ sudo .venv/bin/python -m playwright install-deps firefox
 ./tools/fetch-assets.sh
 python3 tools/make-harness-pack.py
 
-# 4. builds: product (Rust renderer), then C baseline
-source ~/.emsdk/emsdk_env.sh
+# 4. build the raw product
 ./tools/build.sh
-./tools/build-c-renderer.sh
 
-# 5. measure
-.venv/bin/python tools/perf.py
+# 5. measure (timedemo report; frame-times producer is issue #99)
+.venv/bin/python tools/perf.py --no-frame-times
+# paired against a previous raw dist:
+# .venv/bin/python tools/perf.py --no-frame-times --baseline-dist dist-main
 ```
 
 Assets and the pack are never committed (`dist/` is gitignored).
-If `harness/out/c-dist/baseoa/harness.pk3` is missing (baseline
-built before the pack existed), `ln -sf "$PWD/dist/baseoa/harness.pk3"
-harness/out/c-dist/baseoa/harness.pk3`.
+A baseline dist needs the pack linked in:
+`ln -sf "$PWD/dist/baseoa/harness.pk3" dist-main/baseoa/harness.pk3`.
 
 ## Method: interleaved randomized pairs
 
-`perf.py` runs `--runs N` pairs (default 5). Each pair is one Rust
-run and one C run in a random order (`--seed` fixes the shuffle;
+`perf.py` runs `--runs N` pairs (default 5). Each pair is one
+candidate run and one baseline run in a random order (`--seed` fixes the shuffle;
 the seed is printed). Interleaving makes thermal drift, boost
 clocks and background load hit both builds alike, which sequential
 "all Rust, then all C" blocks do not. The report gives per-system
-medians plus the paired difference (rust - c) in fps and ms/frame
+medians plus the paired difference in fps and ms/frame
 with a 95% confidence interval (Student t over the pair
-differences) and the per-pair rust/c ratio. With fewer than 5
+differences) and the per-pair ratio. With fewer than 5
 pairs the CI is wide and the tool says so; if the CI contains 1.0
 there is no significant difference, do not read the point estimate.
 
@@ -64,9 +62,7 @@ engine commands per system (for example the same dist with
 A/A run of one build against itself for the noise floor).
 ## Measurement protocol
 
-A fix claims a before-and-after against its parent commit, not
-against the C build; the C ratio is rechecked only periodically
-against the reference measurement below. Report ratios with raw
+A fix claims a before-and-after against its parent commit. Report ratios with raw
 run values and paired 95% CIs, never a single cherry-picked run.
 800x600 is the primary resolution (CPU submission cost is visible
 there); 1920x1080 is a regression guard. Median frame time is

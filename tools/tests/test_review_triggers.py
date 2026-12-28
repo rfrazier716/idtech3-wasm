@@ -177,11 +177,11 @@ class Triggers(unittest.TestCase):
             self.fires("max", text)
         self.quiet("const MAX_PACKET: usize = 1400; fn f(n: usize) -> bool { n > MAX_PACKET }")
 
-    def test_abi_and_binder_may_have_c_shapes(self):
+    def test_abi_may_have_c_shapes(self):
         shapes = ("struct S { a: [u8; MAX_X] }\n"
                   "fn raw(out: *mut i32) -> i32 { if a() { return -1; } 0 }")
         self.assertEqual({f[0] for f in self.check(shapes)}, {"status", "output", "max"})
-        for file in ("rust/abi/src/a.rs", "binder/src/a.rs"):
+        for file in ("rust/abi/src/a.rs",):
             self.quiet(shapes, file=file)
             self.fires("names", "fn box_trace() {}", file=file)
 

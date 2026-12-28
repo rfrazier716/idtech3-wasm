@@ -473,26 +473,26 @@ CORRECTION_RE = re.compile(
 
 
 def instrumented_cgame(dist: Path, out: Path) -> Path:
-    """The vendored cgame QVM from the product build, identity-patched
-    for the OpenArena server. Fails named if the build did not emit
-    it or it lacks the correction print."""
-    candidates = [dist / "baseq3/vm/cgame.qvm",
-                  ROOT / "build/Release/baseq3/vm/cgame.qvm"]
-    source = next((p for p in candidates if p.exists()), None)
-    if source is None:
-        raise SystemExit(
-            "no vendored cgame.qvm in dist/baseq3/vm or build/Release/"
-            "baseq3/vm; build the product (tools/build.sh) first")
-    blob = source.read_bytes()
+    """The vendored cgame QVM with the correction print, built
+    check-locally by tools/build-instrumented-cgame.py (q3lcc/q3asm
+    over the basegame cgame sources, -DIDT3_CBOT) and identity-
+    patched for the OpenArena server. It used to fall out of the
+    CMake harness build; that build is retired, and a stale guest
+    from an old build tree must never silently serve here."""
+    built = out / "instrumented-cgame-built.qvm"
+    subprocess.run(
+        [sys.executable,
+         str(ROOT / "tools/build-instrumented-cgame.py"),
+         "--out", str(built)], check=True)
+    blob = built.read_bytes()
     if b"CBOT_CORRECTION" not in blob:
         raise SystemExit(
-            f"{source} lacks the CBOT_CORRECTION print; it is "
-            "compiled in only with IDT3_CBOT=ON. Rebuild with "
-            "IDT3_CBOT=1 ./tools/build.sh")
+            f"{built} lacks the CBOT_CORRECTION print; the "
+            "instrumented guest build is broken")
     if blob.count(b"baseq3-1\x00") == 1:
         blob = blob.replace(b"baseq3-1\x00", b"baseoa-1\x00")
     elif b"baseoa-1\x00" not in blob:
-        raise SystemExit(f"{source}: game identity string not found")
+        raise SystemExit(f"{built}: game identity string not found")
     target = out / "instrumented-cgame.qvm"
     target.write_bytes(blob)
     return target

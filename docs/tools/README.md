@@ -23,18 +23,13 @@ python3 tools/make-harness-pack.py  # minimal pack -> dist/baseoa/harness.pk3
 | Tool | Purpose | Invocation | Inputs -> outputs | When |
 |---|---|---|---|---|
 | [setup.sh](#setup-and-build) | One-time toolchain install | `./tools/setup.sh` | network -> `~/.emsdk`, `.venv/` | New checkout |
-| [build.sh](#setup-and-build) | Product engine build | `./tools/build.sh` | `engine/`, `rust/`, `binder/` -> `dist/` | Every engine change |
-| [binder/build.sh](#setup-and-build) | Rust static lib for the engine | `binder/build.sh OUT_DIR [--profile]` | `rust/` -> `OUT_DIR/libidt3_binder.a` | Called by build scripts |
+| [build.sh](#setup-and-build) | Product engine build | `./tools/build.sh` | `rust/`, `web/` -> `dist/` | Every engine change |
 | [fetch-assets.sh](#setup-and-build) | OpenArena assets | `./tools/fetch-assets.sh` | network -> `dist/baseoa/*.pk3` | Before playing/smoke `--full` |
 | [make-harness-pack.py](#setup-and-build) | Minimal asset pack for checks | `python3 tools/make-harness-pack.py [--map M]...` | `dist/baseoa/` -> `dist/baseoa/harness.pk3` | Before harness runs |
-| [build-c-renderer.sh](#comparison-and-profile-builds) | C-renderer comparison baseline | `./tools/build-c-renderer.sh` | source -> `harness/out/c-dist/` | Renderer diffs, perf baseline |
-| [build-profile.sh](#comparison-and-profile-builds) | PGO-counter build | `./tools/build-profile.sh` | source -> `dist-profile/` | Before `profile.py` |
-| [build-reference-map.sh](#comparison-and-profile-builds) | Linker map of frozen all-C reference | `./tools/build-reference-map.sh` | `loop/reference.json` -> `build/reference.map` | Guardrails artifact mode |
 | [sanity.py](#gates-and-guards) | Cheap deterministic rules | `./tools/sanity.py [--quick]` | working tree -> pass/fail list | Before every commit |
-| [check-rust-guardrails.py](#gates-and-guards) | Rust architecture/size/seam rules | `python3 tools/check-rust-guardrails.py source\|product\|harness` | source or `dist/` -> pass/fail | Rust changes, CI |
-| [check-review-triggers.py](#gates-and-guards) | 1:1-port symptom scan | `python3 tools/check-review-triggers.py [--range REV]` | `rust/`, `binder/` -> findings | Reviewing a Rust slice |
+| [check-rust-guardrails.py](#gates-and-guards) | Rust architecture/import rules | `python3 tools/check-rust-guardrails.py source\|product` | source or `dist/` -> pass/fail | Rust changes, CI |
+| [check-review-triggers.py](#gates-and-guards) | 1:1-port symptom scan | `python3 tools/check-review-triggers.py [--range REV]` | `rust/` -> findings | Reviewing a Rust slice |
 | [check-no-assets.sh](#gates-and-guards) | No game data in repo | `./tools/check-no-assets.sh [--staged]` | git file list -> pass/fail | Pre-commit, CI |
-| [gen-rewrite-stats.py](#gates-and-guards) | Seam instrumentation tables | `python3 tools/gen-rewrite-stats.py [--check]` | `binder/seams.toml` -> generated tables | After adding a seam |
 | [gen-check-catalog.py](#slice-checks-harnesschecks) | This catalog's check table | `python3 tools/gen-check-catalog.py [--check]` | `harness/checks/*/check.json` -> `docs/tools/checks.md` | After adding a check |
 | [smoke.py](#harness) | Boot/menu/map/demo smoke | `.venv/bin/python harness/smoke.py [--map M]` | `dist/` -> screenshot + verdict | Quick engine sanity |
 | [playback.py](#harness) | Seeded demo record/compare | `.venv/bin/python harness/playback.py record\|compare\|compare-ledgers` | demo + dist -> ledger dir / diff | Equivalence work |
@@ -45,7 +40,6 @@ python3 tools/make-harness-pack.py  # minimal pack -> dist/baseoa/harness.pk3
 | [cbot trace.py](#cbot-tools) | Match capture + playback scrubber | `.venv/bin/python harness/checks/cbot-match/trace.py --map aggressor` | match -> scrubber HTML + data | Debugging bot behavior |
 | [cbot eval.py](#cbot-tools) | Bot behavior eval matrix | `.venv/bin/python harness/checks/cbot-match/eval.py` | matches -> regenerated eval report | Before/after tuning |
 | [perf.py](#performance) | Timedemo fps, product vs baseline | `.venv/bin/python tools/perf.py` | dists -> fps/frame-time table | Renderer perf |
-| [profile.py](#performance) | Executed-instruction progress metric | `.venv/bin/python tools/profile.py run` | `dist-profile/` -> coverage/profile JSON | Rewrite progress |
 | [loop CLI](#eval-loop) | Agent iteration loop + gate | `python3 -m loop status` etc. | branch -> gate verdict | Loop operation |
 | [Tool tests](#tool-tests) | Unit tests for the tools above | `python3 -m unittest discover tools/tests -v` | - | Changing a tool |
 
@@ -55,7 +49,7 @@ python3 tools/make-harness-pack.py  # minimal pack -> dist/baseoa/harness.pk3
 
 One-time setup: pinned Emscripten 6.0.12 into `~/.emsdk` (override
 with `EMSDK_DIR`), pinned Rust via rustup (version from
-`binder/rust-toolchain.toml`), `.venv/` with Playwright + Pillow, and
+`rust/rust-toolchain.toml`), `.venv/` with Playwright + Pillow, and
 Playwright Firefox. Fails early with the apt line if system packages
 are missing (Debian/Ubuntu/WSL:
 `git curl cmake build-essential xz-utils python3 python3-venv unzip xvfb libgl1-mesa-dri`).
@@ -68,9 +62,8 @@ Product build: builds the raw `wasm32-unknown-unknown` host module
 and assembles `dist/` (`host_web.wasm`, `host.js`, `index.html`,
 `raw.html`). No Emscripten, SDL, or binder code is in the artifact.
 Serve the result with `python3 -m http.server -d dist 8000`. The
-Emscripten/CMake build is the harness and reference build
-(`tools/build-harness.sh`, emsdk sourced; after a failed CMake
-configure, `rm -rf build` before retrying a poisoned cache).
+emsdk is only for differential-check C arms and building the
+frozen all-C reference from history.
 
 This default build is the distribution build. In particular it
 excludes the cbot test instrument entirely: a shipped client cannot
@@ -91,14 +84,6 @@ anti-cheat against a client rebuilt from source.
 
 *The product build's menu, captured in-engine by the smoke harness.*
 
-### `binder/build.sh`
-
-`binder/build.sh OUT_DIR [--profile]` builds
-`OUT_DIR/libidt3_binder.a` from the Rust workspace for
-`wasm32-unknown-emscripten`. Called by the engine build scripts; run
-it directly only when debugging the Rust link. `--profile` emits LLVM
-IR and instruments it with emsdk's clang for `tools/profile.py`.
-Fails if the active rustc is not the pinned version.
 
 ### `tools/fetch-assets.sh`
 
@@ -116,25 +101,6 @@ override paths. The harness uses this pack by default, not the full
 366MB set (`--full` on smoke/playback). Rerun after fetching assets
 or when a check needs a new map in the pack.
 
-## Comparison and profile builds
-
-These never touch `build/` or `dist/`; each writes its own tree.
-
-- `tools/build-c-renderer.sh` builds the engine with the C renderer
-  the Rust renderer replaced, into `build/c-renderer/` and
-  `harness/out/c-dist/`. Comparison baseline only, for
-  `renderer-scenes --baseline-dist`, `tools/perf.py`, and the harness
-  UI. Needs emsdk sourced.
-- `tools/build-profile.sh` builds with LLVM PGO entry counters
-  (`harness/profile_hook.c`) into `build-profile/` and
-  `dist-profile/`, keeping function names in the wasm name section.
-  Inlined functions attribute to callers; that is accepted and
-  documented in the script header.
-- `tools/build-reference-map.sh` archives the frozen all-C reference
-  commit from `loop/reference.json`, builds it with its own build
-  script, and keeps `build/reference.map` so guardrails can prove a
-  retired C symbol existed. `check-rust-guardrails.py needs-reference`
-  tells you whether you need it.
 
 ## Gates and guards
 
@@ -152,41 +118,29 @@ all failures print with the rule and a fix hint. Exit 1 if any fail.
 ```
 
 Checks: forbidden paths, asset guard, Rust guardrails (including the
-check negative-test documentation rule), rewrite-stats freshness,
+check negative-test documentation rule),
 cargo fmt/check/clippy/test (fmt and clippy judge only changed
 files), Python syntax, check specs. Needs no emsdk. Failing sanity at
 the gate is an admission rejection, so a local pass saves a cycle.
 
 ### `tools/check-rust-guardrails.py`
 
-Architecture rules for the Rust engine (dependency edges, seam
-ledger, host imports, size accounting). Policy lives in
-`rust/guardrails.toml`, `rust/DEPENDENCIES.md`,
-`rust/wasm-imports.txt`, `binder/seams.toml`, `binder/retired.toml`.
+Architecture rules for the Rust engine (dependency edges, host
+imports, cbot absence, no C linked into the product). Policy
+lives in `rust/guardrails.toml`, `rust/DEPENDENCIES.md`, and
+`rust/host-imports-target.txt`.
 
 ```bash
-python3 tools/check-rust-guardrails.py source          # needs cargo, no build
-python3 tools/check-rust-guardrails.py product         # needs build.sh output
-python3 tools/check-rust-guardrails.py harness         # needs build-harness.sh output + emsdk
-python3 tools/check-rust-guardrails.py harness --feature cbot  # IDT3_CBOT=1 harness build
-python3 tools/check-rust-guardrails.py harness --without-feature rust-pc  # IDT3_RUST_PC=0 escape hatch (likewise rust-botlib)
-python3 tools/check-rust-guardrails.py harness --write-imports  # accept new harness host imports
-python3 tools/check-rust-guardrails.py needs-reference # exit 0 if harness needs the reference map
+python3 tools/check-rust-guardrails.py source   # needs cargo, no build
+python3 tools/check-rust-guardrails.py product  # needs build.sh output
 ```
 
-Seams declared with a `feature` in `binder/seams.toml` (`cbot` for
-profiling builds; `rust-pc` and `rust-botlib`, product defaults
-since the M5 flip) exist only in builds with that feature on.
-Harness mode judges the harness default unless `--feature` /
-`--without-feature` say otherwise: seams in the judged set must be
-present and linked like any other seam, seams outside it absent
-from the binder library and unlinked in the harness build, which is what
-proves a distribution build carries no cbot, the default build
-really links the Rust PC parser and botlib, and an escape-hatch
-build carries neither.
-
-`--wasm/--map/--reference-map/--binder-lib` override artifact paths.
-Source checks read tokens, not text, and do not expand macros.
+Product mode judges the shipped module: imports subset of the
+target contract with the gl group exact, no cbot markers, size
+reported (never gated), and every linked object in the product
+linker map a Rust codegen unit. `--wasm/--map` override artifact
+paths. Source checks read tokens, not text, and do not expand
+macros.
 
 ### `tools/check-review-triggers.py`
 
@@ -195,7 +149,7 @@ from C, files named after C files, integer status returns,
 output parameters, `MAX_*`-sized arrays.
 
 ```bash
-python3 tools/check-review-triggers.py                    # all of rust/ + binder/
+python3 tools/check-review-triggers.py                    # all of rust/
 python3 tools/check-review-triggers.py --range main...HEAD
 python3 tools/check-review-triggers.py --range main --c-ref engine/code/qcommon/huffman.c
 ```
@@ -211,15 +165,6 @@ outside `engine/`. Sole exception: documentation screenshots
 files only (pre-commit hook; enable once per clone with
 `git config core.hooksPath .githooks`).
 
-### `tools/gen-rewrite-stats.py`
-
-Regenerates rewrite-share instrumentation from `binder/seams.toml`:
-the seam table in `binder/src/stats.rs`, the C name table in
-`engine/code/qcommon/rewrite_stats.h`, and a stats guard at the top
-of every binder `extern "C"` function lacking one. Idempotent; run
-it after adding a seam and commit the result. `--check` fails if
-stale and writes nothing (that is what sanity runs). `--root DIR`
-judges another tree.
 
 ## Harness
 
@@ -443,7 +388,7 @@ with stuck locations marked.*
 
 ### `tools/perf.py`
 
-Renderer perf: timedemo fps and frame time, product vs C baseline,
+Renderer perf: timedemo fps and frame time, raw product vs raw baseline,
 in a real browser via Playwright. Timedemo advances demo time 50ms
 per rendered frame regardless of wall clock, so every build does
 identical work and wall time is the measurement.
@@ -451,38 +396,21 @@ identical work and wall time is the measurement.
 ```bash
 .venv/bin/python tools/perf.py
 .venv/bin/python tools/perf.py --runs 5 --width 1920 --height 1080
-.venv/bin/python tools/perf.py --dist dist --baseline-dist harness/out/c-dist
+.venv/bin/python tools/perf.py --no-frame-times --dist dist --baseline-dist dist-main
 .venv/bin/python tools/perf.py --software   # CI config: Firefox + llvmpipe
 ```
 
-Defaults: product `dist/`, baseline `harness/out/c-dist` if present
-(build it with `build-c-renderer.sh`), three runs each, median
-reported. Headed with real GPU by default so a desktop run measures
+Defaults: product `dist/` only; `--baseline-dist` takes a second
+raw dist. Frame-times capture retired with the binder producer
+(issue #99); `--no-frame-times` is the honest mode until it is
+ported, and requesting frame times fails loudly. Headed with real GPU by default so a desktop run measures
 the actual graphics stack; `--software` measures CPU rasterization,
 not a GPU. Background: [docs/perf.md](../perf.md).
 
-### `tools/profile.py`
-
-Deterministic executed-instruction measurement with frozen weights:
-the rewrite progress metric, repeatable unlike wall time.
-
-```bash
-source ~/.emsdk/emsdk_env.sh && ./tools/build-profile.sh
-.venv/bin/python tools/profile.py run --repeat 2 --samples 10
-.venv/bin/python tools/profile.py run --samples 10 --freeze-baseline
-```
-
-Runs the seeded demo on `dist-profile/`, dumps PGO counters at the
-final ledger sample, writes `coverage.json` + `profile-report.json`,
-and prints top legacy functions by executed-instruction estimate.
-`--repeat 2` verifies counts are identical across runs.
-`--freeze-baseline` saves weights and totals to
-`loop/profile-baseline.json`; rebaselining is a deliberate,
-documented event. Estimate caveats are in the tool's `--help`.
 
 ## Loop machinery
 
-`python3 -m loop` carries the gate, corpus, and profile machinery.
+`python3 -m loop` carries the gate and corpus machinery.
 The eval-loop agent runner in the same package is dormant:
 campaigns replaced it, and nothing should launch it. The live
 surface:
@@ -495,7 +423,7 @@ python3 -m loop corpus verify # locked corpus goldens intact?
 
 Design and operating rules: [loop/README.md](../../loop/README.md).
 Slices do not edit gate code (`harness/`, `loop/`,
-`tools/profile.py`, `tools/check-no-assets.sh`) to make themselves
+`tools/check-no-assets.sh`) to make themselves
 pass.
 
 ## Tool tests
@@ -514,8 +442,7 @@ a rule change without a test change shows up here first.
 | Path | What | Committed? |
 |---|---|---|
 | `dist/` | Product build + fetched assets | No (gitignored) |
-| `dist-profile/`, `harness/out/c-dist/` | Profile / C-baseline builds | No |
-| `build/`, `build-profile/`, `build/c-renderer/` | CMake trees, linker maps | No |
+| `build/` | Product linker map | No |
 | `harness/out/` | Ledgers, goldens, screenshots, check output, traces | No |
 | `.cache/` | Downloaded OpenArena zip | No |
 | `docs/images/*.jpg` | Documentation screenshots, each at most 256KB | Yes |

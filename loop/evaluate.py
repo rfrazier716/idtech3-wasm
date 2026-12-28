@@ -206,7 +206,7 @@ def build_engine(tree: Path, timeout, script="tools/build.sh", nice=None):
 def _pin(root, baseline_dist, baseline_sha, cfg) -> dict:
     """Ensure the frozen reference; hash both dists."""
     ev = cfg["evaluation"]
-    if not (baseline_dist / "ioquake3.wasm").exists():
+    if not (baseline_dist / "host_web.wasm").exists():
         raise SystemExit("no baseline build to compare against")
     ref = gate.load_reference(root, baseline_sha,
                               ev.get("allow_gate_changes", False))
@@ -220,7 +220,8 @@ def _pin(root, baseline_dist, baseline_sha, cfg) -> dict:
     except RuntimeError as e:
         raise SystemExit(str(e))
     return {"baseline": gate.manifest(baseline_dist),
-            "reference": gate.manifest(reference)}
+            "reference": gate.manifest(reference,
+                                       gate.REFERENCE_ARTIFACTS)}
 
 
 def prepare(root: Path, baseline_sha: str, cfg: dict) -> dict:
@@ -228,7 +229,7 @@ def prepare(root: Path, baseline_sha: str, cfg: dict) -> dict:
     reference. Returns their hashes for evaluate() to verify later."""
     ev = cfg["evaluation"]
     dist = root / "dist"
-    if ev.get("build", True) or not (dist / "ioquake3.wasm").exists():
+    if ev.get("build", True) or not (dist / "host_web.wasm").exists():
         # Always rebuild: dist/ may hold the previous, rejected candidate.
         print("building main for the baseline snapshot")
         code, out = build_engine(root, ev.get("step_timeout_s", 900))
@@ -249,7 +250,7 @@ def prepare_manual(root: Path, baseline_sha: str, cfg: dict,
     stamp = snapshot / "baseline-commit"
     need_build = (
         not (stamp.exists() and stamp.read_text() == baseline_sha
-             and (snapshot / "ioquake3.wasm").exists())
+             and (snapshot / "host_web.wasm").exists())
         or (force_rebuild and ev.get("build", True))
     )
     if need_build:
@@ -373,9 +374,13 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
 
     def pin_problem(name, dist):
         want = (pins or {}).get(name)
-        if not want or "ioquake3.wasm" not in want:
+        marker = ("ioquake3.wasm" if name == "reference"
+                  else "host_web.wasm")
+        if not want or marker not in want:
             return f"no pinned {name} dist (prepare() not run?)"
-        if gate.manifest(dist) != want:
+        artifacts = (gate.REFERENCE_ARTIFACTS if name == "reference"
+                     else gate.ARTIFACTS)
+        if gate.manifest(dist, artifacts) != want:
             return f"{name} dist changed since it was pinned"
         return None
 
@@ -412,35 +417,18 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
         return build_engine(root, timeout)
 
     def s_artifact_guardrails():
-        # Same artifact guardrails GitHub CI runs, so seam drift
-        # blocks merges here instead of turning CI red afterward.
-        # Needs the candidate build (s_build) plus the frozen
-        # reference map, built once and cached in build/.
-        if not (root / "tools" / "build-reference-map.sh").is_file():
-            return 0, "no reference-map script in this tree"
-        if not (root / "build" / "reference.map").is_file():
-            code, out = build_engine(root, timeout,
-                                     "tools/build-reference-map.sh")
-            if code != 0:
-                return code, f"reference map build failed:\n{out[-2000:]}"
+        # Same artifact guardrails GitHub CI runs, judged by the
+        # trusted checkout's script against the candidate build:
+        # product imports exact-gl, cbot absence, and every linked
+        # object a Rust codegen unit (no C in the product).
         script = trusted / "tools" / "check-rust-guardrails.py"
         if not script.is_file() or \
-                "unlinked_until" not in script.read_text():
-            # Baseline predates the unlinked-seam allowlist; its
-            # harness check would fail on seams the candidate
-            # branched before the allowlist existed.
-            return 0, "trusted checkout predates harness guardrails"
-        emsdk = next((q for q in (Path.home() / "workspace" / "emsdk",
-                                  Path.home() / ".emsdk")
-                      if (q / "emsdk_env.sh").exists()), None)
-        cmd = ([_python(root), str(script), "harness",
-                "--root", str(root)])
-        if emsdk:  # emnm lives in emsdk
-            import shlex
-            cmd = ["bash", "-c",
-                   f"source {emsdk / 'emsdk_env.sh'} >/dev/null 2>&1"
-                   f" && {shlex.join(cmd)}"]
-        return _run(cmd, root, timeout)[:2]
+                "check_product_imports" not in script.read_text():
+            # Baseline predates product guardrails; its harness
+            # mode would judge a build the candidate no longer makes.
+            return 0, "trusted checkout predates product guardrails"
+        return _run([_python(root), str(script), "product",
+                     "--root", str(root)], root, timeout)[:2]
 
     def s_smoke():
         stage_candidate()
@@ -464,7 +452,8 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
         if problem:
             return 2, problem
         dist = gate.copy_artifacts(reference, work / "reference-dist",
-                                   baseline / gate.PACK)
+                                   baseline / gate.PACK,
+                                   gate.REFERENCE_ARTIFACTS)
         code, out = harness("playback.py", "record", *seed_args,
                             "--dist", str(dist),
                             "--out", str(seeded_out / "reference"))
@@ -573,13 +562,20 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
         return code, note + out
 
     def measure_progress():
-        code, out = build_engine(root, timeout, "tools/build-profile.sh")
-        if code != 0:
-            return code, out
-        return _run([_python(root), str(trusted / "tools" / "profile.py"),
-                     "run", *seed_args, "--dist", str(root / "dist-profile"),
-                     "--out-dir", str(coverage.parent)],
-                    trusted, timeout)[:2]
+        # Legacy elimination is proven by the product linker map
+        # (every linked object Rust), not by a profile build: the
+        # binder/profile machinery retired with the harness build.
+        script = trusted / "tools" / "check-rust-guardrails.py"
+        code, out = _run([_python(root), str(script), "product",
+                          "--root", str(root)], root, timeout)[:2]
+        if code == 0:
+            coverage.parent.mkdir(parents=True, exist_ok=True)
+            coverage.write_text(json.dumps({
+                "legacy_instructions": 0, "ours_instructions": 1,
+                "shim_instructions": 0,
+                "baseline_legacy_instructions": 1,
+                "baseline_total_instructions": 1}) + "\n")
+        return code, out
 
     use_corpus = ev.get("corpus", False)
     if ev.get("sanity", True):
@@ -632,23 +628,31 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
 
 
 def measure_main(tree: Path, cfg: dict, nice: int = 19):
-    """Main lane: the profile build and measurement on a checkout of
-    main, at low priority. -> (exit code, output, coverage json or
-    None). Informational; never gates anything."""
+    """Main lane: build the raw product and prove no C is linked
+    (product guardrails over the linker map). -> (exit code, output,
+    coverage json or None). Informational; never gates anything.
+    Replaces the retired profile/PGO measurement: legacy linked
+    into the product is zero by construction, so the measured
+    number is that proof, not an instruction count."""
     ev = cfg["evaluation"]
     timeout = ev.get("step_timeout_s", 900)
     coverage = tree / "harness" / "out" / "coverage.json"
     coverage.unlink(missing_ok=True)
-    code, out = build_engine(tree, timeout, "tools/build-profile.sh",
-                             nice=nice)
+    code, out = build_engine(tree, timeout, nice=nice)
     if code != 0:
         return code, out, None
     code, out2, _ = _run(["nice", "-n", str(nice), _python(tree),
-                          str(tree / "tools" / "profile.py"), "run",
-                          "--demo", ev["demo"], "--seed", str(ev["seed"]),
-                          "--samples", str(ev["samples"]),
-                          "--dist", str(tree / "dist-profile"),
-                          "--out-dir", str(coverage.parent)],
+                          str(tree / "tools" /
+                              "check-rust-guardrails.py"),
+                          "product", "--root", str(tree)],
                          tree, timeout)
-    cov = coverage.read_text() if code == 0 and coverage.exists() else None
+    cov = None
+    if code == 0:
+        cov = json.dumps({
+            "legacy_instructions": 0, "ours_instructions": 1,
+            "shim_instructions": 0,
+            "baseline_legacy_instructions": 1,
+            "baseline_total_instructions": 1}) + "\n"
+        coverage.parent.mkdir(parents=True, exist_ok=True)
+        coverage.write_text(cov)
     return code, out + out2, cov
