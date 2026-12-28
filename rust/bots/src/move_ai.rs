@@ -551,16 +551,13 @@ pub trait MoveWorld: MovementWorld {
 // Small vector helpers (q_math.c / l_utils.h semantics)
 // ---------------------------------------------------------------------------
 
-/// Deterministic `sqrt` for `no_std`, as in [`crate::movement`].
+/// Deterministic `sqrt` for `no_std`, clamping non-positive inputs to 0.
 fn sqrt(value: f32) -> f32 {
     if value <= 0.0 {
-        return 0.0;
+        0.0
+    } else {
+        math::sqrt_f32(value)
     }
-    let mut guess = f32::from_bits((value.to_bits() >> 1) + 0x1fc0_0000);
-    for _ in 0..6 {
-        guess = 0.5 * (guess + value / guess);
-    }
-    guess
 }
 
 fn dot(a: Vec3, b: Vec3) -> f32 {
@@ -597,51 +594,9 @@ fn normalize2(v: Vec3) -> Vec3 {
     out
 }
 
-/// `atan` in radians via range reduction + Taylor series; C uses
-/// libm `atan2` (q_math.c:391,404). Accuracy ~1e-7 rad.
-fn atan(x: f32) -> f32 {
-    // atan(x) = pi/2 - atan(1/x) for x > 1 (sign-symmetric).
-    if x > 1.0 {
-        return core::f32::consts::FRAC_PI_2 - atan(1.0 / x);
-    }
-    if x < -1.0 {
-        return -core::f32::consts::FRAC_PI_2 - atan(1.0 / x);
-    }
-    // atan(x) = pi/4 + atan((x-1)/(x+1)) near 1, mirrored near -1,
-    // so the series argument stays within ~0.21.
-    if x > 0.41421357 {
-        return core::f32::consts::FRAC_PI_4 + atan_series((x - 1.0) / (x + 1.0));
-    }
-    if x < -0.41421357 {
-        return -core::f32::consts::FRAC_PI_4 + atan_series((x + 1.0) / (1.0 - x));
-    }
-    atan_series(x)
-}
-
-fn atan_series(x: f32) -> f32 {
-    let x2 = x * x;
-    x * (1.0
-        + x2 * (-1.0 / 3.0
-            + x2 * (0.2
-                + x2 * (-1.0 / 7.0 + x2 * (1.0 / 9.0 + x2 * (-1.0 / 11.0 + x2 * (1.0 / 13.0)))))))
-}
-
+/// `atan2` in radians through the shared deterministic math crate.
 fn atan2(y: f32, x: f32) -> f32 {
-    if x > 0.0 {
-        atan(y / x)
-    } else if x < 0.0 {
-        if y >= 0.0 {
-            atan(y / x) + core::f32::consts::PI
-        } else {
-            atan(y / x) - core::f32::consts::PI
-        }
-    } else if y > 0.0 {
-        core::f32::consts::FRAC_PI_2
-    } else if y < 0.0 {
-        -core::f32::consts::FRAC_PI_2
-    } else {
-        0.0
-    }
+    math::atan2_f64(f64::from(y), f64::from(x)) as f32
 }
 
 /// `Vector2Angles` / `vectoangles` (q_math.c:376-413): direction to

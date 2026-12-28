@@ -180,6 +180,15 @@ pub struct GuestServices<G: Gpu> {
     scratch: Scratch,
     pub script: SourceSet,
     pub harness: SharedHarness,
+    /// Last `UI_IS_FULLSCREEN` answer synced from the active UI guest.
+    pub ui_fullscreen: bool,
+    /// Cached `"white"` shader handle for `ScreenCall::WideAspectClear`.
+    pub white_shader: Option<i32>,
+    /// True after `ScreenCall::EndFrame` presented during this step.
+    pub screen_presented: bool,
+    /// Count of `ScreenCall::EndFrame` presentations performed through
+    /// `RetainedServices::screen_call`.
+    pub screen_presents: u64,
 }
 
 impl<G: Gpu> GuestServices<G> {
@@ -204,6 +213,10 @@ impl<G: Gpu> GuestServices<G> {
             scratch: Scratch::default(),
             script: SourceSet::new(),
             harness,
+            ui_fullscreen: false,
+            white_shader: None,
+            screen_presented: false,
+            screen_presents: 0,
         }
     }
 
@@ -1443,6 +1456,79 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
     }
     fn avi_frame(&mut self, _args: FrameArgs) -> Step {
         Step::Done
+    }
+    fn screen_call(&mut self, call: runtime::client::ScreenCall, args: FrameArgs) -> Step {
+        use runtime::client::ScreenCall as S;
+        match call {
+            S::BeginFrame(_stereo) => {
+                if let Some(mut renderer) = self.renderer.take() {
+                    renderer.begin_frame(&mut self.host);
+                    self.renderer = Some(renderer);
+                }
+            }
+            S::WideAspectClear => {
+                if let Some(mut renderer) = self.renderer.take() {
+                    let white = match self.white_shader {
+                        Some(handle) => handle,
+                        None => {
+                            let handle = renderer
+                                .register_shader("white", false, &mut self.host)
+                                .unwrap_or(0);
+                            self.white_shader = Some(handle);
+                            handle
+                        }
+                    };
+                    let w = renderer.config.vid_width as f32;
+                    let h = renderer.config.vid_height as f32;
+                    renderer.set_color(Some([0.0, 0.0, 0.0, 1.0]));
+                    renderer.draw_stretch_pic(
+                        0.0,
+                        0.0,
+                        w,
+                        h,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        white,
+                        &mut self.host,
+                    );
+                    renderer.set_color(None);
+                    self.renderer = Some(renderer);
+                }
+            }
+            S::DrawCinematic => {
+                self.host.run_cinematics(args.now_ms);
+            }
+            S::StopAllSounds => {
+                self.mixer.flush_playback();
+                self.stop_background();
+            }
+            S::EndFrame => {
+                if let Some(mut renderer) = self.renderer.take() {
+                    renderer.end_frame(&mut self.host);
+                    self.renderer = Some(renderer);
+                }
+                self.screen_presented = true;
+                self.screen_presents = self.screen_presents.wrapping_add(1);
+            }
+            // UiIsFullscreen is answered via ui_is_fullscreen();
+            // UiRefresh and CgameDrawActiveFrame nest through their
+            // dispatches; ConsoleDraw and overlays settle in step().
+            S::UiIsFullscreen
+            | S::UiSetActiveMenuMain
+            | S::UiRefresh
+            | S::UiDrawConnectScreen { .. }
+            | S::CgameDrawActiveFrame(_)
+            | S::DrawDemoRecording
+            | S::DrawVoipMeter
+            | S::ConsoleDraw
+            | S::DrawDebugGraph => {}
+        }
+        Step::Done
+    }
+    fn ui_is_fullscreen(&mut self) -> bool {
+        self.ui_fullscreen
     }
 
     fn ui_call_hook(

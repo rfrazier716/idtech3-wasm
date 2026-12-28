@@ -21,7 +21,7 @@ use alloc::{format, string::String, vec::Vec};
 use client::{ClientCore, Effect, Effects, ScreenCall, ScreenFacts, Step, StereoFrame};
 use qvm::{Activation, Exit, GuestMemory, Module, ModuleError};
 
-use super::{FrameArgs, Request, RetainedServices};
+use super::{FrameArgs, PendingScreen, Request, RetainedServices};
 use crate::output::Fault;
 use crate::server_host::{BufferFill, GuestAccess, Trap};
 
@@ -282,6 +282,11 @@ impl QvmCgame {
                     .map_err(vm_fault)
             }
             CgameTrapStep::Nested(call) => {
+                if stack.len() > sdk_types::MAX_NESTED_DEPTH {
+                    return Err(Fault::Fatal(String::from(
+                        "nested cgame call depth exceeded",
+                    )));
+                }
                 stack.last_mut().expect("the suspended frame").trap = Some((trap, stack_top));
                 {
                     let memory = GuestMemory::new(self.module.data_mut())
@@ -497,9 +502,11 @@ pub struct Dispatch<'a, S: RetainedServices> {
     pub transcript: &'a mut Vec<CgameEvent>,
     pub frame: FrameArgs,
     pub screen_facts: ScreenFacts,
-    /// Screen calls after the nested cgame draw (CG_UPDATESCREEN).
-    pub pending_screen: Vec<ScreenCall>,
-    pub pending_trap: Option<Trap>,
+    /// LIFO stack of suspended `CG_UPDATESCREEN` frames: each entry
+    /// carries the screen calls still owed after the nested draw
+    /// plus the suspended trap, so nested re-entry and stereo eyes
+    /// settle without overwriting an outer screen update.
+    pub pending_screen: Vec<PendingScreen>,
     pub actions: &'a mut Vec<super::HostAction>,
     pub defer: bool,
 }
@@ -537,16 +544,11 @@ impl<S: RetainedServices> Dispatch<'_, S> {
             self.services.screen_call(*call, self.frame);
         }
     }
-    /// SCR_UpdateScreen performance. Returns the nested cgame call
-    /// when the field order reaches the draw, with the remaining
-    /// calls pending for nested_done.
-    fn update_screen(&mut self) -> Option<CgameCall> {
-        let (calls, effects) = self.core.update_screen(&self.screen_facts);
-        self.effects.extend(effects.effects);
-        if self.defer {
-            self.perform_screen(&calls);
-            return None;
-        }
+    /// Perform screen calls up to the next cgame draw. Pushes
+    /// remaining calls and the suspended trap onto the pending stack
+    /// when a draw is reached; finishes `ClientCore::update_screen`
+    /// depth when the last segment completes.
+    fn settle_screen(&mut self, calls: Vec<ScreenCall>, trap: Trap) -> Option<CgameCall> {
         let draw = calls
             .iter()
             .position(|c| matches!(c, ScreenCall::CgameDrawActiveFrame(_)));
@@ -559,7 +561,10 @@ impl<S: RetainedServices> Dispatch<'_, S> {
                 self.perform_screen(&calls[..index]);
                 self.transcript
                     .push(CgameEvent::Screen(ScreenCall::CgameDrawActiveFrame(stereo)));
-                self.pending_screen = calls[index + 1..].to_vec();
+                self.pending_screen.push(PendingScreen {
+                    remaining: calls[index + 1..].to_vec(),
+                    trap,
+                });
                 Some(CgameCall::DrawActiveFrame {
                     server_time_ms: self.core.server_time_ms,
                     stereo,
@@ -568,9 +573,42 @@ impl<S: RetainedServices> Dispatch<'_, S> {
             }
             None => {
                 self.perform_screen(&calls);
+                self.core.finish_update_screen();
                 None
             }
         }
+    }
+    /// SCR_UpdateScreen performance. Returns the nested cgame call
+    /// when the field order reaches the draw, with remaining calls
+    /// pushed onto `pending_screen` for `nested_done`. Enforces both
+    /// `ClientCore`'s recursion cap and `MAX_NESTED_DEPTH`.
+    fn update_screen(&mut self, trap: Trap) -> Result<Option<CgameCall>, Fault> {
+        if self.pending_screen.len() >= sdk_types::MAX_NESTED_DEPTH {
+            return Err(Fault::Fatal(String::from(
+                "nested cgame screen update depth exceeded",
+            )));
+        }
+        if self.screen_facts.ui_present && !self.defer {
+            self.screen_facts.ui_fullscreen = self.services.ui_is_fullscreen();
+        }
+        let (calls, effects) = self.core.update_screen(&self.screen_facts);
+        let error = effects.effects.iter().find_map(|effect| match effect {
+            Effect::Error { reason, .. } => Some(String::from_utf8_lossy(reason).into_owned()),
+            _ => None,
+        });
+        self.effects.extend(effects.effects);
+        if let Some(reason) = error {
+            return Err(Fault::Fatal(reason));
+        }
+        if calls.is_empty() {
+            return Ok(None);
+        }
+        if self.defer {
+            self.perform_screen(&calls);
+            self.core.finish_update_screen();
+            return Ok(None);
+        }
+        Ok(self.settle_screen(calls, trap))
     }
 }
 
@@ -587,14 +625,24 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
         &mut self,
         _call: CgameCall,
         answer: Result<i32, Fault>,
-        _guest: &mut dyn GuestAccess,
+        guest: &mut dyn GuestAccess,
     ) -> Result<CgameTrapStep, Fault> {
-        answer?;
-        let pending = core::mem::take(&mut self.pending_screen);
-        self.perform_screen(&pending);
-        let trap = self.pending_trap.take().expect("updatescreen trap pending");
-        self.services.cgame_trap_hook(true, &trap, _guest, 0);
-        self.answer(&trap, 0)
+        if let Err(fault) = answer {
+            if self.pending_screen.pop().is_some() {
+                self.core.finish_update_screen();
+            }
+            return Err(fault);
+        }
+        let Some(pending) = self.pending_screen.pop() else {
+            return Err(Fault::Fatal(String::from(
+                "cgame nested_done with no pending screen update",
+            )));
+        };
+        if let Some(call) = self.settle_screen(pending.remaining, pending.trap) {
+            return Ok(CgameTrapStep::Nested(call));
+        }
+        self.services.cgame_trap_hook(true, &pending.trap, guest, 0);
+        self.answer(&pending.trap, 0)
     }
     fn dispatch(
         &mut self,
@@ -672,11 +720,8 @@ impl<S: RetainedServices> Dispatch<'_, S> {
                 self.effects.extend(effects.effects);
                 self.answer(trap, 0)
             }
-            17 => match self.update_screen() {
-                Some(call) => {
-                    self.pending_trap = Some(*trap);
-                    Ok(CgameTrapStep::Nested(call))
-                }
+            17 => match self.update_screen(*trap)? {
+                Some(call) => Ok(CgameTrapStep::Nested(call)),
                 None => self.answer(trap, 0),
             },
             49 => {
@@ -986,11 +1031,16 @@ where
                 frame,
                 screen_facts: self.screen_facts,
                 pending_screen: Vec::new(),
-                pending_trap: None,
                 actions: &mut actions,
                 defer: self.defer_host_actions,
             };
-            self.cgame.call(&mut sink, call)
+            let outcome = self.cgame.call(&mut sink, call);
+            if outcome.is_err() {
+                for _ in 0..sink.pending_screen.len() {
+                    sink.core.finish_update_screen();
+                }
+            }
+            outcome
         };
         self.requests.extend(requests);
         self.pending_actions.extend(actions);
@@ -1025,7 +1075,6 @@ where
             frame,
             screen_facts: self.screen_facts,
             pending_screen: Vec::new(),
-            pending_trap: None,
             actions: &mut actions,
             defer: self.defer_host_actions,
         };
@@ -1035,8 +1084,7 @@ where
         // Inner traps during the nested call dispatch externally
         // too and must not clobber the outer pending state.
         if matches!(step, CgameTrapStep::Nested(_)) {
-            self.pending_screen
-                .push((sink.pending_screen, sink.pending_trap));
+            self.pending_screen.extend(sink.pending_screen);
         }
         Ok((step, effects, requests, actions))
     }
@@ -1056,7 +1104,7 @@ where
             snapshot_num: self.core.snap.summary.message_num,
             usercmd_time_ms: self.core.cmd_at(self.core.cmd_number).server_time_ms,
         };
-        let (pending_screen, pending_trap) = self.pending_screen.pop().unwrap_or_default();
+        let pending_screen = self.pending_screen.pop().into_iter().collect();
         let mut sink = Dispatch {
             core: &mut self.core,
             services: &mut self.services,
@@ -1066,11 +1114,13 @@ where
             frame,
             screen_facts: self.screen_facts,
             pending_screen,
-            pending_trap,
             actions: &mut actions,
             defer: self.defer_host_actions,
         };
         let step = sink.nested_done(call, answer, guest)?;
+        if matches!(step, CgameTrapStep::Nested(_)) {
+            self.pending_screen.extend(sink.pending_screen);
+        }
         Ok((step, effects, requests, actions))
     }
 
@@ -1207,57 +1257,75 @@ where
             self.screen_facts.ui_fullscreen = self.services.ui_is_fullscreen();
         }
         let (calls, screen_effects) = self.core.update_screen(&self.screen_facts);
+        let error = screen_effects
+            .effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::Error { reason, .. } => Some(String::from_utf8_lossy(reason).into_owned()),
+                _ => None,
+            });
         effects.extend(screen_effects.effects);
-        for call in calls {
-            self.cgame_transcript.push(CgameEvent::Screen(call));
-            if self.defer_host_actions {
-                if let ScreenCall::CgameDrawActiveFrame(stereo) = call {
-                    self.pending_actions.push(super::HostAction::DrawCgame {
-                        stereo,
-                        server_time_ms: self.core.server_time_ms,
-                    });
-                } else {
-                    self.pending_actions.push(super::HostAction::Screen(
-                        call,
-                        FrameArgs {
-                            now_ms: self.core.realtime_ms,
-                            server_time_ms: self.core.server_time_ms,
-                            ..FrameArgs::default()
-                        },
-                    ));
+        if let Some(reason) = error {
+            return Err(Fault::Fatal(reason));
+        }
+        if !calls.is_empty() {
+            let outcome: Result<(), Fault> = (|| {
+                for call in calls {
+                    self.cgame_transcript.push(CgameEvent::Screen(call));
+                    if self.defer_host_actions {
+                        if let ScreenCall::CgameDrawActiveFrame(stereo) = call {
+                            self.pending_actions.push(super::HostAction::DrawCgame {
+                                stereo,
+                                server_time_ms: self.core.server_time_ms,
+                            });
+                        } else {
+                            self.pending_actions.push(super::HostAction::Screen(
+                                call,
+                                FrameArgs {
+                                    now_ms: self.core.realtime_ms,
+                                    server_time_ms: self.core.server_time_ms,
+                                    ..FrameArgs::default()
+                                },
+                            ));
+                        }
+                        continue;
+                    }
+                    match call {
+                        ScreenCall::CgameDrawActiveFrame(stereo) => {
+                            let (_, draw_effects) =
+                                self.call_cgame(CgameCall::DrawActiveFrame {
+                                    server_time_ms: self.core.server_time_ms,
+                                    stereo,
+                                    demo_playing: self.core.demo_playing,
+                                })?;
+                            effects.extend(draw_effects);
+                        }
+                        ScreenCall::UiIsFullscreen => {
+                            self.screen_facts.ui_fullscreen = self.services.ui_is_fullscreen();
+                            self.services.screen_call(
+                                call,
+                                FrameArgs {
+                                    now_ms: self.core.realtime_ms,
+                                    ..FrameArgs::default()
+                                },
+                            );
+                        }
+                        other => {
+                            self.services.screen_call(
+                                other,
+                                FrameArgs {
+                                    now_ms: self.core.realtime_ms,
+                                    server_time_ms: self.core.server_time_ms,
+                                    ..FrameArgs::default()
+                                },
+                            );
+                        }
+                    }
                 }
-                continue;
-            }
-            match call {
-                ScreenCall::CgameDrawActiveFrame(stereo) => {
-                    let (_, draw_effects) = self.call_cgame(CgameCall::DrawActiveFrame {
-                        server_time_ms: self.core.server_time_ms,
-                        stereo,
-                        demo_playing: self.core.demo_playing,
-                    })?;
-                    effects.extend(draw_effects);
-                }
-                ScreenCall::UiIsFullscreen => {
-                    self.screen_facts.ui_fullscreen = self.services.ui_is_fullscreen();
-                    self.services.screen_call(
-                        call,
-                        FrameArgs {
-                            now_ms: self.core.realtime_ms,
-                            ..FrameArgs::default()
-                        },
-                    );
-                }
-                other => {
-                    self.services.screen_call(
-                        other,
-                        FrameArgs {
-                            now_ms: self.core.realtime_ms,
-                            server_time_ms: self.core.server_time_ms,
-                            ..FrameArgs::default()
-                        },
-                    );
-                }
-            }
+                Ok(())
+            })();
+            self.core.finish_update_screen();
+            outcome?;
         }
         self.requests.extend(requests);
         Ok(self.host_step(effects))
@@ -1375,5 +1443,269 @@ mod tests {
             assert_ne!(trap_name(n), "CG_BAD_TRAP", "trap {n}");
         }
         assert_eq!(trap_name(21), "CG_BAD_TRAP");
+    }
+
+    #[derive(Default)]
+    struct TestServices {
+        screen: Vec<ScreenCall>,
+    }
+    impl RetainedServices for TestServices {
+        fn render_frame(&mut self, _a: FrameArgs) -> Step {
+            Step::Done
+        }
+        fn audio_frame(&mut self, _a: FrameArgs) -> Step {
+            Step::Done
+        }
+        fn ui_frame(&mut self, _a: FrameArgs) -> Step {
+            Step::Done
+        }
+        fn console_frame(&mut self, _a: FrameArgs) -> Step {
+            Step::Done
+        }
+        fn cinematic_frame(&mut self, _a: FrameArgs) -> Step {
+            Step::Done
+        }
+        fn voice_frame(&mut self, _a: FrameArgs) -> Step {
+            Step::Done
+        }
+        fn avi_frame(&mut self, _a: FrameArgs) -> Step {
+            Step::Done
+        }
+        fn screen_call(&mut self, call: ScreenCall, _args: FrameArgs) -> Step {
+            self.screen.push(call);
+            Step::Done
+        }
+        fn ui_is_fullscreen(&mut self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn nested_updatescreen_stack_settles_depth_two_and_faults_at_depth_three() {
+        let mut core = ClientCore::default();
+        core.cgame.screen_initialized = true;
+        core.state = client::SessionState::Active;
+        let mut services = TestServices::default();
+        let mut effects = Vec::new();
+        let mut requests = Vec::new();
+        let mut transcript = Vec::new();
+        let mut actions = Vec::new();
+        let mut guest = crate::server_host::GuestBytes::new(4096);
+        let mut sink = Dispatch {
+            core: &mut core,
+            services: &mut services,
+            effects: &mut effects,
+            requests: &mut requests,
+            transcript: &mut transcript,
+            frame: FrameArgs::default(),
+            screen_facts: ScreenFacts::default(),
+            pending_screen: Vec::new(),
+            actions: &mut actions,
+            defer: false,
+        };
+        let CgameTrapStep::Nested(c1) = sink.dispatch(&Trap::new(17, &[]), &mut guest).unwrap()
+        else {
+            panic!("depth 1 must nest");
+        };
+        let CgameTrapStep::Nested(c2) = sink.dispatch(&Trap::new(17, &[]), &mut guest).unwrap()
+        else {
+            panic!("depth 2 must nest");
+        };
+        assert_eq!(sink.pending_screen.len(), 2);
+        assert_eq!(sink.core.cgame.screen_recursive, 2);
+
+        // Immediate domain query while nested: CG_ARGC (7).
+        assert_eq!(
+            sink.dispatch(&Trap::new(7, &[]), &mut guest),
+            Ok(CgameTrapStep::Answer(0))
+        );
+
+        // LIFO settle of depth 2 then depth 1.
+        assert_eq!(
+            sink.nested_done(c2, Ok(0), &mut guest),
+            Ok(CgameTrapStep::Answer(0))
+        );
+        assert_eq!(sink.pending_screen.len(), 1);
+        assert_eq!(sink.core.cgame.screen_recursive, 1);
+        assert_eq!(
+            sink.nested_done(c1, Ok(0), &mut guest),
+            Ok(CgameTrapStep::Answer(0))
+        );
+        assert!(sink.pending_screen.is_empty());
+        assert_eq!(sink.core.cgame.screen_recursive, 0);
+
+        // Depth 3 faults cleanly with C wording and resets depth.
+        let _ = sink.dispatch(&Trap::new(17, &[]), &mut guest).unwrap();
+        let _ = sink.dispatch(&Trap::new(17, &[]), &mut guest).unwrap();
+        let fault = sink.dispatch(&Trap::new(17, &[]), &mut guest).unwrap_err();
+        assert_eq!(
+            fault,
+            Fault::Fatal(String::from("SCR_UpdateScreen: recursively called"))
+        );
+        assert_eq!(sink.core.cgame.screen_recursive, 0);
+    }
+
+    #[test]
+    fn stereo_updatescreen_nests_left_then_right_before_settling() {
+        let mut core = ClientCore::default();
+        core.cgame.screen_initialized = true;
+        core.state = client::SessionState::Active;
+        let mut services = TestServices::default();
+        let mut effects = Vec::new();
+        let mut requests = Vec::new();
+        let mut transcript = Vec::new();
+        let mut actions = Vec::new();
+        let mut guest = crate::server_host::GuestBytes::new(4096);
+        let mut sink = Dispatch {
+            core: &mut core,
+            services: &mut services,
+            effects: &mut effects,
+            requests: &mut requests,
+            transcript: &mut transcript,
+            frame: FrameArgs::default(),
+            screen_facts: ScreenFacts {
+                stereo_enabled: true,
+                ..ScreenFacts::default()
+            },
+            pending_screen: Vec::new(),
+            actions: &mut actions,
+            defer: false,
+        };
+        let step1 = sink.dispatch(&Trap::new(17, &[]), &mut guest).unwrap();
+        assert!(matches!(
+            step1,
+            CgameTrapStep::Nested(CgameCall::DrawActiveFrame {
+                stereo: StereoFrame::Left,
+                ..
+            })
+        ));
+        let CgameTrapStep::Nested(left) = step1 else {
+            unreachable!();
+        };
+        let step2 = sink.nested_done(left, Ok(0), &mut guest).unwrap();
+        assert!(matches!(
+            step2,
+            CgameTrapStep::Nested(CgameCall::DrawActiveFrame {
+                stereo: StereoFrame::Right,
+                ..
+            })
+        ));
+        let CgameTrapStep::Nested(right) = step2 else {
+            unreachable!();
+        };
+        assert_eq!(
+            sink.nested_done(right, Ok(0), &mut guest),
+            Ok(CgameTrapStep::Answer(0))
+        );
+        assert_eq!(sink.core.cgame.screen_recursive, 0);
+        assert_eq!(sink.services.screen.last(), Some(&ScreenCall::EndFrame));
+    }
+
+    #[test]
+    fn nested_done_on_empty_stack_faults_without_panicking() {
+        let mut core = ClientCore::default();
+        let mut services = TestServices::default();
+        let mut effects = Vec::new();
+        let mut requests = Vec::new();
+        let mut transcript = Vec::new();
+        let mut actions = Vec::new();
+        let mut guest = crate::server_host::GuestBytes::new(4096);
+        let mut sink = Dispatch {
+            core: &mut core,
+            services: &mut services,
+            effects: &mut effects,
+            requests: &mut requests,
+            transcript: &mut transcript,
+            frame: FrameArgs::default(),
+            screen_facts: ScreenFacts::default(),
+            pending_screen: Vec::new(),
+            actions: &mut actions,
+            defer: false,
+        };
+        let fault = sink
+            .nested_done(
+                CgameCall::DrawActiveFrame {
+                    server_time_ms: 0,
+                    stereo: StereoFrame::Center,
+                    demo_playing: false,
+                },
+                Ok(0),
+                &mut guest,
+            )
+            .unwrap_err();
+        assert!(matches!(fault, Fault::Fatal(_)), "got {fault:?}");
+    }
+
+    #[test]
+    fn qvm_cgame_depth_limit_faults_cleanly_past_max_nested_depth() {
+        use alloc::vec;
+        use qvm::Opcode::*;
+        let code: [(qvm::Opcode, i32); 6] = [
+            (Enter, 64),
+            (Const, 0),
+            (Arg, 8),
+            (Const, -18),
+            (Call, 0),
+            (Leave, 64),
+        ];
+        let mut bytes = Vec::new();
+        for &(op, operand) in &code {
+            bytes.push(op as u8);
+            bytes.extend(&operand.to_le_bytes()[..op.operand().encoded_len()]);
+        }
+        let mut image = vec![0u8; 64];
+        let put = |image: &mut Vec<u8>, index: usize, value: i32| {
+            image[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        };
+        put(&mut image, 0, 0x1272_1444);
+        put(&mut image, 1, code.len() as i32);
+        put(&mut image, 2, 64);
+        put(&mut image, 3, bytes.len() as i32);
+        put(&mut image, 4, 64 + bytes.len() as i32);
+        put(&mut image, 7, 1 << 16);
+        image.extend_from_slice(&bytes);
+
+        struct EndlessSink {
+            traps: usize,
+        }
+        impl CgameTrapSink for EndlessSink {
+            fn dispatch(
+                &mut self,
+                _trap: &Trap,
+                _guest: &mut dyn GuestAccess,
+            ) -> Result<CgameTrapStep, Fault> {
+                self.traps += 1;
+                Ok(CgameTrapStep::Nested(CgameCall::DrawActiveFrame {
+                    server_time_ms: 100,
+                    stereo: StereoFrame::Center,
+                    demo_playing: false,
+                }))
+            }
+            fn nested_done(
+                &mut self,
+                _call: CgameCall,
+                _answer: Result<i32, Fault>,
+                _guest: &mut dyn GuestAccess,
+            ) -> Result<CgameTrapStep, Fault> {
+                Ok(CgameTrapStep::Answer(0))
+            }
+        }
+        let mut guest = QvmCgame::load_image(&image).expect("loads");
+        let mut sink = EndlessSink { traps: 0 };
+        let fault = guest
+            .call(
+                &mut sink,
+                CgameCall::DrawActiveFrame {
+                    server_time_ms: 100,
+                    stereo: StereoFrame::Center,
+                    demo_playing: false,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(
+            fault,
+            Fault::Fatal(String::from("nested cgame call depth exceeded"))
+        );
+        assert_eq!(sink.traps, sdk_types::MAX_NESTED_DEPTH + 1);
     }
 }

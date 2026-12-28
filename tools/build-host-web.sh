@@ -35,8 +35,9 @@ esac
 mkdir -p dist-host
 root="$(pwd)"
 # Linker map for the guardrails product retired-C check: every
-# linked object must be a Rust codegen unit.
-(cd rust && RUSTFLAGS="-C link-arg=-Map=$root/dist-host/host_web.map" cargo build -p idt3-host-web --target wasm32-unknown-unknown --release $features)
+# linked object must be a Rust codegen unit. Pin -relaxed-simd
+# explicitly because RUSTFLAGS overrides rust/.cargo/config.toml.
+(cd rust && RUSTFLAGS="-C target-feature=-relaxed-simd -C link-arg=-Map=$root/dist-host/host_web.map" cargo build -p idt3-host-web --target wasm32-unknown-unknown --release $features)
 
 cp rust/target/wasm32-unknown-unknown/release/host_web.wasm dist-host/host_web.wasm
 # Flip page beside the Emscripten page: raw.html plus the

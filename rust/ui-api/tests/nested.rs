@@ -1,23 +1,36 @@
-//! Nested-step re-entrancy proof for the UI contract: a menu
-//! action that updates the screen now, whose refresh is a
-//! nested call with the remaining screen calls settling after
-//! it, and `EXEC_NOW` console execution dispatching back into
-//! the UI. This is the shape `UI_UPDATESCREEN` (trap 28) and
-//! `UI_CMD_EXECUTETEXT` take in the native contract. Safe Rust
-//! only: no interior mutability, no statics.
+//! Nested-step re-entrancy proof for the UI contract: menu
+//! actions that update the screen now (including nested
+//! update-screen chains and the recursion cap), `EXEC_NOW`
+//! console execution (including nested console chaining and
+//! `MAX_NESTED_DEPTH`), interleaved update-screen + console +
+//! immediate host queries, fault unwinding at depth, and driver
+//! resume-chain depth bounds. Safe Rust only: no interior
+//! mutability, no statics.
 
 use ui_api::{
-    ClientState, CvarValue, ExecMode, FontHandle, GlConfig, HostStep, ModelHandle, ModuleFault,
-    ShaderHandle, SkinHandle, SoundHandle, UiAnswer, UiCall, UiHost, UiModule, UiStep,
-    drive_ui_step,
+    ClientState, CvarValue, ExecMode, FontInfo, GlConfig, HostStep, ModelHandle, ModuleFault,
+    RefEntity, SceneView, ShaderHandle, SkinHandle, SoundHandle, UiAnswer, UiCall, UiHost,
+    UiModule, UiStep, conn_state, drive_ui_step,
 };
 
-/// Host fake: screen update nests the refresh, `EXEC_NOW`
-/// nests a console command, queued modes answer done at once.
+#[derive(Clone, Copy, Debug)]
+enum Pending {
+    Screen,
+    Console,
+    InfiniteChain,
+}
+
+/// Host fake with a LIFO pending stack so interleaved
+/// `update_screen` and `EXEC_NOW` calls never overwrite each
+/// other, bounding both screen recursion (> 2) and nested depth
+/// (`MAX_NESTED_DEPTH`) cleanly with faults.
 #[derive(Default)]
 struct Host {
     log: Vec<String>,
-    pending: Option<&'static str>,
+    pending: Vec<Pending>,
+    screen_depth: usize,
+    console_depth: usize,
+    infinite_chain: bool,
 }
 
 impl UiHost for Host {
@@ -31,7 +44,18 @@ impl UiHost for Host {
         self.log.push(format!("exec:{mode:?}:{command}"));
         match mode {
             ExecMode::Now => {
-                self.pending = Some("console");
+                self.console_depth += 1;
+                if self.console_depth > ui_api::sdk_types::MAX_NESTED_DEPTH
+                    || self.pending.len() >= ui_api::sdk_types::MAX_NESTED_DEPTH
+                {
+                    self.console_depth -= 1;
+                    return Err(ModuleFault::fatal("nested ui console depth exceeded"));
+                }
+                if self.infinite_chain {
+                    self.pending.push(Pending::InfiniteChain);
+                } else {
+                    self.pending.push(Pending::Console);
+                }
                 Ok(HostStep::Nested(UiCall::ConsoleCommand {
                     real_time_ms: 1000,
                 }))
@@ -40,22 +64,38 @@ impl UiHost for Host {
         }
     }
     fn update_screen(&mut self) -> Result<UiStep, ModuleFault> {
+        self.screen_depth += 1;
+        if self.screen_depth > 2 {
+            self.screen_depth = 0;
+            return Err(ModuleFault::fatal("SCR_UpdateScreen: recursively called"));
+        }
         self.log.push("screen:begin".to_string());
-        self.pending = Some("screen");
+        self.pending.push(Pending::Screen);
         Ok(HostStep::Nested(UiCall::Refresh { time_ms: 1000 }))
     }
     fn resume(&mut self, call: UiCall, answer: UiAnswer) -> Result<UiStep, ModuleFault> {
-        match self.pending.take() {
-            Some("screen") => {
+        let Some(top) = self.pending.pop() else {
+            return Err(ModuleFault::fatal(format!(
+                "resume {call:?} with empty pending stack"
+            )));
+        };
+        match top {
+            Pending::Screen => {
+                self.screen_depth = self.screen_depth.saturating_sub(1);
                 self.log.push("screen:console-draw".to_string());
                 self.log.push("screen:end".to_string());
+                Ok(HostStep::Done(()))
             }
-            Some("console") => {
+            Pending::Console => {
+                self.console_depth = self.console_depth.saturating_sub(1);
                 self.log.push(format!("exec-done:{answer:?}"));
+                Ok(HostStep::Done(()))
             }
-            other => panic!("resume {call:?} with pending {other:?}"),
+            Pending::InfiniteChain => {
+                self.pending.push(Pending::InfiniteChain);
+                Ok(HostStep::Nested(call))
+            }
         }
-        Ok(HostStep::Done(()))
     }
 
     fn cvar_register(&mut self, _n: &str, _d: &str, _f: u32) -> CvarValue {
@@ -64,7 +104,12 @@ impl UiHost for Host {
     fn cvar_update(&mut self, _n: &str) -> CvarValue {
         CvarValue::default()
     }
-    fn cvar_set(&mut self, _n: &str, _v: &str) {}
+    fn cvar_set(&mut self, name: &str, _value: &str) -> Result<(), ModuleFault> {
+        if name == "cl_cdkey" {
+            return Err(ModuleFault::drop("protected cvar"));
+        }
+        Ok(())
+    }
     fn cvar_string(&mut self, _n: &str) -> String {
         String::new()
     }
@@ -72,13 +117,28 @@ impl UiHost for Host {
         0.0
     }
     fn argv(&mut self) -> Vec<String> {
-        Vec::new()
+        self.log.push("query:argv".to_string());
+        vec![String::from("ui_cmd")]
     }
     fn gl_config(&mut self) -> GlConfig {
-        GlConfig::default()
+        self.log.push("query:gl_config".to_string());
+        GlConfig {
+            vid_width: 1280,
+            vid_height: 720,
+            window_aspect: 1280.0 / 720.0,
+            ..GlConfig::default()
+        }
     }
     fn client_state(&mut self) -> ClientState {
-        ClientState::default()
+        self.log.push("query:client_state".to_string());
+        ClientState {
+            conn_state: conn_state::CONNECTING,
+            connect_packet_count: 3,
+            client_num: 0,
+            server_name: String::from("localhost"),
+            update_info_string: String::new(),
+            message_string: String::from("connecting"),
+        }
     }
     fn configstring(&mut self, _i: usize) -> String {
         String::new()
@@ -95,14 +155,17 @@ impl UiHost for Host {
     fn register_shader_no_mip(&mut self, _n: &str) -> ShaderHandle {
         ShaderHandle::default()
     }
-    fn register_font(&mut self, _n: &str, _p: i32) -> FontHandle {
-        FontHandle::default()
+    fn register_font(&mut self, _n: &str, _p: i32) -> Option<Box<FontInfo>> {
+        None
     }
     fn model_bounds(&mut self, _m: ModelHandle) -> (ui_api::Vec3, ui_api::Vec3) {
         ([0.0; 3], [0.0; 3])
     }
     fn clear_scene(&mut self) {}
-    fn render_scene(&mut self, _o: ui_api::Vec3, _a: [ui_api::Vec3; 3], _f: [f32; 2]) {}
+    fn add_ref_entity(&mut self, _entity: &RefEntity) {}
+    fn render_scene(&mut self, _view: &SceneView) -> Result<(), ModuleFault> {
+        Ok(())
+    }
     fn set_color(&mut self, _c: Option<[f32; 4]>) {}
     fn draw_stretch_pic(
         &mut self,
@@ -135,7 +198,7 @@ impl UiHost for Host {
         String::new()
     }
     fn key_catcher(&mut self) -> i32 {
-        0
+        2
     }
     fn set_key_catcher(&mut self, _c: i32) {}
     fn clear_key_states(&mut self) {}
@@ -147,21 +210,24 @@ impl UiHost for Host {
     }
 }
 
-/// UI fake: a key event that updates the screen now (the
-/// connecting-screen shape), and a console command handler.
+/// UI fake covering sequential and nested `update_screen`,
+/// interleaved `EXEC_NOW`, immediate queries during nested
+/// steps, fault unwinding, and unbounded recursion.
 #[derive(Default)]
 struct Ui {
     refreshes: i32,
     console_calls: i32,
+    nested_screen_budget: usize,
+    interleave_console_in_refresh: bool,
+    query_in_refresh: bool,
+    chain_console: bool,
+    fail_refresh: bool,
 }
 
 impl UiModule for Ui {
     fn dispatch(&mut self, host: &mut dyn UiHost, call: UiCall) -> Result<UiAnswer, ModuleFault> {
         match call {
             UiCall::KeyEvent { .. } => {
-                // Update the screen from inside a module call:
-                // the refresh enters this module again before
-                // the key event finishes.
                 let step = host.update_screen()?;
                 drive_ui_step(self, host, step)?;
                 let step = host.cmd_execute_text(ExecMode::Now, "disconnect")?;
@@ -170,11 +236,35 @@ impl UiModule for Ui {
             }
             UiCall::Refresh { .. } => {
                 self.refreshes += 1;
+                if self.fail_refresh {
+                    return Err(ModuleFault::drop("refresh refused"));
+                }
+                if self.query_in_refresh {
+                    assert_eq!(host.client_state().conn_state, conn_state::CONNECTING);
+                    assert_eq!(host.gl_config().vid_width, 1280);
+                    assert_eq!(host.key_catcher(), 2);
+                }
+                if self.interleave_console_in_refresh && self.console_calls == 0 {
+                    let step = host.cmd_execute_text(ExecMode::Now, "ui_cmd")?;
+                    drive_ui_step(self, host, step)?;
+                }
+                if self.nested_screen_budget > 0 {
+                    self.nested_screen_budget -= 1;
+                    let step = host.update_screen()?;
+                    drive_ui_step(self, host, step)?;
+                }
                 host.print("refresh");
                 Ok(UiAnswer::Done)
             }
             UiCall::ConsoleCommand { .. } => {
                 self.console_calls += 1;
+                if self.query_in_refresh {
+                    assert_eq!(host.argv(), vec!["ui_cmd"]);
+                }
+                if self.chain_console {
+                    let step = host.cmd_execute_text(ExecMode::Now, "again")?;
+                    drive_ui_step(self, host, step)?;
+                }
                 Ok(UiAnswer::ConsoleCommand { handled: true })
             }
             UiCall::IsFullscreen => Ok(UiAnswer::IsFullscreen(true)),
@@ -200,6 +290,7 @@ fn key_event_nests_refresh_then_console_in_order() {
     assert_eq!(answer, UiAnswer::Done);
     assert_eq!(ui.refreshes, 1);
     assert_eq!(ui.console_calls, 1);
+    assert!(host.pending.is_empty());
     assert_eq!(
         host.log,
         vec![
@@ -210,6 +301,110 @@ fn key_event_nests_refresh_then_console_in_order() {
             "exec:Now:disconnect",
             "exec-done:ConsoleCommand { handled: true }",
         ]
+    );
+}
+
+#[test]
+fn nested_update_screen_chain_allows_depth_two_and_faults_at_depth_three() {
+    // Depth 2: KeyEvent -> update_screen -> Refresh -> nested
+    // update_screen -> inner Refresh -> LIFO settle.
+    let mut ui = Ui {
+        nested_screen_budget: 1,
+        ..Ui::default()
+    };
+    let mut host = Host::default();
+    let step = host.update_screen().unwrap();
+    drive_ui_step(&mut ui, &mut host, step).unwrap();
+    assert_eq!(ui.refreshes, 2);
+    assert_eq!(host.screen_depth, 0);
+    assert!(host.pending.is_empty());
+
+    // Depth 3: faults cleanly without panicking.
+    let mut ui = Ui {
+        nested_screen_budget: 2,
+        ..Ui::default()
+    };
+    let mut host = Host::default();
+    let step = host.update_screen().unwrap();
+    let fault = drive_ui_step(&mut ui, &mut host, step).unwrap_err();
+    assert!(fault.is_fatal());
+    assert_eq!(fault.message(), "SCR_UpdateScreen: recursively called");
+    assert_eq!(host.screen_depth, 0);
+}
+
+#[test]
+fn interleaved_update_screen_exec_now_and_immediate_queries() {
+    let mut ui = Ui {
+        interleave_console_in_refresh: true,
+        query_in_refresh: true,
+        ..Ui::default()
+    };
+    let mut host = Host::default();
+    let step = host.update_screen().unwrap();
+    drive_ui_step(&mut ui, &mut host, step).unwrap();
+    assert_eq!(ui.refreshes, 1);
+    assert_eq!(ui.console_calls, 1);
+    assert!(host.pending.is_empty());
+    assert_eq!(
+        host.log,
+        vec![
+            "screen:begin",
+            "query:client_state",
+            "query:gl_config",
+            "exec:Now:ui_cmd",
+            "query:argv",
+            "exec-done:ConsoleCommand { handled: true }",
+            "print:refresh",
+            "screen:console-draw",
+            "screen:end",
+        ]
+    );
+}
+
+#[test]
+fn fault_in_nested_refresh_unwinds_without_settling_screen() {
+    let mut ui = Ui {
+        fail_refresh: true,
+        ..Ui::default()
+    };
+    let mut host = Host::default();
+    let step = host.update_screen().unwrap();
+    let fault = drive_ui_step(&mut ui, &mut host, step).unwrap_err();
+    assert_eq!(fault, ModuleFault::drop("refresh refused"));
+    assert_eq!(host.log, vec!["screen:begin"]);
+}
+
+#[test]
+fn exec_now_chaining_faults_cleanly_at_depth_limit() {
+    let mut ui = Ui {
+        chain_console: true,
+        ..Ui::default()
+    };
+    let mut host = Host::default();
+    let step = host.cmd_execute_text(ExecMode::Now, "loop").unwrap();
+    let fault = drive_ui_step(&mut ui, &mut host, step).unwrap_err();
+    assert!(fault.is_fatal());
+    assert_eq!(fault.message(), "nested ui console depth exceeded");
+    assert_eq!(
+        ui.console_calls as usize,
+        ui_api::sdk_types::MAX_NESTED_DEPTH
+    );
+}
+
+#[test]
+fn driver_resume_chain_faults_cleanly_past_max_nested_depth() {
+    let mut ui = Ui::default();
+    let mut host = Host {
+        infinite_chain: true,
+        ..Host::default()
+    };
+    let step = host.cmd_execute_text(ExecMode::Now, "chain").unwrap();
+    let fault = drive_ui_step(&mut ui, &mut host, step).unwrap_err();
+    assert!(fault.is_fatal());
+    assert_eq!(fault.message(), "nested ui call depth exceeded");
+    assert_eq!(
+        ui.console_calls as usize,
+        ui_api::sdk_types::MAX_NESTED_DEPTH
     );
 }
 

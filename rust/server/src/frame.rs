@@ -38,6 +38,7 @@
 use alloc::vec::Vec;
 
 use collision::{Space, Vec3};
+use game_api::WorldEntities;
 
 use crate::bulletin::{Reader as BulletinReader, Standing};
 use crate::challenges::{Peer, kind as peer_kind};
@@ -49,7 +50,6 @@ use crate::schedule::{self, Clocks as ScheduleClocks, Hold, Pace, Tick};
 use crate::server::{SeatEffect, SeatOccupant, SeatState, Server};
 use crate::sight::{Audience, Entity as SightEntity, Picker, Portal, Refusal, Viewer};
 use crate::wire::Outgoing;
-use crate::world::{GuestEntities, PlayerLayout};
 
 /// `SVF_NOCLIENT` (g_public.h:32): never sent to anyone.
 const SVF_NOCLIENT: i32 = 0x0000_0001;
@@ -95,17 +95,14 @@ pub const MAX_SNAPSHOT_ENTITIES: usize = 256;
 /// (`MAX_MAP_AREA_BYTES`); `report` sends at most this many.
 pub const AREA_BYTES: usize = 32;
 
-/// The guest world one snapshot or frame reads: the entity view
-/// and the player-state layout over the same guest slice, plus
-/// the collision world borrowed for the call. The host builds
-/// this per entry from the VM memory and the map world it
-/// borrows (M3.7 wires the product's; the dry run supplies a
-/// synthetic map and a scripted guest slice). One bundle, so
-/// no caller can hand the domain entities from one map and
-/// areas from another.
+/// The shared entity world one snapshot or frame reads, erased
+/// behind [`WorldEntities`], plus the collision world borrowed
+/// for the call. Both the QVM guest view (`GuestEntities` with
+/// players named via `with_players`) and a native game's
+/// `NativeWorld` sit behind the same trait, so snapshot build
+/// and ping calculation never depend on QVM memory layout.
 pub struct SnapshotWorld<'a> {
-    pub guest: GuestEntities<'a>,
-    pub players: PlayerLayout,
+    pub world: &'a mut dyn WorldEntities,
     pub space: &'a Space,
 }
 
@@ -451,7 +448,7 @@ impl Server {
         let slot = &self.seats()[seat];
         if slot.state == SeatState::Zombie
             || slot.occupant == SeatOccupant::Nobody
-            || seat >= world.players.count
+            || seat >= world.world.player_count()
         {
             // No guest entity, or a zombie: the empty frame
             // stands, player state and area byte count left
@@ -461,7 +458,7 @@ impl Server {
                 effects: Vec::new(),
             });
         }
-        let player = world.guest.player_state(world.players, seat);
+        let player = world.world.player_state(seat);
         self.seats_mut()[seat]
             .snapshot
             .ring
@@ -497,25 +494,28 @@ impl Server {
         ]);
         let mut effects = Vec::new();
         let mut candidates = Vec::new();
-        for number in 0..world.guest.count() {
-            if !world.guest.entity(number).linked() {
+        for number in 0..world.world.count() {
+            if !world.world.is_linked(number) {
                 continue;
             }
-            if world.guest.entity(number).number() != number as i32 {
+            let meta = world.world.snapshot_meta(number);
+            if meta.number != number as i32 {
                 effects.push(console(true, b"FIXING ENT->S.NUMBER!!!\n".to_vec()));
-                world.guest.entity_mut(number).set_number(number as i32);
+                world.world.set_number(number, number as i32);
             }
-            let entity = world.guest.entity(number);
-            let flags = entity.sv_flags();
-            let state = entity.state();
+            let flags = meta.sv_flags;
             // A portal's surface is `s.origin` (words 23-25),
             // its camera `s.origin2` (words 26-28), its range
             // `s.generic1` (word 51); broadcast entities
-            // never open theirs, which `sight` keeps.
-            let portal = (flags & SVF_PORTAL != 0).then(|| Portal {
-                at: Vec3([state[23].as_f32(), state[24].as_f32(), state[25].as_f32()]),
-                camera: Vec3([state[26].as_f32(), state[27].as_f32(), state[28].as_f32()]),
-                range: state[51].as_i32(),
+            // never open theirs, which `sight` keeps. Read
+            // those 7 words only when `SVF_PORTAL` is set.
+            let portal = (flags & SVF_PORTAL != 0).then(|| {
+                let (at, camera, range) = world.world.portal_fields(number);
+                Portal {
+                    at: Vec3(at),
+                    camera: Vec3(camera),
+                    range,
+                }
             });
             candidates.push(SightEntity {
                 number: number as u16,
@@ -525,7 +525,7 @@ impl Server {
                     only: flags & SVF_SINGLECLIENT != 0,
                     all_but: flags & SVF_NOTSINGLECLIENT != 0,
                     mask: flags & SVF_CLIENTMASK != 0,
-                    value: entity.single_client(),
+                    value: meta.single_client,
                 },
                 footprint: self
                     .entities
@@ -569,7 +569,7 @@ impl Server {
         }
         let mut copied = 0i32;
         for &number in &numbers {
-            let state = world.guest.entity(usize::from(number)).state();
+            let state = world.world.entity_state(usize::from(number));
             let len = self.entity_ring.states.len() as i32;
             let at = self.entity_ring.stored.rem_euclid(len) as usize;
             self.entity_ring.states[at] = state;
@@ -850,7 +850,7 @@ impl Server {
             // guest entity shows 999, a bot 0, a person the mean
             // of acknowledged round trips. Only a person's ping
             // is written into the guest player state.
-            let who = if slot.state != SeatState::Active || seat >= world.players.count {
+            let who = if slot.state != SeatState::Active || seat >= world.world.player_count() {
                 Occupant::Away
             } else if slot.occupant == SeatOccupant::Bot {
                 Occupant::Bot
@@ -870,7 +870,7 @@ impl Server {
             let shown = liveness::ping(who, &rounds);
             self.seats_mut()[seat].timing.ping = shown;
             if who == Occupant::Person {
-                world.guest.write_player_ping(world.players, seat, shown);
+                world.world.write_player_ping(seat, shown);
             }
         }
     }
@@ -1144,7 +1144,7 @@ mod tests {
     // deleting one is a defect report, not an edit.
     use super::*;
     use crate::server::VoicePacket;
-    use crate::world::{EntityFields, GuestLayout, PlayerLayout};
+    use crate::world::{EntityFields, GuestEntities, GuestLayout, PlayerLayout};
     use alloc::vec;
     use collision::Space;
 
@@ -1238,24 +1238,21 @@ mod tests {
         }
     }
 
-    fn world<'a>(memory: &'a mut [u8], space: &'a Space) -> SnapshotWorld<'a> {
-        SnapshotWorld {
-            guest: GuestEntities::new(
-                memory,
-                GuestLayout {
-                    base: 0,
-                    stride: 1024,
-                    count: ENTITIES,
-                    fields: EntityFields::SHARED,
-                },
-            ),
-            players: PlayerLayout {
-                base: PLAYERS_AT,
-                stride: 512,
-                count: 8,
+    fn guest_entities(memory: &mut [u8]) -> GuestEntities<'_> {
+        GuestEntities::new(
+            memory,
+            GuestLayout {
+                base: 0,
+                stride: 1024,
+                count: ENTITIES,
+                fields: EntityFields::SHARED,
             },
-            space,
-        }
+        )
+        .with_players(PlayerLayout {
+            base: PLAYERS_AT,
+            stride: 512,
+            count: 8,
+        })
     }
 
     fn frame_facts() -> FrameFacts<'static> {
@@ -1287,7 +1284,12 @@ mod tests {
         memory: &mut [u8],
         space: &Space,
     ) -> Result<BuiltSnapshot, SnapshotFault> {
-        server.build_client_snapshot(0, &mut world(memory, space), &facts())
+        let mut entities = guest_entities(memory);
+        let mut world = SnapshotWorld {
+            world: &mut entities,
+            space,
+        };
+        server.build_client_snapshot(0, &mut world, &facts())
     }
 
     #[test]
@@ -1415,7 +1417,7 @@ mod tests {
             vec![console(true, b"FIXING ENT->S.NUMBER!!!\n".to_vec())]
         );
         assert_eq!(
-            world(&mut mem, &space).guest.entity(3).number(),
+            guest_entities(&mut mem).entity(3).number(),
             3,
             "the guest word is fixed"
         );
@@ -1447,9 +1449,14 @@ mod tests {
             game_running: false,
             ..facts()
         };
-        let built = srv
-            .build_client_snapshot(0, &mut world(&mut mem, &space), &stopped)
-            .unwrap();
+        let built = {
+            let mut entities = guest_entities(&mut mem);
+            let mut world = SnapshotWorld {
+                world: &mut entities,
+                space: &space,
+            };
+            srv.build_client_snapshot(0, &mut world, &stopped).unwrap()
+        };
         assert!(built.entities.is_empty());
         assert_eq!(srv.seats()[0].snapshot.ring.frame(1).areas, [0xFF; 32]);
 
@@ -1495,9 +1502,12 @@ mod tests {
     ) -> ComposedSnapshot {
         server.seats_mut()[0].netchan.outgoing_sequence = sequence;
         server.seats_mut()[0].snapshot.delta_message = delta;
-        server
-            .compose_snapshot(0, &mut world(memory, space), &facts())
-            .unwrap()
+        let mut entities = guest_entities(memory);
+        let mut world = SnapshotWorld {
+            world: &mut entities,
+            space,
+        };
+        server.compose_snapshot(0, &mut world, &facts()).unwrap()
     }
 
     #[test]
@@ -1618,9 +1628,14 @@ mod tests {
             ..facts()
         };
         srv.seats_mut()[0].netchan.outgoing_sequence = 13;
-        let composed = srv
-            .compose_snapshot(0, &mut world(&mut mem, &space), &padded)
-            .unwrap();
+        let composed = {
+            let mut entities = guest_entities(&mut mem);
+            let mut world = SnapshotWorld {
+                world: &mut entities,
+                space: &space,
+            };
+            srv.compose_snapshot(0, &mut world, &padded).unwrap()
+        };
         assert!(composed.message.is_empty());
         assert!(composed.effects.contains(&console(
             false,
@@ -1842,7 +1857,14 @@ mod tests {
         for index in 0..4 {
             put(&mut mem, PLAYERS_AT + index * 512 + 452, 777);
         }
-        srv.calc_pings(&mut world(&mut mem, &space));
+        {
+            let mut entities = guest_entities(&mut mem);
+            let mut world = SnapshotWorld {
+                world: &mut entities,
+                space: &space,
+            };
+            srv.calc_pings(&mut world);
+        }
         assert_eq!(srv.seats()[0].timing.ping, 75);
         assert_eq!(srv.seats()[1].timing.ping, 0, "bot");
         assert_eq!(srv.seats()[2].timing.ping, 999, "away");
@@ -2088,5 +2110,164 @@ mod tests {
         // are invented here; this stays ignored until one
         // of those records the set.
         todo!("M3.6: ledger entity set")
+    }
+
+    #[test]
+    fn snapshot_and_pings_work_on_native_world_with_zero_full_entity_copies() {
+        use core::cell::Cell;
+        use game_api::{EntityBody, EntityClip, EntitySnapshotMeta, NativeWorld, SharedEntity};
+
+        struct CountingWorld {
+            inner: NativeWorld,
+            full_copies: Cell<usize>,
+            linked_checks: Cell<usize>,
+            meta_reads: Cell<usize>,
+            portal_reads: Cell<usize>,
+            state_reads: Cell<usize>,
+        }
+        impl WorldEntities for CountingWorld {
+            fn count(&self) -> usize {
+                self.inner.count()
+            }
+            fn entity(&self, number: usize) -> SharedEntity {
+                self.full_copies.set(self.full_copies.get() + 1);
+                self.inner.entity(number)
+            }
+            fn is_linked(&self, number: usize) -> bool {
+                self.linked_checks.set(self.linked_checks.get() + 1);
+                self.inner.is_linked(number)
+            }
+            fn sv_flags(&self, number: usize) -> i32 {
+                self.inner.sv_flags(number)
+            }
+            fn abs_bounds(&self, number: usize) -> ([f32; 3], [f32; 3]) {
+                self.inner.abs_bounds(number)
+            }
+            fn entity_body(&self, number: usize) -> EntityBody {
+                self.inner.entity_body(number)
+            }
+            fn entity_clip(&self, number: usize) -> EntityClip {
+                self.inner.entity_clip(number)
+            }
+            fn snapshot_meta(&self, number: usize) -> EntitySnapshotMeta {
+                self.meta_reads.set(self.meta_reads.get() + 1);
+                self.inner.snapshot_meta(number)
+            }
+            fn portal_fields(&self, number: usize) -> ([f32; 3], [f32; 3], i32) {
+                self.portal_reads.set(self.portal_reads.get() + 1);
+                self.inner.portal_fields(number)
+            }
+            fn entity_state(&self, number: usize) -> abi::EntityState {
+                self.state_reads.set(self.state_reads.get() + 1);
+                self.inner.entity_state(number)
+            }
+            fn set_linked(&mut self, number: usize, linked: bool) {
+                self.inner.set_linked(number, linked);
+            }
+            fn bump_linkcount(&mut self, number: usize) {
+                self.inner.bump_linkcount(number);
+            }
+            fn set_solid(&mut self, number: usize, solid: i32) {
+                self.inner.set_solid(number, solid);
+            }
+            fn set_abs_box(&mut self, number: usize, absmin: [f32; 3], absmax: [f32; 3]) {
+                self.inner.set_abs_box(number, absmin, absmax);
+            }
+            fn set_number(&mut self, number: usize, number_value: i32) {
+                self.inner.set_number(number, number_value);
+            }
+            fn set_bounds(&mut self, number: usize, mins: [f32; 3], maxs: [f32; 3]) {
+                self.inner.set_bounds(number, mins, maxs);
+            }
+            fn set_contents(&mut self, number: usize, contents: i32) {
+                self.inner.set_contents(number, contents);
+            }
+            fn set_bmodel(&mut self, number: usize, bmodel: bool) {
+                self.inner.set_bmodel(number, bmodel);
+            }
+            fn set_modelindex(&mut self, number: usize, modelindex: i32) {
+                self.inner.set_modelindex(number, modelindex);
+            }
+            fn set_sv_flags(&mut self, number: usize, sv_flags: i32) {
+                self.inner.set_sv_flags(number, sv_flags);
+            }
+            fn player_count(&self) -> usize {
+                self.inner.player_count()
+            }
+            fn player_state(&self, seat: usize) -> abi::PlayerState {
+                self.inner.player_state(seat)
+            }
+            fn write_player_ping(&mut self, seat: usize, ping: i32) {
+                self.inner.write_player_ping(seat, ping);
+            }
+        }
+
+        let space = crate::world::tests::map();
+        let mut srv = server();
+        seat(&mut srv, 0, SeatState::Active);
+        let mut native = NativeWorld::new(ENTITIES, 8);
+        // Seat 0 player state: client 0 at x=64, viewheight=26.
+        native.players[0][35] = abi::Word::from_i32(0);
+        native.players[0][5] = abi::Word::from_f32(64.0);
+        native.players[0][41] = abi::Word::from_i32(26);
+        // Linked visible entity 3 with wrong s.number (must be fixed)
+        // plus linked hidden entity 4.
+        native.entities[3].linked = true;
+        native.entities[3].set_number(99);
+        native.entities[3].state[1] = abi::Word::from_i32(7);
+        footprint(&mut srv, 3, 0, 0);
+        native.entities[4].linked = true;
+        native.entities[4].set_number(4);
+        native.entities[4].sv_flags = SVF_NOCLIENT;
+        footprint(&mut srv, 4, 0, 0);
+
+        let mut counting = CountingWorld {
+            inner: native,
+            full_copies: Cell::new(0),
+            linked_checks: Cell::new(0),
+            meta_reads: Cell::new(0),
+            portal_reads: Cell::new(0),
+            state_reads: Cell::new(0),
+        };
+        let composed = {
+            let mut world = SnapshotWorld {
+                world: &mut counting,
+                space: &space,
+            };
+            srv.compose_snapshot(0, &mut world, &facts()).unwrap()
+        };
+        assert!(!composed.message.is_empty());
+        assert_eq!(counting.inner.entities[3].number(), 3);
+        assert_eq!(
+            counting.full_copies.get(),
+            0,
+            "compose_snapshot must not copy SharedEntity"
+        );
+        assert_eq!(counting.linked_checks.get(), ENTITIES);
+        assert_eq!(
+            counting.meta_reads.get(),
+            2,
+            "only linked entities read meta"
+        );
+        assert_eq!(counting.portal_reads.get(), 0, "no portal entities present");
+        assert_eq!(
+            counting.state_reads.get(),
+            1,
+            "only chosen visible entities copy EntityState"
+        );
+
+        let frame = srv.seats_mut()[0].snapshot.ring.frame_mut(1);
+        frame.sent = 1000;
+        frame.acked = 1045;
+        {
+            let mut world = SnapshotWorld {
+                world: &mut counting,
+                space: &space,
+            };
+            srv.calc_pings(&mut world);
+        }
+        assert_eq!(srv.seats()[0].timing.ping, 45);
+        assert_eq!(counting.inner.players[0][113].as_i32(), 45);
+        assert_eq!(counting.full_copies.get(), 0);
     }
 }

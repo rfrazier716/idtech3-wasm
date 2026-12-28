@@ -282,9 +282,10 @@ def _tier_edge_error(name, crate, dep_name, dep):
     if tier == 0:
         if dep_tier != 0:
             return f"Tier 0 contract crate depends on Tier {dep_tier} {dep_name}"
-        if module and dep_module:
-            return (f"module API {name} depends on module API {dep_name}; "
-                    "the three APIs never name each other")
+        if dep_module:
+            return (f"Tier 0 crate {name} depends on module API "
+                    f"{dep_name}; no Tier 0 crate names a module API, "
+                    "or the APIs could reach each other through it")
     elif tier == 1:
         if dep_tier == 0:
             if dep_module and dep_module != module:
@@ -832,17 +833,90 @@ def check_target_imports(repo: Repo):
     return errors, note
 
 
+def check_deterministic_float(repo: Repo):
+    """Disallow hardware-dependent float ops and arch intrinsics.
+
+    `mul_add` (hardware FMA) differs across CPUs and wasm hosts and is
+    rejected in all product Rust files (paired with rust/clippy.toml
+    for type-checked workspace checks). `core::arch` and `std::arch`
+    include safe wasm32 SIMD intrinsics that `#![forbid(unsafe_code)]`
+    does not block; they are rejected in every crate without
+    `unsafe = true` (which includes all Tier 0 and non-legacy Tier 1
+    SDK crates, plus safe Tier 2 engine crates).
+    """
+    errors, files = [], repo.rust_files(product_only=True)
+    arch_allowed = tuple(
+        c["path"] + "/" for c in repo.crates.values() if c.get("unsafe")
+    )
+    for file in files:
+        toks = repo.tokens(file)
+        allow_arch = file.startswith(arch_allowed)
+        n = len(toks)
+        for i, tok in enumerate(toks):
+            where = f"{file}:{tok[2]}"
+            if is_word(tok, "mul_add"):
+                prev = toks[i - 1][1] if i > 0 else ""
+                prev2 = [t[1] for t in toks[i - 2:i]] if i >= 2 else []
+                if prev == "." or prev2 == [":", ":"]:
+                    errors.append(
+                        f"{where}: mul_add is disallowed; hardware FMA "
+                        "differs across CPUs and wasm hosts"
+                    )
+            if allow_arch:
+                continue
+            if (tok[0] == "ident" and tok[1] in ("core", "std")
+                    and i + 3 < n
+                    and toks[i + 1][1] == ":" and toks[i + 2][1] == ":"):
+                nxt = toks[i + 3]
+                if is_word(nxt, "arch"):
+                    errors.append(
+                        f"{where}: {tok[1]}::arch is disallowed outside "
+                        "unsafe-exempt crates"
+                    )
+                elif nxt[1] == "{":
+                    # Grouped import: use core::{..., arch, ...};
+                    depth, j = 1, i + 4
+                    while j < n and depth > 0:
+                        t = toks[j]
+                        if t[1] == "{":
+                            depth += 1
+                        elif t[1] == "}":
+                            depth -= 1
+                        elif (depth == 1 and is_word(t, "arch")
+                              and toks[j - 1][1] in ("{", ",")):
+                            errors.append(
+                                f"{file}:{t[2]}: {tok[1]}::arch is disallowed "
+                                "outside unsafe-exempt crates"
+                            )
+                        j += 1
+    return errors, f"{len(files)} product files"
+
+
 def check_cbot_default_off(repo: Repo):
     """Cbot is a profiling instrument, never a default feature.
 
     Dependency direction allows runtime -> cbot regardless of
     features, so the feature graph itself needs this leg: no
-    default feature in host-web, runtime, or binder may enable
-    cbot directly or transitively.
+    default feature in host-web, engine, runtime, binder, or any
+    listed policy crate may enable cbot directly or transitively.
+    Engine is listed explicitly because host-web reaches
+    runtime/cbot through its forwarding feature once that crate
+    exists; absent manifests are skipped cleanly.
     """
     errors = []
-    for rel in ("rust/host-web/Cargo.toml", "rust/runtime/Cargo.toml",
-                "binder/Cargo.toml"):
+    manifests = [
+        "rust/host-web/Cargo.toml",
+        "rust/engine/Cargo.toml",
+        "rust/runtime/Cargo.toml",
+        "binder/Cargo.toml",
+    ]
+    seen_manifests = set(manifests)
+    for crate in sorted(repo.crates.values(), key=lambda c: c["path"]):
+        rel = f"{crate['path']}/Cargo.toml"
+        if rel not in seen_manifests:
+            seen_manifests.add(rel)
+            manifests.append(rel)
+    for rel in manifests:
         path = repo.root / rel
         if not path.is_file():
             continue
@@ -1265,6 +1339,7 @@ def main(argv=None) -> int:
             ("unsafe code forbidden", check_forbid_unsafe, repo),
             ("no globals", check_no_globals, repo),
             ("FFI stays in place", check_ffi_in_place, repo),
+            ("deterministic float and arch", check_deterministic_float, repo),
             ("dependencies approved", check_dependencies_approved, repo),
             ("no banned crates", check_no_banned_crates, repo),
             ("checks have teeth", check_checks_have_teeth, repo),

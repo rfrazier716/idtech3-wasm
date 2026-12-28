@@ -1,0 +1,9 @@
+# Pin nondeterministic wasm32 target features off so every build
+# emits consistent float instructions across CPUs and runtimes.
+# Note: -atomics is omitted because rustc 1.100.1 marks it unstable
+# on stable targets (rust-lang/rust#162235) and atomics is already
+# off by default on wasm32-unknown-unknown.
+# Build scripts that set RUSTFLAGS override this section and must
+# pass -C target-feature=-relaxed-simd explicitly.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=-relaxed-simd"]

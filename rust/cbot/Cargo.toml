@@ -10,3 +10,4 @@ publish.workspace = true
 name = "cbot"
 
 [dependencies]
+math = { path = "../math", package = "idt3-math" }

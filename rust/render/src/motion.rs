@@ -48,20 +48,7 @@ fn index(position: f64) -> usize {
     (position as i64 & (TABLE_SIZE as i64 - 1)) as usize
 }
 
-fn floor(x: f64) -> f64 {
-    // Scroll speeds times a clock never come near 2^52; past it x is whole.
-    if x.abs() >= 4.5e15 || x.is_nan() {
-        return x;
-    }
-    let whole = x as i64 as f64;
-    if whole > x {
-        whole - 1.0
-    } else if whole == 0.0 {
-        0.0f64.copysign(x) // floor keeps the sign of a zero
-    } else {
-        whole
-    }
-}
+use math::floor_f64 as floor;
 
 fn unit(x: f32) -> f32 {
     // NaN passes through `clamp`, as it passes C's two comparisons.

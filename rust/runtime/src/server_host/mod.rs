@@ -1913,9 +1913,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             });
         };
         let composed = {
+            let mut entities = server::GuestEntities::new(guest.data_mut(), located.entities)
+                .with_players(located.players);
             let mut world = SnapshotWorld {
-                guest: server::GuestEntities::new(guest.data_mut(), located.entities),
-                players: located.players,
+                world: &mut entities,
                 space,
             };
             self.server
@@ -1936,9 +1937,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         let Some(guest) = self.game.guest_mut() else {
             return;
         };
+        let mut entities = server::GuestEntities::new(guest.data_mut(), located.entities)
+            .with_players(located.players);
         let mut world = SnapshotWorld {
-            guest: server::GuestEntities::new(guest.data_mut(), located.entities),
-            players: located.players,
+            world: &mut entities,
             space,
         };
         self.server.calc_pings(&mut world);
@@ -3820,9 +3822,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             lan: &[],
         };
         let composed = {
+            let mut entities = server::GuestEntities::new(guest.data_mut(), located.entities)
+                .with_players(located.players);
             let mut world = SnapshotWorld {
-                guest: server::GuestEntities::new(guest.data_mut(), located.entities),
-                players: located.players,
+                world: &mut entities,
                 space,
             };
             self.server

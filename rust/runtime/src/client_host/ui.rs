@@ -38,7 +38,7 @@ use client::{ClientCore, Effect, ScreenCall, ScreenFacts};
 use qvm::{Activation, Exit, GuestMemory, Module, ModuleError};
 use script::{FileLoader, SourceSet};
 
-use super::{FrameArgs, Request, RetainedServices};
+use super::{FrameArgs, PendingScreen, Request, RetainedServices};
 use crate::cinematics::{CinRequest, Cinematics};
 use crate::console_ui::{ConsoleUi, KEYCATCH_CONSOLE};
 use crate::output::Fault;
@@ -264,6 +264,9 @@ impl QvmUi {
                     .map_err(vm_fault)
             }
             sdk_types::HostStep::Nested(call) => {
+                if stack.len() > sdk_types::MAX_NESTED_DEPTH {
+                    return Err(Fault::Fatal(String::from("nested UI call depth exceeded")));
+                }
                 // The nested call enters below the suspended
                 // trap's stack top, as VM_Call nesting does
                 // through vm->programStack.
@@ -541,9 +544,11 @@ pub struct UiDispatch<'a, S: RetainedServices, T: netcode::transport::Transport>
     pub script: &'a mut SourceSet,
     pub loader: &'a mut dyn UiFileLoader,
     pub screen_facts: ScreenFacts,
-    /// Screen calls after the nested refresh (UI_UPDATESCREEN).
-    pub pending_screen: Vec<ScreenCall>,
-    pub pending_trap: Option<Trap>,
+    /// LIFO stack of suspended `UI_UPDATESCREEN` frames: each entry
+    /// carries the screen calls still owed after the nested refresh
+    /// plus the suspended trap, so nested re-entry never overwrites
+    /// an outer screen update.
+    pub pending_screen: Vec<PendingScreen>,
 }
 
 impl<S: RetainedServices, T: netcode::transport::Transport> UiDispatch<'_, S, T> {
@@ -570,33 +575,56 @@ impl<S: RetainedServices, T: netcode::transport::Transport> UiDispatch<'_, S, T>
     }
     /// Perform screen calls up to the first UI refresh.
     /// Returns the nested refresh call when the order reaches
-    /// one, with the remaining calls pending for nested_done.
-    /// A second refresh in the pending order nests again from
-    /// nested_done, so order is preserved however many
-    /// refreshes one screen update carries.
-    fn settle_screen(&mut self, calls: Vec<ScreenCall>) -> Option<UiCall> {
+    /// one, pushing the remaining calls and trap onto the
+    /// pending stack for `nested_done`. When no refresh remains,
+    /// finishes the active `ClientCore::update_screen` depth.
+    fn settle_screen(&mut self, calls: Vec<ScreenCall>, trap: Trap) -> Option<UiCall> {
         let refresh = calls.iter().position(|c| *c == ScreenCall::UiRefresh);
         match refresh {
             Some(index) => {
                 self.perform_screen(&calls[..index]);
                 self.transcript.push(UiEvent::Screen(ScreenCall::UiRefresh));
-                self.pending_screen = calls[index + 1..].to_vec();
+                self.pending_screen.push(PendingScreen {
+                    remaining: calls[index + 1..].to_vec(),
+                    trap,
+                });
                 Some(UiCall::Refresh {
                     time_ms: self.frame.now_ms,
                 })
             }
             None => {
                 self.perform_screen(&calls);
+                self.core.finish_update_screen();
                 None
             }
         }
     }
     /// SCR_UpdateScreen performance (cl_scrn.c), as values
-    /// from the client core plus the nested refresh.
-    fn update_screen(&mut self) -> Option<UiCall> {
+    /// from the client core plus the nested refresh. Enforces
+    /// both `ClientCore`'s recursion cap and `MAX_NESTED_DEPTH`,
+    /// faulting cleanly instead of panicking.
+    fn update_screen(&mut self, trap: Trap) -> Result<Option<UiCall>, Fault> {
+        if self.pending_screen.len() >= sdk_types::MAX_NESTED_DEPTH {
+            return Err(Fault::Fatal(String::from(
+                "nested UI screen update depth exceeded",
+            )));
+        }
+        if self.screen_facts.ui_present {
+            self.screen_facts.ui_fullscreen = self.services.ui_is_fullscreen();
+        }
         let (calls, effects) = self.core.update_screen(&self.screen_facts);
+        let error = effects.effects.iter().find_map(|effect| match effect {
+            Effect::Error { reason, .. } => Some(String::from_utf8_lossy(reason).into_owned()),
+            _ => None,
+        });
         self.effects.extend(effects.effects);
-        self.settle_screen(calls)
+        if let Some(reason) = error {
+            return Err(Fault::Fatal(reason));
+        }
+        if calls.is_empty() {
+            return Ok(None);
+        }
+        Ok(self.settle_screen(calls, trap))
     }
     fn print(&mut self, line: Vec<u8>) {
         self.effects.push(Effect::Console {
@@ -634,14 +662,22 @@ impl<S: RetainedServices, T: netcode::transport::Transport> UiTrapSink for UiDis
         answer: Result<i32, Fault>,
         guest: &mut dyn GuestAccess,
     ) -> Result<UiTrapStep, Fault> {
-        answer?;
-        let pending = core::mem::take(&mut self.pending_screen);
-        if let Some(call) = self.settle_screen(pending) {
+        if let Err(fault) = answer {
+            if self.pending_screen.pop().is_some() {
+                self.core.finish_update_screen();
+            }
+            return Err(fault);
+        }
+        let Some(pending) = self.pending_screen.pop() else {
+            return Err(Fault::Fatal(String::from(
+                "UI nested_done with no pending screen update",
+            )));
+        };
+        if let Some(call) = self.settle_screen(pending.remaining, pending.trap) {
             return Ok(sdk_types::HostStep::Nested(call));
         }
-        let trap = self.pending_trap.take().expect("updatescreen trap pending");
-        self.services.ui_trap_hook(true, &trap, guest, 0);
-        self.answer(&trap, 0)
+        self.services.ui_trap_hook(true, &pending.trap, guest, 0);
+        self.answer(&pending.trap, 0)
     }
 }
 
@@ -720,15 +756,12 @@ impl<S: RetainedServices, T: netcode::transport::Transport> UiDispatch<'_, S, T>
                     });
                     self.answer(trap, 0)
                 }
-                28 => match self.update_screen() {
+                28 => match self.update_screen(*trap)? {
                     // UI_UPDATESCREEN (cl_ui.c): the screen
                     // order reaches a nested refresh; the trap
                     // settles in nested_done after the rest of
                     // the screen calls perform.
-                    Some(call) => {
-                        self.pending_trap = Some(*trap);
-                        Ok(sdk_types::HostStep::Nested(call))
-                    }
+                    Some(call) => Ok(sdk_types::HostStep::Nested(call)),
                     None => self.answer(trap, 0),
                 },
                 33 => {
@@ -1371,6 +1404,7 @@ mod tests {
     struct Services {
         ui_traps: Vec<i32>,
         screen_calls: Vec<ScreenCall>,
+        fullscreen: bool,
     }
     impl RetainedServices for Services {
         fn render_frame(&mut self, _args: FrameArgs) -> Step {
@@ -1402,6 +1436,9 @@ mod tests {
             self.screen_calls.push(call);
             Step::Done
         }
+        fn ui_is_fullscreen(&mut self) -> bool {
+            self.fullscreen
+        }
     }
 
     struct Loader(Vec<(&'static str, Vec<u8>)>);
@@ -1428,8 +1465,7 @@ mod tests {
         script: SourceSet,
         loader: Loader,
         guest: GuestBytes,
-        pending_screen: Vec<ScreenCall>,
-        pending_trap: Option<Trap>,
+        pending_screen: Vec<PendingScreen>,
     }
     impl Harness {
         fn new() -> Self {
@@ -1459,7 +1495,6 @@ mod tests {
                 loader: Loader(Vec::new()),
                 guest: GuestBytes::new(1 << 16),
                 pending_screen: Vec::new(),
-                pending_trap: None,
             }
         }
         fn trap(&mut self, number: i32, args: &[i32]) -> Result<i32, Fault> {
@@ -1482,11 +1517,9 @@ mod tests {
                 loader: &mut self.loader,
                 screen_facts: ScreenFacts::default(),
                 pending_screen: core::mem::take(&mut self.pending_screen),
-                pending_trap: self.pending_trap.take(),
             };
             let step = dispatch.dispatch(&Trap::new(number, args), &mut self.guest);
             self.pending_screen = dispatch.pending_screen;
-            self.pending_trap = dispatch.pending_trap;
             match step? {
                 sdk_types::HostStep::Done(value) => Ok(value),
                 sdk_types::HostStep::Nested(call) => {
@@ -1514,11 +1547,9 @@ mod tests {
                 loader: &mut self.loader,
                 screen_facts: ScreenFacts::default(),
                 pending_screen: core::mem::take(&mut self.pending_screen),
-                pending_trap: self.pending_trap.take(),
             };
             let step = dispatch.dispatch(&Trap::new(number, args), &mut self.guest);
             self.pending_screen = dispatch.pending_screen;
-            self.pending_trap = dispatch.pending_trap;
             step
         }
         fn nested_done(&mut self, call: UiCall) -> Result<UiTrapStep, Fault> {
@@ -1541,11 +1572,9 @@ mod tests {
                 loader: &mut self.loader,
                 screen_facts: ScreenFacts::default(),
                 pending_screen: core::mem::take(&mut self.pending_screen),
-                pending_trap: self.pending_trap.take(),
             };
             let step = dispatch.nested_done(call, Ok(0), &mut self.guest);
             self.pending_screen = dispatch.pending_screen;
-            self.pending_trap = dispatch.pending_trap;
             step
         }
         fn put_str(&mut self, at: u32, text: &str) {
@@ -1758,6 +1787,12 @@ mod tests {
             fn avi_frame(&mut self, _a: FrameArgs) -> Step {
                 Step::Done
             }
+            fn screen_call(&mut self, _call: ScreenCall, _args: FrameArgs) -> Step {
+                Step::Done
+            }
+            fn ui_is_fullscreen(&mut self) -> bool {
+                false
+            }
         }
         let mut bare = Bare;
         let mut guest = GuestBytes::new(4096);
@@ -1969,5 +2004,166 @@ mod tests {
         assert_eq!(value, 42);
         assert_eq!(sink.traps, vec![28, 28]);
         assert_eq!(sink.nested, 1);
+    }
+
+    #[test]
+    fn nested_updatescreen_stack_settles_depth_two_and_faults_at_depth_three() {
+        // Depth 1 trap 28 -> Refresh -> depth 2 trap 28 -> Refresh ->
+        // both unwind LIFO without panicking and restore
+        // screen_recursive to 0.
+        let mut h = Harness::new();
+        h.core.cgame.screen_initialized = true;
+        h.core.state = client::SessionState::Connecting;
+
+        let step1 = h.trap_step(28, &[]).unwrap();
+        let sdk_types::HostStep::Nested(call1) = step1 else {
+            panic!("outer trap 28 must nest Refresh, got {step1:?}");
+        };
+        assert_eq!(h.core.cgame.screen_recursive, 1);
+        assert_eq!(h.pending_screen.len(), 1);
+
+        // Nested re-entry at depth 2: pushes onto the stack instead
+        // of overwriting outer pending state.
+        let step2 = h.trap_step(28, &[]).unwrap();
+        let sdk_types::HostStep::Nested(call2) = step2 else {
+            panic!("depth-2 trap 28 must nest Refresh, got {step2:?}");
+        };
+        assert_eq!(h.core.cgame.screen_recursive, 2);
+        assert_eq!(h.pending_screen.len(), 2);
+
+        // Depth 3 must fault cleanly with C wording instead of
+        // panicking, and reset screen_recursive to 0.
+        let fault = h.trap_step(28, &[]).unwrap_err();
+        assert_eq!(
+            fault,
+            Fault::Fatal(String::from("SCR_UpdateScreen: recursively called"))
+        );
+        assert_eq!(h.core.cgame.screen_recursive, 0);
+
+        // Now settle a clean depth-2 chain end to end without fault.
+        let mut h = Harness::new();
+        h.core.cgame.screen_initialized = true;
+        h.core.state = client::SessionState::Connecting;
+        let sdk_types::HostStep::Nested(c1) = h.trap_step(28, &[]).unwrap() else {
+            panic!("expected nested");
+        };
+        let sdk_types::HostStep::Nested(c2) = h.trap_step(28, &[]).unwrap() else {
+            panic!("expected nested");
+        };
+        assert_eq!(h.nested_done(c2), Ok(sdk_types::HostStep::Done(0)));
+        assert_eq!(h.core.cgame.screen_recursive, 1);
+        assert_eq!(h.pending_screen.len(), 1);
+        assert_eq!(h.nested_done(c1), Ok(sdk_types::HostStep::Done(0)));
+        assert_eq!(h.core.cgame.screen_recursive, 0);
+        assert!(h.pending_screen.is_empty());
+        let end_frames = h
+            .services
+            .screen_calls
+            .iter()
+            .filter(|c| **c == ScreenCall::EndFrame)
+            .count();
+        assert_eq!(end_frames, 2, "both nested updates settled EndFrame");
+        let _ = (call1, call2);
+    }
+
+    #[test]
+    fn updatescreen_immediate_query_during_nested_refresh() {
+        // While trap 28 is suspended on the stack, immediate domain
+        // queries (configstring, catcher, EXEC_NOW command request)
+        // answer without corrupting pending screen state.
+        let mut h = Harness::new();
+        h.core.cgame.screen_initialized = true;
+        h.core.state = client::SessionState::Connecting;
+        h.core.configstrings = alloc::vec![Vec::new(), b"q3dm1".to_vec()];
+        h.console.set_catcher(2);
+
+        let sdk_types::HostStep::Nested(call) = h.trap_step(28, &[]).unwrap() else {
+            panic!("expected nested");
+        };
+        assert_eq!(h.trap(45, &[1, 400, 32]), Ok(1));
+        assert_eq!(h.guest.string(400), b"q3dm1");
+        assert_eq!(h.trap(40, &[]), Ok(2));
+        h.put_str(500, "echo nested");
+        assert_eq!(h.trap(12, &[0, 500]), Ok(0));
+        assert_eq!(h.requests.len(), 1);
+        assert_eq!(h.pending_screen.len(), 1);
+
+        assert_eq!(h.nested_done(call), Ok(sdk_types::HostStep::Done(0)));
+        assert_eq!(h.core.cgame.screen_recursive, 0);
+        assert!(h.pending_screen.is_empty());
+    }
+
+    #[test]
+    fn nested_done_on_empty_stack_faults_without_panicking() {
+        let mut h = Harness::new();
+        let fault = h
+            .nested_done(UiCall::Refresh { time_ms: 1000 })
+            .unwrap_err();
+        assert!(matches!(fault, Fault::Fatal(_)), "got {fault:?}");
+    }
+
+    #[test]
+    fn qvm_ui_depth_limit_faults_cleanly_past_max_nested_depth() {
+        use alloc::vec;
+        use qvm::Opcode::*;
+        // vmMain: always trap 28 and return its value.
+        let code: [(qvm::Opcode, i32); 6] = [
+            (Enter, 64),
+            (Const, 0),
+            (Arg, 8),
+            (Const, -29),
+            (Call, 0),
+            (Leave, 64),
+        ];
+        let mut bytes = Vec::new();
+        for &(op, operand) in &code {
+            bytes.push(op as u8);
+            bytes.extend(&operand.to_le_bytes()[..op.operand().encoded_len()]);
+        }
+        let mut image = vec![0u8; 64];
+        let put = |image: &mut Vec<u8>, index: usize, value: i32| {
+            image[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        };
+        put(&mut image, 0, 0x1272_1444);
+        put(&mut image, 1, code.len() as i32);
+        put(&mut image, 2, 64);
+        put(&mut image, 3, bytes.len() as i32);
+        put(&mut image, 4, 64 + bytes.len() as i32);
+        put(&mut image, 7, 1 << 16);
+        image.extend_from_slice(&bytes);
+
+        struct EndlessSink {
+            traps: usize,
+        }
+        impl UiTrapSink for EndlessSink {
+            fn dispatch(
+                &mut self,
+                _trap: &Trap,
+                _guest: &mut dyn GuestAccess,
+            ) -> Result<UiTrapStep, Fault> {
+                self.traps += 1;
+                Ok(sdk_types::HostStep::Nested(UiCall::Refresh {
+                    time_ms: 100,
+                }))
+            }
+            fn nested_done(
+                &mut self,
+                _call: UiCall,
+                _answer: Result<i32, Fault>,
+                _guest: &mut dyn GuestAccess,
+            ) -> Result<UiTrapStep, Fault> {
+                Ok(sdk_types::HostStep::Done(0))
+            }
+        }
+        let mut guest = QvmUi::load_image(&image).expect("loads");
+        let mut sink = EndlessSink { traps: 0 };
+        let fault = guest
+            .call(&mut sink, UiCall::Refresh { time_ms: 100 })
+            .unwrap_err();
+        assert_eq!(
+            fault,
+            Fault::Fatal(String::from("nested UI call depth exceeded"))
+        );
+        assert_eq!(sink.traps, sdk_types::MAX_NESTED_DEPTH + 1);
     }
 }

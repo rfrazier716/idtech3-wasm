@@ -23,12 +23,12 @@
 //! `&Space` (link, clear, PVS) or a [`Collision`] bundle (probes,
 //! which mutate the temporary shape and the scratch). There is no
 //! trait over the collision world: `collision::Space` is already
-//! the abstraction. Snapshot and lifecycle internals still read
-//! the guest view directly; the trait split is only the disjoint
-//! borrow the queries need.
+//! the abstraction. Snapshot build, ping calculation, and baseline
+//! capture read the same [`WorldEntities`] trait through narrow
+//! accessors so hot paths avoid copying full `SharedEntity` values.
 
 use collision::{Rules, Scratch, Space, Sweep, Trace, Vec3};
-use game_api::{SharedEntity, WorldEntities};
+use game_api::{EntityBody, EntityClip, EntitySnapshotMeta, SharedEntity, WorldEntities};
 
 use crate::clip::{ClipError, Scene, Shape, Solid, Tally};
 use crate::link::{Body, home, place};
@@ -324,19 +324,68 @@ impl GuestEntity<'_> {
         }
     }
 
+    /// Narrow read of portal fields (`s.origin`, `s.origin2`,
+    /// `s.generic1`), skipping the rest of `entityState_t`.
+    pub fn portal_fields(&self) -> ([f32; 3], [f32; 3], i32) {
+        let f = |word_idx: usize| f32::from_le_bytes(word(self.bytes, word_idx * 4));
+        (
+            [f(23), f(24), f(25)],
+            [f(26), f(27), f(28)],
+            self.int(51 * 4),
+        )
+    }
+
+    /// Narrow read of linking geometry (`link::Body`, sv_world.c:443).
+    pub fn entity_body(&self) -> EntityBody {
+        EntityBody {
+            bmodel: self.bmodel(),
+            contents: self.contents(),
+            mins: self.mins(),
+            maxs: self.maxs(),
+            origin: self.origin(),
+            angles: self.angles(),
+        }
+    }
+
+    /// Narrow read of collision fields (`clip::Solid`).
+    pub fn entity_clip(&self) -> EntityClip {
+        EntityClip {
+            number: self.number(),
+            owner: self.owner(),
+            contents: self.contents(),
+            bmodel: self.bmodel(),
+            modelindex: self.modelindex(),
+            sv_flags: self.sv_flags(),
+            mins: self.mins(),
+            maxs: self.maxs(),
+            origin: self.origin(),
+            angles: self.angles(),
+        }
+    }
+
+    /// Narrow read of snapshot candidate flags.
+    pub fn snapshot_meta(&self) -> EntitySnapshotMeta {
+        EntitySnapshotMeta {
+            linked: self.linked(),
+            number: self.number(),
+            sv_flags: self.sv_flags(),
+            single_client: self.single_client(),
+        }
+    }
+
     pub fn body(&self) -> Body {
-        body_of(&self.shared())
+        body_of_entity(self.entity_body())
     }
 
     /// The fields a probe decides from (`clip::Solid`, shape by
     /// `SV_ClipHandleForEntity`, sv_world.c:36).
     pub fn solid_shape(&self) -> Solid {
-        solid_of(&self.shared())
+        solid_of_clip(self.entity_clip())
     }
 
     /// The abs box an area query tests (sv_world.c:521).
     pub fn reach(&self) -> Bounds {
-        reach_of(&self.shared())
+        reach_of_bounds((self.absmin(), self.absmax()))
     }
 }
 
@@ -391,50 +440,69 @@ impl GuestEntityMut<'_> {
         let next = self.read().linkcount().wrapping_add(1);
         self.set_int(self.fields.linkcount, next);
     }
+    /// `r.mins`/`r.maxs` written by `SV_SetBrushModel`.
+    pub fn set_bounds(&mut self, mins: [f32; 3], maxs: [f32; 3]) {
+        self.set_vec(self.fields.mins, mins);
+        self.set_vec(self.fields.maxs, maxs);
+    }
+    /// `r.contents` written by `SV_SetBrushModel`.
+    pub fn set_contents(&mut self, contents: i32) {
+        self.set_int(self.fields.contents, contents);
+    }
+    /// `r.bmodel` written by `SV_SetBrushModel`.
+    pub fn set_bmodel(&mut self, bmodel: bool) {
+        self.set_int(self.fields.bmodel, i32::from(bmodel));
+    }
+    /// `s.modelindex` written by `SV_SetBrushModel`.
+    pub fn set_modelindex(&mut self, modelindex: i32) {
+        self.set_int(self.fields.modelindex, modelindex);
+    }
+    /// `r.svFlags` written when clearing `SVF_BOT` on seat free.
+    pub fn set_sv_flags(&mut self, sv_flags: i32) {
+        self.set_int(self.fields.sv_flags, sv_flags);
+    }
 }
 
 /// The fields linking decides from (`link::Body`, sv_world.c:443),
-/// read from the shared entity whichever world holds it.
-fn body_of(entity: &SharedEntity) -> Body {
+/// read from the narrow body query without copying `entityState_t`.
+fn body_of_entity(body: EntityBody) -> Body {
     Body {
-        brush: entity.bmodel,
-        contents: entity.contents,
-        mins: entity.mins,
-        maxs: entity.maxs,
-        origin: entity.origin,
-        angles: entity.angles,
+        brush: body.bmodel,
+        contents: body.contents,
+        mins: body.mins,
+        maxs: body.maxs,
+        origin: body.origin,
+        angles: body.angles,
     }
 }
 
 /// The fields a probe decides from (`clip::Solid`, shape by
-/// `SV_ClipHandleForEntity`, sv_world.c:36).
-fn solid_of(entity: &SharedEntity) -> Solid {
+/// `SV_ClipHandleForEntity`, sv_world.c:36), built from the narrow
+/// clip query without copying `entityState_t`.
+fn solid_of_clip(clip: EntityClip) -> Solid {
     let bounds = collision::Bounds {
-        mins: Vec3(entity.mins),
-        maxs: Vec3(entity.maxs),
+        mins: Vec3(clip.mins),
+        maxs: Vec3(clip.maxs),
     };
     Solid {
-        number: entity.number(),
-        owner: entity.owner,
-        contents: entity.contents,
-        shape: if entity.bmodel {
-            Shape::Model(entity.modelindex())
-        } else if entity.sv_flags & SVF_CAPSULE != 0 {
+        number: clip.number,
+        owner: clip.owner,
+        contents: clip.contents,
+        shape: if clip.bmodel {
+            Shape::Model(clip.modelindex)
+        } else if clip.sv_flags & SVF_CAPSULE != 0 {
             Shape::Capsule(bounds)
         } else {
             Shape::Box(bounds)
         },
-        origin: entity.origin,
-        angles: entity.angles,
+        origin: clip.origin,
+        angles: clip.angles,
     }
 }
 
 /// The abs box an area query tests (sv_world.c:521).
-fn reach_of(entity: &SharedEntity) -> Bounds {
-    Bounds {
-        mins: entity.absmin,
-        maxs: entity.absmax,
-    }
+fn reach_of_bounds((mins, maxs): ([f32; 3], [f32; 3])) -> Bounds {
+    Bounds { mins, maxs }
 }
 
 /// The collision world as one probe borrows it: the map, its
@@ -548,7 +616,7 @@ impl Server {
         }
         self.entities[number].linked = false;
 
-        let placement = place(&body_of(&world.entity(number)));
+        let placement = place(&body_of_entity(world.entity_body(number)));
         let home = home(space, &placement);
 
         world.set_solid(number, placement.solid);
@@ -617,7 +685,7 @@ impl Server {
         self.sectors.find(
             query,
             limit,
-            |n| reach_of(&world.entity(usize::from(n))),
+            |n| reach_of_bounds(world.abs_bounds(usize::from(n))),
             found,
         );
     }
@@ -636,8 +704,9 @@ impl Server {
         pass: i32,
         found: &mut Found,
     ) -> Result<Probe<Trace>, WorldError> {
-        let solid = |n: i32| solid_of(&world.entity(usize::try_from(n).unwrap_or(usize::MAX)));
-        let reach = |n: u16| reach_of(&world.entity(usize::from(n)));
+        let solid =
+            |n: i32| solid_of_clip(world.entity_clip(usize::try_from(n).unwrap_or(usize::MAX)));
+        let reach = |n: u16| reach_of_bounds(world.abs_bounds(usize::from(n)));
         let mut scene = Scene {
             space: collision.space,
             scratch: collision.scratch,
@@ -665,8 +734,9 @@ impl Server {
         sweep: Sweep,
         number: i32,
     ) -> Result<Probe<Trace>, WorldError> {
-        let solid = |n: i32| solid_of(&world.entity(usize::try_from(n).unwrap_or(usize::MAX)));
-        let reach = |n: u16| reach_of(&world.entity(usize::from(n)));
+        let solid =
+            |n: i32| solid_of_clip(world.entity_clip(usize::try_from(n).unwrap_or(usize::MAX)));
+        let reach = |n: u16| reach_of_bounds(world.abs_bounds(usize::from(n)));
         let mut scene = Scene {
             space: collision.space,
             scratch: collision.scratch,
@@ -694,8 +764,9 @@ impl Server {
         pass: i32,
         found: &mut Found,
     ) -> Result<Probe<i32>, WorldError> {
-        let solid = |n: i32| solid_of(&world.entity(usize::try_from(n).unwrap_or(usize::MAX)));
-        let reach = |n: u16| reach_of(&world.entity(usize::from(n)));
+        let solid =
+            |n: i32| solid_of_clip(world.entity_clip(usize::try_from(n).unwrap_or(usize::MAX)));
+        let reach = |n: u16| reach_of_bounds(world.abs_bounds(usize::from(n)));
         let mut scene = Scene {
             space: collision.space,
             scratch: collision.scratch,
@@ -1650,9 +1721,30 @@ pub(crate) mod tests {
         WorldEntities::set_linked(&mut view, 2, true);
         WorldEntities::bump_linkcount(&mut view, 2);
         WorldEntities::set_number(&mut view, 2, 9);
+        WorldEntities::set_bounds(&mut view, 2, [-8.0, -8.0, -8.0], [8.0, 8.0, 8.0]);
+        WorldEntities::set_contents(&mut view, 2, -1);
+        WorldEntities::set_bmodel(&mut view, 2, true);
+        WorldEntities::set_modelindex(&mut view, 2, 4);
+        WorldEntities::set_sv_flags(&mut view, 2, game_api::sv_flags::BOT);
         assert!(view.entity(2).linked());
+        assert!(WorldEntities::is_linked(&view, 2));
         assert_eq!(view.entity(2).linkcount(), 1);
         assert_eq!(view.entity(2).number(), 9);
+        assert_eq!(view.entity(2).mins(), [-8.0; 3]);
+        assert_eq!(view.entity(2).maxs(), [8.0; 3]);
+        assert_eq!(view.entity(2).contents(), -1);
+        assert!(view.entity(2).bmodel());
+        assert_eq!(view.entity(2).modelindex(), 4);
+        assert_eq!(WorldEntities::sv_flags(&view, 2), game_api::sv_flags::BOT);
+        let clip = WorldEntities::entity_clip(&view, 2);
+        assert_eq!(clip.number, 9);
+        assert_eq!(clip.modelindex, 4);
+        assert!(clip.bmodel);
+        let meta = WorldEntities::snapshot_meta(&view, 2);
+        assert!(meta.linked);
+        assert_eq!(meta.number, 9);
+        assert_eq!(meta.sv_flags, game_api::sv_flags::BOT);
+        assert_eq!(WorldEntities::entity_state(&view, 2)[0].as_i32(), 9);
         assert_eq!(WorldEntities::player_count(&view), 2);
         WorldEntities::write_player_ping(&mut view, 0, 44);
         assert_eq!(WorldEntities::player_state(&view, 0)[113].as_i32(), 44);
@@ -1660,6 +1752,177 @@ pub(crate) mod tests {
         let bare = guest(&mut memory);
         assert_eq!(WorldEntities::player_count(&bare), 0);
         assert_eq!(WorldEntities::player_state(&bare, 0)[113].as_i32(), 0);
+    }
+
+    #[test]
+    fn hot_paths_avoid_full_shared_entity_copies() {
+        // Count full SharedEntity copies vs narrow queries across
+        // link, area, trace, clip_to_entity, and point_contents:
+        // full entity() copies must be 0 on every hot path.
+        use core::cell::Cell;
+        use game_api::NativeWorld;
+
+        struct CountingWorld {
+            inner: NativeWorld,
+            full_copies: Cell<usize>,
+            narrow_bounds: Cell<usize>,
+            narrow_body: Cell<usize>,
+            narrow_clip: Cell<usize>,
+        }
+        impl WorldEntities for CountingWorld {
+            fn count(&self) -> usize {
+                self.inner.count()
+            }
+            fn entity(&self, number: usize) -> SharedEntity {
+                self.full_copies.set(self.full_copies.get() + 1);
+                self.inner.entity(number)
+            }
+            fn is_linked(&self, number: usize) -> bool {
+                self.inner.is_linked(number)
+            }
+            fn sv_flags(&self, number: usize) -> i32 {
+                self.inner.sv_flags(number)
+            }
+            fn abs_bounds(&self, number: usize) -> ([f32; 3], [f32; 3]) {
+                self.narrow_bounds.set(self.narrow_bounds.get() + 1);
+                self.inner.abs_bounds(number)
+            }
+            fn entity_body(&self, number: usize) -> EntityBody {
+                self.narrow_body.set(self.narrow_body.get() + 1);
+                self.inner.entity_body(number)
+            }
+            fn entity_clip(&self, number: usize) -> EntityClip {
+                self.narrow_clip.set(self.narrow_clip.get() + 1);
+                self.inner.entity_clip(number)
+            }
+            fn snapshot_meta(&self, number: usize) -> EntitySnapshotMeta {
+                self.inner.snapshot_meta(number)
+            }
+            fn portal_fields(&self, number: usize) -> ([f32; 3], [f32; 3], i32) {
+                self.inner.portal_fields(number)
+            }
+            fn entity_state(&self, number: usize) -> abi::EntityState {
+                self.inner.entity_state(number)
+            }
+            fn set_linked(&mut self, number: usize, linked: bool) {
+                self.inner.set_linked(number, linked);
+            }
+            fn bump_linkcount(&mut self, number: usize) {
+                self.inner.bump_linkcount(number);
+            }
+            fn set_solid(&mut self, number: usize, solid: i32) {
+                self.inner.set_solid(number, solid);
+            }
+            fn set_abs_box(&mut self, number: usize, absmin: [f32; 3], absmax: [f32; 3]) {
+                self.inner.set_abs_box(number, absmin, absmax);
+            }
+            fn set_number(&mut self, number: usize, number_value: i32) {
+                self.inner.set_number(number, number_value);
+            }
+            fn set_bounds(&mut self, number: usize, mins: [f32; 3], maxs: [f32; 3]) {
+                self.inner.set_bounds(number, mins, maxs);
+            }
+            fn set_contents(&mut self, number: usize, contents: i32) {
+                self.inner.set_contents(number, contents);
+            }
+            fn set_bmodel(&mut self, number: usize, bmodel: bool) {
+                self.inner.set_bmodel(number, bmodel);
+            }
+            fn set_modelindex(&mut self, number: usize, modelindex: i32) {
+                self.inner.set_modelindex(number, modelindex);
+            }
+            fn set_sv_flags(&mut self, number: usize, sv_flags: i32) {
+                self.inner.set_sv_flags(number, sv_flags);
+            }
+            fn player_count(&self) -> usize {
+                self.inner.player_count()
+            }
+            fn player_state(&self, seat: usize) -> abi::PlayerState {
+                self.inner.player_state(seat)
+            }
+            fn write_player_ping(&mut self, seat: usize, ping: i32) {
+                self.inner.write_player_ping(seat, ping);
+            }
+        }
+
+        let mut space = map();
+        let mut srv = server(&space);
+        let mut inner = NativeWorld::new(COUNT, 2);
+        for (number, origin) in [(0, [64.0, 0.0, 0.0]), (1, [320.0, 100.0, 0.0])] {
+            let e = &mut inner.entities[number];
+            e.set_number(number as i32);
+            e.mins = [-15.0, -15.0, -24.0];
+            e.maxs = [15.0, 15.0, 32.0];
+            e.contents = BODY;
+            e.origin = origin;
+            e.owner = NONE;
+        }
+        let mut world = CountingWorld {
+            inner,
+            full_copies: Cell::new(0),
+            narrow_bounds: Cell::new(0),
+            narrow_body: Cell::new(0),
+            narrow_clip: Cell::new(0),
+        };
+        assert!(srv.link_entity(&mut world, &space, 0).linked);
+        assert!(srv.link_entity(&mut world, &space, 1).linked);
+        let mut found = Found::default();
+        srv.area_entities(
+            &world,
+            &Bounds {
+                mins: [-256.0; 3],
+                maxs: [512.0; 3],
+            },
+            16,
+            &mut found,
+        );
+        assert_eq!(found.numbers.len(), 2);
+        let mut scratch = Scratch::default();
+        let mut collision = Collision {
+            space: &mut space,
+            scratch: &mut scratch,
+            rules: Rules::default(),
+            trig: &trig,
+        };
+        let hit = srv
+            .trace(
+                &world,
+                &mut collision,
+                shot([-100.0, 100.0, 0.0], [500.0, 100.0, 0.0], SOLID | BODY),
+                NONE,
+                &mut found,
+            )
+            .unwrap();
+        assert_eq!(hit.value.entity_num, 1);
+        let clip_hit = srv
+            .clip_to_entity(
+                &world,
+                &mut collision,
+                shot([200.0, 100.0, 0.0], [400.0, 100.0, 0.0], BODY),
+                1,
+            )
+            .unwrap();
+        assert_eq!(clip_hit.value.entity_num, 1);
+        let contents = srv
+            .point_contents(
+                &world,
+                &mut collision,
+                Vec3([64.0, 0.0, 0.0]),
+                NONE,
+                &mut found,
+            )
+            .unwrap()
+            .value;
+        assert_eq!(contents, BODY);
+
+        assert_eq!(
+            world.full_copies.get(),
+            0,
+            "hot paths must never call full SharedEntity copy"
+        );
+        assert_eq!(world.narrow_body.get(), 2);
+        assert!(world.narrow_bounds.get() >= 2);
+        assert!(world.narrow_clip.get() >= 3);
     }
 
     #[test]
@@ -1776,6 +2039,39 @@ impl WorldEntities for GuestEntities<'_> {
         GuestEntities::entity(self, number).shared()
     }
 
+    fn is_linked(&self, number: usize) -> bool {
+        GuestEntities::entity(self, number).linked()
+    }
+
+    fn sv_flags(&self, number: usize) -> i32 {
+        GuestEntities::entity(self, number).sv_flags()
+    }
+
+    fn abs_bounds(&self, number: usize) -> ([f32; 3], [f32; 3]) {
+        let entity = GuestEntities::entity(self, number);
+        (entity.absmin(), entity.absmax())
+    }
+
+    fn entity_body(&self, number: usize) -> EntityBody {
+        GuestEntities::entity(self, number).entity_body()
+    }
+
+    fn entity_clip(&self, number: usize) -> EntityClip {
+        GuestEntities::entity(self, number).entity_clip()
+    }
+
+    fn snapshot_meta(&self, number: usize) -> EntitySnapshotMeta {
+        GuestEntities::entity(self, number).snapshot_meta()
+    }
+
+    fn portal_fields(&self, number: usize) -> ([f32; 3], [f32; 3], i32) {
+        GuestEntities::entity(self, number).portal_fields()
+    }
+
+    fn entity_state(&self, number: usize) -> abi::EntityState {
+        GuestEntities::entity(self, number).state()
+    }
+
     fn set_linked(&mut self, number: usize, linked: bool) {
         self.entity_mut(number).set_linked(linked);
     }
@@ -1794,6 +2090,26 @@ impl WorldEntities for GuestEntities<'_> {
 
     fn set_number(&mut self, number: usize, number_value: i32) {
         self.entity_mut(number).set_number(number_value);
+    }
+
+    fn set_bounds(&mut self, number: usize, mins: [f32; 3], maxs: [f32; 3]) {
+        self.entity_mut(number).set_bounds(mins, maxs);
+    }
+
+    fn set_contents(&mut self, number: usize, contents: i32) {
+        self.entity_mut(number).set_contents(contents);
+    }
+
+    fn set_bmodel(&mut self, number: usize, bmodel: bool) {
+        self.entity_mut(number).set_bmodel(bmodel);
+    }
+
+    fn set_modelindex(&mut self, number: usize, modelindex: i32) {
+        self.entity_mut(number).set_modelindex(modelindex);
+    }
+
+    fn set_sv_flags(&mut self, number: usize, sv_flags: i32) {
+        self.entity_mut(number).set_sv_flags(sv_flags);
     }
 
     fn player_count(&self) -> usize {

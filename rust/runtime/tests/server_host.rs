@@ -620,21 +620,22 @@ fn dry_run_six_hundred_frames() {
         put(&mut memory, PLAYERS_AT + seat * 512 + 41 * 4, 26);
     }
     let space = synthetic_space();
-    let mut world = server::SnapshotWorld {
-        guest: server::GuestEntities::new(
-            &mut memory,
-            server::GuestLayout {
-                base: 0,
-                stride: 1024,
-                count: 320,
-                fields,
-            },
-        ),
-        players: server::PlayerLayout {
-            base: PLAYERS_AT,
-            stride: 512,
-            count: 4,
+    let mut entities = server::GuestEntities::new(
+        &mut memory,
+        server::GuestLayout {
+            base: 0,
+            stride: 1024,
+            count: 320,
+            fields,
         },
+    )
+    .with_players(server::PlayerLayout {
+        base: PLAYERS_AT,
+        stride: 512,
+        count: 4,
+    });
+    let mut world = server::SnapshotWorld {
+        world: &mut entities,
         space: &space,
     };
     let snapshot = server::SnapshotFacts {
@@ -1172,8 +1173,8 @@ fn snapshot_context() -> runtime::server_host::SnapshotContext<'static, 'static,
 fn snapshot_world() -> &'static mut server::SnapshotWorld<'static> {
     let memory: &'static mut [u8] = Box::leak(vec![0u8; 1 << 16].into_boxed_slice());
     let space: &'static server::Space = Box::leak(Box::new(server::Space::default()));
-    Box::leak(Box::new(server::SnapshotWorld {
-        guest: server::GuestEntities::new(
+    let entities: &'static mut server::GuestEntities<'static> = Box::leak(Box::new(
+        server::GuestEntities::new(
             memory,
             server::GuestLayout {
                 base: 0,
@@ -1181,12 +1182,15 @@ fn snapshot_world() -> &'static mut server::SnapshotWorld<'static> {
                 count: 64,
                 fields: server::EntityFields::SHARED,
             },
-        ),
-        players: server::PlayerLayout {
+        )
+        .with_players(server::PlayerLayout {
             base: 0,
             stride: 1024,
             count: 64,
-        },
+        }),
+    ));
+    Box::leak(Box::new(server::SnapshotWorld {
+        world: entities,
         space,
     }))
 }
