@@ -62,6 +62,9 @@
       "min_changed": 0.15
     },
     {
+      "check": "pointer_locked"
+    },
+    {
       "do": "key",
       "key": "Escape",
       "frames": 60

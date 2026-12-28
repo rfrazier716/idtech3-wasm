@@ -131,7 +131,10 @@ class Journey:
         """Let time pass: n manual frames in the repeatable
         tier, n * 16 ms of real time in the shipped tier."""
         if self.manual is not None:
-            self.manual.step(n)
+            try:
+                self.manual.step(n)
+            except Exception as exc:  # a trap in the module (OOM)
+                raise Fatal(f"engine step failed: {exc}") from exc
             self.logs[:] = self.manual.console
         else:
             self.page.wait_for_timeout(max(1, n) * 16)
@@ -192,7 +195,19 @@ class Journey:
         motion. The UI cursor moves by relative deltas (it is
         grabbed, as in windowed ioquake3), so the driver homes
         it into the top-left clamp with one large move, then
-        moves by the target offset."""
+        moves by the target offset.
+
+        Under pointer lock Firefox turns synthetic moves into
+        unreliable deltas (multi-step moves register about half,
+        and a window-centre offset leaks in). So the driver aims
+        as a player who pressed Esc would: it releases the lock
+        through the browser API (document.exitPointerLock, the
+        same state change as the user's Esc), aims with exact
+        unlocked deltas, and the click that follows claims the
+        lock again through the engine's grab."""
+        if self.page.evaluate("() => !!document.pointerLockElement"):
+            self.page.evaluate("() => document.exitPointerLock()")
+            self.frames(4)
         ux, uy = step["at"]
         b = self.box()
         w, h = b["width"], b["height"]
@@ -406,8 +421,10 @@ def run_repeatable(args, scenario, viewport, out: Path) -> list[dict]:
         manual.page.on("pageerror",
                        lambda e: journey.errors.append(str(e)[:300]))
         journey.logs[:] = manual.console
-        journey.run()
-        results.extend(journey.results)
+        try:
+            journey.run()
+        finally:
+            results.extend(journey.results)
 
     console, _ = smoke.run_engine(run_args, cmds, Path(args.dist), drive=drive)
     (out / "console.log").write_text("\n".join(console))
