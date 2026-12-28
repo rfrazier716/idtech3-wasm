@@ -31,7 +31,9 @@ use runtime::audio::{MixSettings, Mixer, MixerConfig, OutputSpec, SampleFormat};
 use runtime::cinematics::{CinRequest, CinStatus, Cinematics};
 use runtime::client::{ClientSettings, Effect, Effects};
 use runtime::client_host::ui::UiFileLoader;
-use runtime::client_host::{FrameArgs, QvmCgame, Request as ClientRequest, UiCall};
+use runtime::client_host::{
+    FrameArgs, QvmCgame, Request as ClientRequest, UiCall, key_for_name, keynum_to_string,
+};
 use runtime::engine_step::{EngineFault, StepFacts, StepLeg};
 use runtime::engine_wiring::Subsystems;
 use runtime::mumble::MumbleLink;
@@ -670,6 +672,8 @@ pub struct EngineComposition<G: Gpu> {
     /// storage fetch, UI guest loaded and main menu active,
     /// or load failed loudly once.
     pub packs_requested: bool,
+    /// default.cfg has had its one run.
+    default_config_run: bool,
     pub ui_menu_active: bool,
     pub ui_menu_failed: bool,
     renderer_stale: bool,
@@ -975,6 +979,7 @@ impl<G: Gpu> EngineComposition<G> {
             storage_next_id: 0,
             pending_storage: BTreeMap::new(),
             packs_requested: false,
+            default_config_run: false,
             ui_menu_active: false,
             ui_menu_failed: false,
             renderer_stale: false,
@@ -1214,6 +1219,7 @@ impl<G: Gpu> EngineComposition<G> {
                         });
                     }
                 }
+                Effect::Command { line } => self.queue_command(&String::from_utf8_lossy(&line)),
                 Effect::FileCreate { path } => {
                     let r = self.storage_request(StorageRequest {
                         id: 0,
@@ -1618,6 +1624,38 @@ impl<G: Gpu> EngineComposition<G> {
         self.client_host.console.print(text, now_ms, width);
     }
 
+    /// One line a console command prints: the in-game console
+    /// and the host log.
+    fn console_reply(&mut self, text: &str, requests: &mut Vec<HostRequest>) {
+        self.console_print(&alloc::format!("{text}\n"));
+        Self::log_req(requests, String::from(text));
+    }
+
+    /// The `exec default.cfg` of Com_ExecuteCfg: the key bindings
+    /// and settings a game ships with. C runs it before the
+    /// startup +set variables, which win; here those already
+    /// ran, so the config's own `set` of one is skipped.
+    fn exec_default_config(&mut self, requests: &mut Vec<HostRequest>) {
+        let Some(bytes) = self.client_host.services.host.read_named("default.cfg") else {
+            Self::log_req(requests, String::from("Couldn't load default.cfg"));
+            return;
+        };
+        let now_ms = self.client_host.services.host.clock_ms;
+        let startup = self.settings.clone();
+        for line in split_commands(&String::from_utf8_lossy(&bytes)) {
+            let toks = tokenize(&line);
+            let is_set = toks.first().is_some_and(|cmd| {
+                ["set", "seta", "sets", "setu"]
+                    .iter()
+                    .any(|set| cmd.eq_ignore_ascii_case(set))
+            });
+            if is_set && toks.len() > 1 && startup.contains(&toks[1]) {
+                continue;
+            }
+            self.exec_command(&line, now_ms, requests);
+        }
+    }
+
     /// Con_DrawNotify leg (cl_console.c:577-640) in the
     /// present settlement, after cgame/UI/harness scene
     /// and before end_frame, where CL_DrawScreen settles
@@ -1763,6 +1801,10 @@ impl<G: Gpu> EngineComposition<G> {
                         | "harness_transcript_flush"
                         | "configstrings"
                         | "toggleconsole"
+                        | "bind"
+                        | "unbind"
+                        | "unbindall"
+                        | "bindlist"
                         | "map_restart"
                         | "status"
                         | "addbot"
@@ -1953,6 +1995,50 @@ impl<G: Gpu> EngineComposition<G> {
                 "harness_transcript_flush" if instrument::Instruments::ON => {
                     self.instruments.borrow_mut().flush_transcript();
                     self.drain_harness(requests);
+                }
+                // Key bindings (cl_keys.c Key_Bind_f and friends)
+                // are the client's own, never the server's.
+                "bind" => {
+                    let text = match toks.get(1).map(|name| key_for_name(name.as_bytes())) {
+                        None => String::from("bind <key> [command] : attach a command to a key"),
+                        Some(None) => alloc::format!("\"{arg}\" isn't a valid key"),
+                        Some(Some(key)) if toks.len() > 2 => {
+                            self.client_host
+                                .set_binding(key, toks[2..].join(" ").as_bytes());
+                            continue;
+                        }
+                        Some(Some(key)) => {
+                            let name = String::from_utf8_lossy(&keynum_to_string(key)).into_owned();
+                            match self.client_host.binding(key) {
+                                b"" => alloc::format!("\"{name}\" is not bound"),
+                                bound => alloc::format!(
+                                    "\"{name}\" = \"{}\"",
+                                    String::from_utf8_lossy(bound)
+                                ),
+                            }
+                        }
+                    };
+                    self.console_reply(&text, requests);
+                }
+                "unbind" => {
+                    let text = match key_for_name(arg.as_bytes()) {
+                        _ if toks.len() != 2 => {
+                            String::from("unbind <key> : remove commands from a key")
+                        }
+                        None => alloc::format!("\"{arg}\" isn't a valid key"),
+                        Some(key) => {
+                            self.client_host.set_binding(key, b"");
+                            continue;
+                        }
+                    };
+                    self.console_reply(&text, requests);
+                }
+                "unbindall" => self.client_host.unbind_all(),
+                "bindlist" => {
+                    let list = self.client_host.bind_list();
+                    for line in String::from_utf8_lossy(&list).lines() {
+                        self.console_reply(line, requests);
+                    }
                 }
                 "toggleconsole" => {
                     let catcher = self.client_host.core.input.catcher ^ 1;
@@ -2231,10 +2317,10 @@ impl<G: Gpu> EngineComposition<G> {
             }
             return true;
         }
-        // Input buttons and cgame scores.
+        // Input buttons; the rest (+scores, +zoom) are cgame's.
         if cmd.starts_with('+') || cmd.starts_with('-') {
             let bare = &cmd[1..];
-            if bare == "scores" {
+            if bare == "scores" || self.client_host.core.is_cgame_command(cmd.as_bytes()) {
                 let argv: Vec<Vec<u8>> = toks.iter().map(|t| t.clone().into_bytes()).collect();
                 match self.client_host.cgame_console_command(argv) {
                     Ok((_, step)) => self.settle_host_step(step, requests),
@@ -2582,10 +2668,11 @@ impl<G: Gpu> EngineComposition<G> {
     }
 
     /// One key transition (keyboard key, mouse button or wheel
-    /// notch: all are keys in cl_keys.c). With the menu up the
-    /// UI guest gets it as UI_KEY_EVENT, as CL_KeyDownEvent and
-    /// CL_KeyUpEvent deliver every key to the UI catcher; the
-    /// client core then judges bindings and catchers.
+    /// notch: all are keys in cl_keys.c). As in CL_KeyDownEvent
+    /// and CL_KeyUpEvent the client core judges bindings first,
+    /// under the catcher the key arrived with, so a click that
+    /// closes the menu does not also fire. The UI guest then
+    /// gets the key as UI_KEY_EVENT.
     fn key_transition(
         &mut self,
         key: i32,
@@ -2593,11 +2680,11 @@ impl<G: Gpu> EngineComposition<G> {
         time_ms: u32,
         requests: &mut Vec<HostRequest>,
     ) {
+        let effects = self.client_host.core.key_event(key, down, time_ms);
+        self.settle_effects(effects, requests);
         if self.ui_menu_active {
             let _ = self.call_ui(UiCall::KeyEvent { key, down });
         }
-        let effects = self.client_host.core.key_event(key, down, time_ms);
-        self.settle_effects(effects, requests);
     }
 
     fn lifecycle_facts(&mut self, now_ms: i32, spawn: bool) -> LifecycleFacts {
@@ -3652,6 +3739,11 @@ impl<G: Gpu> EngineComposition<G> {
         if self.renderer_stale && !self.ui_menu_active && !self.packs_pending() {
             self.reopen_renderer(requests, true);
         }
+        // Com_Init runs the configs before CL_Init loads the UI.
+        if !self.default_config_run && !self.packs_pending() {
+            self.default_config_run = true;
+            self.exec_default_config(requests);
+        }
         // Menu leg: once every pack fetch has settled,
         // vm/ui.qvm is readable from cache or a mounted
         // pack, and a renderer exists, load the UI guest,
@@ -3869,7 +3961,7 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                 }
                 HostEvent::Wheel { dy, time_ms, .. } => {
-                    // K_MWHEELDOWN 184 / K_MWHEELUP 183: a press and
+                    // K_MWHEELUP 184 / K_MWHEELDOWN 183: a press and
                     // a release per notch, as the SDL input leg.
                     if *dy != 0 {
                         let key = if *dy > 0 { 184 } else { 183 };
@@ -5282,6 +5374,62 @@ mod tests {
             logs.iter().any(|l| l.contains("no local server running")),
             "{logs:?}"
         );
+    }
+
+    #[test]
+    fn default_config_binds_reach_the_client_and_its_commands_run() {
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        engine.client_host.services.host.files.insert(
+            String::from("default.cfg"),
+            b"unbindall\nbind w +forward\nbind MOUSE1 \"+attack\"\n\
+              bind\tmwheelup\tset  marker 7\nset r_fastsky 0\nset r_gamma 2\nset r_gamma 3\n"
+                .to_vec(),
+        );
+        engine.queue_command("set r_fastsky 1");
+        let step = |engine: &mut EngineComposition<StubGpu>| -> Vec<String> {
+            let (_l, requests) = engine.step(&FrameInput::default());
+            requests
+                .iter()
+                .filter_map(|r| match r {
+                    HostRequest::Log { text } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Not before every pack has settled: a later pack may
+        // carry the config that wins.
+        step(&mut engine);
+        assert_eq!(engine.client_host.binding(119), b"");
+        engine.pending_storage.clear();
+        step(&mut engine);
+        assert_eq!(engine.client_host.binding(119), b"+forward");
+        assert_eq!(engine.client_host.binding(178), b"+attack");
+        assert_eq!(engine.client_host.binding(184), b"set marker 7");
+        // A startup set wins over the config's, as in C.
+        assert_eq!(engine.settings.get("r_fastsky"), Some("1"));
+        assert_eq!(engine.settings.get("r_gamma"), Some("3"));
+
+        // A bound command runs; it is not printed.
+        engine.client_host.core.state = runtime::client::SessionState::Active;
+        engine.key_transition(184, true, 10, &mut Vec::new());
+        assert_eq!(engine.pending_commands, ["set marker 7"]);
+        engine.pending_commands.clear();
+        engine.client_host.core.state = runtime::client::SessionState::Disconnected;
+
+        // The config runs once: a player's own bind stays.
+        engine.queue_command("bind W \"say hi\"; bind w; bind nokey x; unbind mouse1; bind mouse1");
+        let logs = step(&mut engine);
+        assert_eq!(engine.client_host.binding(119), b"say hi");
+        for line in [
+            "\"w\" = \"say hi\"",
+            "\"nokey\" isn't a valid key",
+            "\"MOUSE1\" is not bound",
+        ] {
+            assert!(logs.iter().any(|l| l == line), "{line}: {logs:?}");
+        }
+        engine.queue_command("unbindall; bindlist");
+        step(&mut engine);
+        assert!(engine.client_host.write_bindings() == b"unbindall\n");
     }
 
     #[test]

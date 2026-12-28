@@ -30,7 +30,7 @@ pub use cgame::{
 use netcode::transport::{EndpointFacts, EndpointId, Inbound, SendOutcome, Transport};
 pub use ui::{
     QvmUi, UiCall, UiDispatch, UiEvent, UiFileLoader, UiGuest, UiTrapGroup, UiTrapRoute,
-    UiTrapSink, classify as classify_ui_trap, keynum_to_string, ui_trap_name,
+    UiTrapSink, classify as classify_ui_trap, key_for_name, keynum_to_string, ui_trap_name,
 };
 
 /// Operations that may raise or re-enter at the top level. The shim
@@ -978,7 +978,7 @@ where
 
     /// Platform input intake (Phase 9 SDL shape): key/mouse/joystick
     /// events enter domain state; bound non-button commands return
-    /// as console effects for the 8.1 console boundary.
+    /// as `Effect::Command` for the host command buffer.
     pub fn key_event(&mut self, key: i32, down: bool, time_ms: u32) -> HostStep {
         let effects = self.core.key_event(key, down, time_ms);
         self.perform(effects)

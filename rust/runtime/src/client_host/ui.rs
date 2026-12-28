@@ -944,6 +944,27 @@ pub fn keynum_to_string(keynum: i32) -> Vec<u8> {
     alloc::vec![b'0', b'x', hi, lo]
 }
 
+/// `Key_StringToKeynum` (cl_keys.c:833): one character is its own
+/// lowercased byte, then a `0x` hex number, then a key name in any
+/// case.
+pub fn key_for_name(name: &[u8]) -> Option<i32> {
+    if let [byte] = name {
+        return Some(i32::from(byte.to_ascii_lowercase()));
+    }
+    let hex = name
+        .strip_prefix(b"0x")
+        .and_then(|digits| core::str::from_utf8(digits).ok())
+        .filter(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|digits| i32::from_str_radix(digits, 16).ok())
+        .filter(|key| (0..client::MAX_KEYS as i32).contains(key));
+    hex.or_else(|| {
+        KEYNAMES
+            .iter()
+            .find(|(_, known)| known.as_bytes().eq_ignore_ascii_case(name))
+            .map(|&(key, _)| key)
+    })
+}
+
 /// keynames (cl_retained.c:226-475) with keycodes.h values,
 /// generated once and pinned by test below.
 const KEYNAMES: &[(i32, &str)] = &[
@@ -1482,6 +1503,23 @@ mod tests {
             assert_eq!(keynum_to_string(key), name, "key {key}");
         }
         assert_eq!(KEYNAMES.len(), 249);
+        // Names back to keys: every table name in any case.
+        for &(key, name) in KEYNAMES {
+            assert_eq!(key_for_name(name.as_bytes()), Some(key), "{name}");
+            assert_eq!(key_for_name(name.to_lowercase().as_bytes()), Some(key));
+        }
+        for (name, key) in [
+            (&b"W"[..], Some(119)),
+            (b"`", Some(96)),
+            (b"0xb2", Some(178)),
+            (b"0x", None),
+            (b"0x+1", None),
+            (b"0x174", None),
+            (b"nokey", None),
+            (b"", None),
+        ] {
+            assert_eq!(key_for_name(name), key, "{name:?}");
+        }
     }
 
     #[test]
