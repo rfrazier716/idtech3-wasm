@@ -455,7 +455,7 @@ def record(db, session, pair, pos, label, dist, args, r):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dist", default=str(ROOT / "dist"),
+    ap.add_argument("--dist", default=str(ROOT / "dist-debug"),
                     help="product build (default dist/)")
     ap.add_argument("--baseline-dist",
                     default=str(ROOT / "dist-main"),

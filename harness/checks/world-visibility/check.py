@@ -109,7 +109,7 @@ def run(module: Path, maps: list[Path], views: int, fault=0) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dist", type=Path, default=ROOT / "dist")
+    ap.add_argument("--dist", type=Path, default=ROOT / "dist-debug")
     ap.add_argument("--out", type=Path, default=ROOT / "harness/out/world-visibility")
     ap.add_argument("--views", type=int, default=20000, help="per map")
     ap.add_argument("--all-maps", action="store_true", help="also those outside the harness pack")

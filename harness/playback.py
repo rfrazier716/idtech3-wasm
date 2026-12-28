@@ -169,7 +169,7 @@ def main() -> int:
         p.add_argument("--timeout", type=int, default=300)
 
     r = sub.add_parser("record"); common(r)
-    r.add_argument("--dist", default=str(ROOT / "dist"))
+    r.add_argument("--dist", default=str(ROOT / "dist-debug"))
     r.add_argument("--out", required=True)
     c = sub.add_parser("compare"); common(c)
     c.add_argument("--baseline-dist", required=True)

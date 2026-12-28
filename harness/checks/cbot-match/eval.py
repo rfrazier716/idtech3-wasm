@@ -411,7 +411,7 @@ Per-leg rows show seed variance, which is large.
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dist", default=str(ROOT / "dist"))
+    ap.add_argument("--dist", default=str(ROOT / "dist-debug"))
     ap.add_argument("--out", default=str(ROOT / "harness/out/cbot-eval"))
     ap.add_argument("--timeout", type=int, default=300)
     ap.add_argument("--leg", help="map:seed:fault, single leg only")

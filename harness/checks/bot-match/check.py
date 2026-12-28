@@ -264,7 +264,7 @@ def check_fault(fault: str, good: list[str], bad: list[str]) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("--dist", default=str(ROOT / "dist"))
+    ap.add_argument("--dist", default=str(ROOT / "dist-debug"))
     ap.add_argument("--baseline-dist")
     ap.add_argument("--out", default=str(ROOT / "harness/out/bot-match"))
     ap.add_argument("--seed", type=int, default=1337)

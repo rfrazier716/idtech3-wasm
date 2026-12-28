@@ -655,7 +655,7 @@ def run_correction(dist: Path, out: Path, args) -> list[str]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("--dist", default=str(ROOT / "dist"))
+    ap.add_argument("--dist", default=str(ROOT / "dist-debug"))
     ap.add_argument("--out", default=str(ROOT / "harness/out/cbot-match"))
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--timeout", type=int, default=300)

@@ -84,7 +84,7 @@ def run(module: Path, out: Path, fault=0, sets=()) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dist", type=Path, default=ROOT / "dist")
+    ap.add_argument("--dist", type=Path, default=ROOT / "dist-debug")
     ap.add_argument("--out", type=Path, default=ROOT / "harness/out/material-scripts")
     ap.add_argument("--seed", type=int, default=61)
     ap.add_argument("--sets", type=int, default=1500)

@@ -104,7 +104,7 @@ def by_case(lines: list[str]) -> list[list[str]]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dist", type=Path, default=ROOT / "dist")
+    ap.add_argument("--dist", type=Path, default=ROOT / "dist-debug")
     ap.add_argument("--out", type=Path, default=ROOT / "harness/out/material-parse")
     ap.add_argument("--seed", type=int, default=66)
     ap.add_argument("--cases", type=int, default=30000, help="random definitions")

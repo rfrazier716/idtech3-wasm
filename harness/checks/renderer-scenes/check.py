@@ -202,7 +202,7 @@ def write_golden(result: dict):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("--dist", default=str(ROOT / "dist"))
+    ap.add_argument("--dist", default=str(ROOT / "dist-debug"))
     ap.add_argument("--baseline-dist")
     ap.add_argument("--out", default=str(ROOT / "harness/out/renderer-scenes"))
     ap.add_argument("--timeout", type=int, default=240)

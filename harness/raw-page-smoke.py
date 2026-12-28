@@ -30,7 +30,7 @@ def main():
     # Minimal harness pack as pak0 when present: the full
     # OpenArena set is 366MB of fetch plus OPFS writes,
     # which is the product path but not a smoke.
-    serve = ROOT / "dist"
+    serve = ROOT / "dist-debug"
     harness_pack = ROOT / "dist" / "baseoa" / "harness.pk3"
     if harness_pack.exists():
         serve = OUT / "raw-serve"
@@ -38,7 +38,7 @@ def main():
         for name in ("raw.html", "host.js", "host_web.wasm"):
             link = serve / name
             link.unlink(missing_ok=True)
-            link.symlink_to(ROOT / "dist" / name)
+            link.symlink_to(ROOT / "dist-debug" / name)
         link = serve / "baseoa" / "pak0.pk3"
         link.unlink(missing_ok=True)
         link.symlink_to(harness_pack)

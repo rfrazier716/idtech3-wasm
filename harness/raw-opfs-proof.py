@@ -55,7 +55,7 @@ def main():
     port = free_port()
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *a): pass
-    handler = functools.partial(Quiet, directory=str(ROOT / "dist"))
+    handler = functools.partial(Quiet, directory=str(ROOT / "dist-debug"))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     profile = tempfile.mkdtemp(prefix="raw-opfs-profile-")

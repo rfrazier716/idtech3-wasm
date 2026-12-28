@@ -111,7 +111,7 @@ def differences(expected: Path, got: Path):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dist", type=Path, default=ROOT / "dist")  # unused: no maps needed
+    ap.add_argument("--dist", type=Path, default=ROOT / "dist-debug")  # unused: no maps needed
     ap.add_argument("--out", type=Path, default=ROOT / "harness/out/door-lights")
     ap.add_argument("--cases", type=int, default=100000)
     ap.add_argument("--negative-test", action="store_true")

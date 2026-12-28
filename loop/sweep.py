@@ -89,7 +89,8 @@ def run(root: Path, cfg: dict, db, log_dir: Path, ref: str = "main",
             if not link.exists():
                 link.symlink_to(tree / name, target_is_directory=True)
         pack = tree / "dist" / gate.PACK
-        dist = gate.copy_artifacts(tree / "dist", tree / "loop" / ".gate" /
+        dist = gate.copy_artifacts(gate.harness_dist(tree),
+                                   tree / "loop" / ".gate" /
                                    "sweep-dist", pack)
         # Corpus twice: determinism of the product on the locked goldens.
         try:

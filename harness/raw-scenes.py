@@ -41,7 +41,7 @@ def main():
     for name in ("raw.html", "host.js", "host_web.wasm"):
         link = serve / name
         link.unlink(missing_ok=True)
-        link.symlink_to(ROOT / "dist" / name)
+        link.symlink_to(ROOT / "dist-debug" / name)
     harness = ROOT / "dist/baseoa/harness.pk3"
     with zipfile.ZipFile(harness) as pack:
         corpus = scenes.corpus(pack, False)

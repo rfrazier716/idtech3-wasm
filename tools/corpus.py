@@ -753,7 +753,7 @@ def cmd_run(root: Path, args, out, err) -> int:
         raise SetupError("--slots must be at least 1")
     dist = (args.dist if args.dist.is_absolute()
             else Path.cwd() / args.dist).resolve() \
-        if args.dist else root / "dist"
+        if args.dist else root / "dist-debug"
     if not (dist / "ioquake3.wasm").is_file():
         raise SetupError(f"no build in {dist} (ioquake3.wasm "
                          f"missing); run ./tools/build.sh first, or "

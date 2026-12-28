@@ -477,7 +477,7 @@ def print_stats(stats: dict) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("--dist", default=str(ROOT / "dist"))
+    ap.add_argument("--dist", default=str(ROOT / "dist-debug"))
     ap.add_argument("--out", default=str(ROOT / "harness/out/network-schedule"))
     ap.add_argument("--seed", type=int, default=4243)  # 4242: drain-tick miss + origin 20>16 (v4)
     ap.add_argument("--timeout", type=int, default=180)

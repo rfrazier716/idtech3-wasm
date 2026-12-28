@@ -37,9 +37,14 @@ ARTIFACTS = ("host_web.wasm", "host.js", "raw.html", "index.html")
 REFERENCE_ARTIFACTS = ("ioquake3.html", "ioquake3.js", "ioquake3.wasm",
                        "ioquake3-config.json")
 PACK = "baseoa/harness.pk3"
+# The harness runs against the debug build (tools/build.sh --debug,
+# the harness feature and the hooked page). A tree from before the
+# product/debug split has only dist/, which carried the harness.
+DEBUG_DIST = "dist-debug"
 # Everything that determines the shipped engine build.
 BUILD_INPUTS = ("engine", "web", "rust", "Cargo.toml",
-                "Cargo.lock", "tools/build.sh")
+                "Cargo.lock", "tools/build.sh",
+                "tools/build-host-web.sh")
 # The frozen reference predates the binder deletion; exporting it
 # needs its era's inputs, binder included.
 REFERENCE_BUILD_INPUTS = ("engine", "web", "rust", "binder",
@@ -498,6 +503,13 @@ def trusted_checkout(root: Path, sha: str) -> Path:
     in `loop gate-regress` replays)."""
     return export(root, sha, root / "loop" / ".gate" / "trusted",
                   ("harness", "loop", "tools"))
+
+
+def harness_dist(tree: Path) -> Path:
+    """The build the harness runs against in `tree`: dist-debug/ when
+    the tree built one, else dist/ (trees from before the split)."""
+    debug = tree / DEBUG_DIST
+    return debug if (debug / "host_web.wasm").exists() else tree / "dist"
 
 
 def manifest(dist: Path, artifacts=ARTIFACTS) -> dict:

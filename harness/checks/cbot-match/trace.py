@@ -428,7 +428,7 @@ def main():
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--ticks", type=int, default=2400)
     ap.add_argument("--bots", type=int, default=4)
-    ap.add_argument("--dist", default=str(ROOT / "dist"))
+    ap.add_argument("--dist", default=str(ROOT / "dist-debug"))
     ap.add_argument("--timeout", type=int, default=300)
     ap.add_argument("--out", default=str(Path.home() /
                     "workspace/your_files/cbot-event-scrubber"))

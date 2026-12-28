@@ -192,12 +192,16 @@ def _python(root: Path) -> str:
 
 
 def build_engine(tree: Path, timeout, script="tools/build.sh", nice=None):
-    """Run a build script of `tree` -> (exit_code, output)."""
+    """Build `tree` -> (exit_code, output): the product into dist/, then
+    the debug build the harness runs against into dist-debug/. A tree
+    from before the product/debug split ignores --debug and rebuilds
+    dist/, which carried the harness then (gate.harness_dist)."""
     emsdk = next((p for p in (Path.home() / "workspace" / "emsdk",
                               Path.home() / ".emsdk")
                   if (p / "emsdk_env.sh").exists()), None)
     cmd = (["bash", "-c", f"source {emsdk / 'emsdk_env.sh'} >/dev/null 2>&1"
-            f" && ./{script}"] if emsdk else [f"./{script}"])
+            f" && ./{script} && ./{script} --debug"] if emsdk
+           else ["bash", "-c", f"./{script} && ./{script} --debug"])
     if nice is not None:
         cmd = ["nice", "-n", str(nice), *cmd]
     return _run(cmd, tree, timeout)[:2]
@@ -235,7 +239,8 @@ def prepare(root: Path, baseline_sha: str, cfg: dict) -> dict:
         code, out = build_engine(root, ev.get("step_timeout_s", 900))
         if code != 0:
             raise SystemExit(f"baseline build failed:\n{out[-2000:]}")
-    snapshot = gate.copy_artifacts(dist, root / "loop" / ".baseline-dist",
+    snapshot = gate.copy_artifacts(gate.harness_dist(root),
+                                   root / "loop" / ".baseline-dist",
                                    dist / gate.PACK)
     (snapshot / "baseline-commit").write_text(baseline_sha)
     return _pin(root, snapshot, baseline_sha, cfg)
@@ -268,7 +273,7 @@ def prepare_manual(root: Path, baseline_sha: str, cfg: dict,
             shutil.copy2(snapshot / gate.PACK, saved_pack)
             pack = saved_pack
         try:
-            gate.copy_artifacts(tree / "dist", snapshot, pack)
+            gate.copy_artifacts(gate.harness_dist(tree), snapshot, pack)
         finally:
             if saved_pack is not None:
                 saved_pack.unlink(missing_ok=True)
@@ -370,7 +375,7 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
                      *args], trusted, timeout)[:2]
 
     def stage_candidate():
-        gate.copy_artifacts(root / "dist", candidate, pack_path())
+        gate.copy_artifacts(gate.harness_dist(root), candidate, pack_path())
 
     def pin_problem(name, dist):
         want = (pins or {}).get(name)
@@ -414,6 +419,7 @@ def evaluate(root: Path, db, attempt_id: str, baseline_sha: str,
         # A build that silently produces nothing must not reuse old output.
         for name in gate.ARTIFACTS:
             (root / "dist" / name).unlink(missing_ok=True)
+            (root / gate.DEBUG_DIST / name).unlink(missing_ok=True)
         return build_engine(root, timeout)
 
     def s_artifact_guardrails():

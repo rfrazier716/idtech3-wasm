@@ -616,7 +616,7 @@ def screenshot_diff(pa: Path, pb: Path):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dist", default=str(ROOT / "dist"))
+    ap.add_argument("--dist", default=str(ROOT / "dist-debug"))
     ap.add_argument("--full", action="store_true",
                     help="load full OpenArena pk3 set instead of harness pack")
     ap.add_argument("--map", default=None, help="load this map before screenshot")
