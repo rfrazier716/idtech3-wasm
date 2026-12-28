@@ -2519,6 +2519,14 @@ mod tests {
                 ..sdk_types::Trace::default()
             }
         }
+        fn trace_hits(
+            &mut self,
+            _world: &dyn WorldEntities,
+            _query: &sdk_types::TraceQuery,
+            out: &mut sdk_types::HitList,
+        ) {
+            out.clear();
+        }
         fn point_contents(
             &mut self,
             _world: &dyn WorldEntities,

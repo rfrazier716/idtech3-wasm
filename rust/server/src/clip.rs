@@ -7,9 +7,30 @@
 //! a brush entity (turned by its angles), or a temporary box or capsule built
 //! from its bounds. Entities are read when the probe reaches them, through a
 //! closure, so the game's array stays the only copy of their state.
-use collision::{Effort, HandleError, Pose, Rules, Scratch, Space, Sweep, Trace, Vec3};
+//!
+//! Hit boxes are the exception: they are read from the engine's record of
+//! what linking copied in (`link::LinkedBody`), never from the game. An
+//! entity with linked boxes follows the body rules:
+//!
+//! 1. Skip it if the mask misses its `contents`, or if the pass-entity and
+//!    owner rules exclude it (the stock gate, unchanged).
+//! 2. Test the hull with the stock kernel when the mask includes
+//!    `hull_contents`; a hull hit reports `hull_contents`.
+//! 3. Test each box whose `contents` the mask includes with the oriented box
+//!    kernel (`collision::OrientedBox::trace`): exact for points, never
+//!    missing for swept boxes, stopping 0.125 units short as brushes do, and
+//!    a start inside is a hit at fraction 0 with `start_solid`.
+//!
+//! Every other entity takes the stock path bit for bit. Point contents and
+//! single-entity contact test hulls only.
+use core::cmp::Ordering;
 
+use collision::{Effort, HandleError, Pose, Rules, Scratch, Space, Sweep, Trace, Vec3};
+use game_api::sdk_types::{BoxRef, Hit, HitList, TraceQuery};
+
+use crate::link::LinkedBody;
 use crate::sectors::{Bounds, Found, Sectors};
+use crate::server::EntityData;
 
 /// The entity number a trace reports for nothing hit.
 pub const NO_ENTITY: i32 = 1023;
@@ -59,6 +80,15 @@ impl From<HandleError> for ClipError {
     }
 }
 
+/// A trace's nearest hit and, when that hit was a hit box, which one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxTrace {
+    pub trace: Trace,
+    /// `None` for the world, a hull, a brush model, an entity without
+    /// boxes, and a miss.
+    pub hit_box: Option<BoxRef>,
+}
+
 /// What probes cost so far: collision work and full area lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tally {
@@ -88,12 +118,23 @@ pub struct Scene<'a> {
     pub solid: &'a dyn Fn(i32) -> Solid,
     /// The abs box entity `n` is filed under, for the area query.
     pub reach: &'a dyn Fn(u16) -> Bounds,
+    /// The engine's per-entity records by number, read for linked hit
+    /// boxes only (`EntityData::body`). An entity past the end, or with an
+    /// empty body, is hull only; an empty slice makes every entity hull
+    /// only, which is how contact and contents probes are built.
+    pub records: &'a [EntityData],
     /// `(sin, cos)` of an angle in radians, the platform's.
     pub trig: &'a dyn Fn(f64) -> (f64, f64),
     pub tally: Tally,
 }
 
-impl Scene<'_> {
+impl<'a> Scene<'a> {
+    /// The linked hit boxes of entity `n`, or `None` for hull only.
+    fn body(&self, n: i32) -> Option<&'a LinkedBody> {
+        let record = self.records.get(usize::try_from(n).ok()?)?;
+        (!record.body.is_empty()).then_some(&record.body)
+    }
+
     /// Axes `[forward, left, up]` for a brush entity's angles (pitch, yaw,
     /// roll in degrees), or `None` when it is not turned. Single-precision
     /// products in the stock order; the turn is observable in every trace
@@ -182,17 +223,37 @@ impl Scene<'_> {
         sweep: Sweep,
         pass: i32,
     ) -> Result<Trace, ClipError> {
+        Ok(self.trace_with_box(sectors, found, sweep, pass)?.trace)
+    }
+
+    /// [`Scene::trace`], reporting the hit box the nearest hit was on. An
+    /// entity with linked boxes answers through [`Scene::sweep_body`] and
+    /// takes part in the same nearest-wins merge: strictly nearer replaces,
+    /// so ties keep the earlier entity in sector walk order, and inside one
+    /// entity the hull, then boxes in index order.
+    pub fn trace_with_box(
+        &mut self,
+        sectors: &Sectors,
+        found: &mut Found,
+        sweep: Sweep,
+        pass: i32,
+    ) -> Result<BoxTrace, ClipError> {
         let world = self.space.sweep(0, sweep, self.rules, self.scratch)?;
         self.space.record_outcome(&world);
         self.tally.add(world.effort);
         let mut best = world.trace;
+        let mut best_box = None;
         best.entity_num = if best.fraction != 1.0 {
             WORLD_ENTITY
         } else {
             NO_ENTITY
         };
         if best.fraction == 0.0 {
-            return Ok(best); // blocked at once by the world
+            // blocked at once by the world
+            return Ok(BoxTrace {
+                trace: best,
+                hit_box: None,
+            });
         }
 
         // Everything the whole move could touch, one unit wider on each side
@@ -230,7 +291,13 @@ impl Scene<'_> {
             if sweep.mask & solid.contents == 0 {
                 continue;
             }
-            let mut hit = self.sweep_against(sweep, &solid)?;
+            let (mut hit, hit_box) = match self.body(n) {
+                Some(body) => {
+                    let nearest = self.sweep_body(sweep, &solid, body)?;
+                    (nearest.trace, nearest.hit_box)
+                }
+                None => (self.sweep_against(sweep, &solid)?, None),
+            };
             if hit.all_solid {
                 best.all_solid = true;
                 hit.entity_num = solid.number;
@@ -243,9 +310,59 @@ impl Scene<'_> {
                 hit.entity_num = solid.number;
                 best = hit;
                 best.start_solid |= started_inside;
+                best_box = hit_box;
             }
         }
-        Ok(best)
+        Ok(BoxTrace {
+            trace: best,
+            hit_box: best_box,
+        })
+    }
+
+    /// The nearest hit on one entity with linked boxes, in the shape
+    /// `Scene::sweep_against` answers (fraction 1 and no box for a miss):
+    /// the hull through the stock kernel when `sweep.mask` includes
+    /// `body.hull_contents`, its `contents` reported as `hull_contents`;
+    /// then each box whose `contents` the mask includes, through the
+    /// oriented box kernel, as a trace with that box's `contents`, no
+    /// surface flags, and the kernel's normal, fraction, end, and
+    /// `start_solid`. Strictly nearer wins, so the hull wins a tie with a
+    /// box and a lower index wins a tie between boxes.
+    pub fn sweep_body(
+        &mut self,
+        sweep: Sweep,
+        solid: &Solid,
+        body: &LinkedBody,
+    ) -> Result<BoxTrace, ClipError> {
+        let _ = (sweep, solid, body);
+        todo!("S2 fill: hull through the stock kernel, then each box through the S1 kernel")
+    }
+
+    /// Every shape a swept box crosses, sorted, into `out` (cleared first,
+    /// buffer reused). The `sdk_types::HitList` contract:
+    ///
+    /// - the world gives at most one entry, its nearest hit, as
+    ///   [`WORLD_ENTITY`]; it does not stop the walk, so shapes past a wall
+    ///   are listed unless `stop_mask` cuts them;
+    /// - entities are the ones filed near the whole move, gated exactly as
+    ///   [`Scene::trace`] gates them (pass, owner, `contents`);
+    /// - an entity without boxes, and a brush entity, give at most one
+    ///   entry, the stock kernel's hit;
+    /// - an entity with boxes gives its hull (at most one entry, when the
+    ///   mask includes `hull_contents`) and one entry per box crossed;
+    /// - entries are sorted by [`hit_order`], then [`settle_hits`] applies
+    ///   `stop_mask` and `max_hits`.
+    ///
+    /// No allocation once `found` and `out.hits` have grown.
+    pub fn trace_hits(
+        &mut self,
+        sectors: &Sectors,
+        found: &mut Found,
+        query: &TraceQuery,
+        out: &mut HitList,
+    ) -> Result<(), ClipError> {
+        let _ = (sectors, found, query, out);
+        todo!("S2 fill: gather world, hull, brush, and box hits; sort; settle")
     }
 
     /// The contents at `point`: the world's, joined with those of every
@@ -281,6 +398,26 @@ impl Scene<'_> {
         }
         Ok(contents)
     }
+}
+
+/// The hit-list order: fraction ascending (`f32::total_cmp`), then entity
+/// number with [`WORLD_ENTITY`] before every entity, then box index with
+/// the hull (or the whole entity, `hit_box: None`) before box 0. One query
+/// never lists the same (entity, box) twice, so this is a total order on
+/// its entries and an unstable sort is deterministic, and allocation-free.
+pub fn hit_order(a: &Hit, b: &Hit) -> Ordering {
+    let _ = (a, b);
+    todo!("S2 fill: fraction, then entity with the world first, then box with the hull first")
+}
+
+/// Apply the stop rules to a list already sorted by [`hit_order`]: cut
+/// after the first hit whose `contents` meet `stop_mask` (kept; 0 never
+/// stops), then keep at most `max_hits` (literal: 0 keeps none). Sets
+/// `truncated` exactly when `max_hits` removed a hit; the `stop_mask` cut
+/// never sets it.
+pub fn settle_hits(list: &mut HitList, stop_mask: i32, max_hits: u16) {
+    let _ = (list, stop_mask, max_hits);
+    todo!("S2 fill: stop_mask cut, then max_hits cut and truncated")
 }
 
 #[cfg(test)]
@@ -389,6 +526,7 @@ mod tests {
                 rules: Rules::default(),
                 solid: &solid_of,
                 reach: &reach,
+                records: &[],
                 trig: &trig,
                 tally: Tally::default(),
             };

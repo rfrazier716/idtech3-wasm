@@ -37,6 +37,7 @@ extern crate alloc;
 
 use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 pub use abi::{EntityNum, EntityState, PlayerState, UserCmd, Word};
 
@@ -253,6 +254,12 @@ pub struct Trace {
     pub entity: i32,
     pub all_solid: bool,
     pub start_solid: bool,
+    /// The hit box the trace stopped on, when the nearest hit
+    /// was one. `None` for the world, a brush model, a hull, an
+    /// entity without hit boxes, and a miss. The QVM `trace_t`
+    /// has no such field; the QVM adapter drops it, and stays
+    /// correct because QVM entities never have hit boxes.
+    pub hit_box: Option<BoxRef>,
 }
 
 impl Default for Trace {
@@ -267,7 +274,230 @@ impl Default for Trace {
             entity: EntityNum::NONE.get() as i32,
             all_solid: false,
             start_solid: false,
+            hit_box: None,
         }
+    }
+}
+
+/// What a hit box is made of in the SDK contents convention:
+/// shot masks include it, movement masks do not. `0x400` is a
+/// bit `surfaceflags.h` leaves unassigned, so no map brush and
+/// no stock entity carries it.
+///
+/// | | Movement mask | Shot mask |
+/// |---|---|---|
+/// | Mask bits | solid, player clip, body | solid, body, corpse, hitbox |
+/// | Character hull (`hull_contents` = player clip) | hit | ignored |
+/// | Hit boxes (`contents` = hitbox) | ignored | hit |
+/// | Crates and simple targets (body, no hit boxes) | hit | hit |
+///
+/// A character's entity `contents` is body, player clip, and
+/// hitbox: body because `s.solid` is only encoded for solid or
+/// body entities, and because the stock box kernel answers a
+/// hull test only when the mask includes body.
+pub const CONTENTS_HITBOX: i32 = 0x400;
+
+/// The most hit boxes one [`Body`] links. Boxes past this
+/// index are dropped at link and counted for the host's log.
+/// One constant; raising it later changes no layout.
+pub const MAX_HIT_BOXES: usize = 32;
+
+/// A rotation as a quaternion, components `[x, y, z, w]`.
+///
+/// It turns box axes into world axes. It need not be unit
+/// length: the engine normalizes it at link. A zero or
+/// non-finite quaternion makes its box invalid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quat(pub [f32; 4]);
+
+impl Quat {
+    /// No rotation: box axes are the world axes.
+    pub const IDENTITY: Self = Self([0.0, 0.0, 0.0, 1.0]);
+}
+
+impl Default for Quat {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+/// A body part, in the game's own vocabulary (head, chest,
+/// left arm). The engine never interprets it: it copies it in
+/// at link and reports it back in hits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PartId(pub u16);
+
+/// One oriented box a shot can hit, as the game writes it.
+///
+/// Coordinates are relative to the entity origin
+/// (`currentOrigin`) and measured along world axes: the game
+/// resolves every rotation, entity yaw included, into
+/// `center` and `rotation`. The engine adds `currentOrigin`
+/// once, at link, and never turns a box by the entity angles.
+/// Moving an entity therefore needs a relink, as its bounding
+/// box already does.
+///
+/// A box is invalid, and skipped and counted at link, when any
+/// value is non-finite, the quaternion is zero, or any half
+/// extent is not positive. Skipping does not renumber the
+/// others: [`BoxRef::index`] is always the index in
+/// [`Body::boxes`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HitBox {
+    /// Center relative to the entity origin, along world axes.
+    pub center: Vec3,
+    /// Box axes to world axes. Normalized by the engine at link.
+    pub rotation: Quat,
+    /// Half extents along the box's own axes. Positive.
+    pub half: Vec3,
+    /// What the box is made of, tested against a trace mask.
+    /// [`CONTENTS_HITBOX`] in the SDK convention.
+    pub contents: i32,
+    /// Reported back in hits; the engine only copies it.
+    pub part: PartId,
+}
+
+/// An entity's hit boxes and what its movement hull is made of.
+///
+/// The game owns its copy and edits it freely. Linking copies
+/// it into the engine's record for that entity number, and
+/// traces read only that record, so a half-written pose is
+/// never tested. Every link replaces the whole record; linking
+/// with no body, or with `boxes` empty, clears it. Unlinking,
+/// map load, and restart clear it too.
+///
+/// An entity with no boxes is just its hull, through the stock
+/// path, bit for bit. With boxes:
+///
+/// - entity `contents` is the first gate and must include every
+///   bit the hull and boxes use; 0 disables the entity;
+/// - the hull (`mins`/`maxs`, `SVF_CAPSULE`) is tested with the
+///   stock kernel when the mask includes `hull_contents`, and a
+///   hull hit reports `hull_contents`;
+/// - each box is tested when the mask includes its `contents`;
+/// - `absmin`/`absmax` are the union of the hull and the exact
+///   bounds of every linked box, one unit wider on each side;
+/// - `s.solid` encodes the hull only, so clients never predict
+///   collisions with arms;
+/// - point contents test hulls only.
+///
+/// Brush entities ignore their body: brush models stay their
+/// own kind of shape.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Body {
+    /// What the movement hull is made of. Used only when
+    /// `boxes` is not empty.
+    pub hull_contents: i32,
+    /// At most [`MAX_HIT_BOXES`] are linked. Empty means the
+    /// entity is just its hull.
+    pub boxes: Vec<HitBox>,
+}
+
+impl Body {
+    /// Back to hull only, keeping the box buffer's capacity.
+    pub fn clear(&mut self) {
+        self.hull_contents = 0;
+        self.boxes.clear();
+    }
+
+    /// No boxes: the entity is its hull alone.
+    pub fn is_hull_only(&self) -> bool {
+        self.boxes.is_empty()
+    }
+}
+
+/// Which box was hit: the part the game named, and its index
+/// in [`Body::boxes`] as linked (skipped invalid boxes do not
+/// shift it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BoxRef {
+    pub part: PartId,
+    pub index: u16,
+}
+
+/// A hit-list query: a swept box (a point when `mins` and
+/// `maxs` are zero) from `start` to `end`.
+///
+/// Pass-entity and owner rules and the `content_mask` gate are
+/// the stock trace's. The sweep is a box; there is no capsule
+/// hit list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TraceQuery {
+    pub start: Vec3,
+    pub end: Vec3,
+    pub mins: Vec3,
+    pub maxs: Vec3,
+    /// Skipped with what it owns and what its owner owns, or
+    /// the stock none number to skip nothing.
+    pub pass_entity: i32,
+    pub content_mask: i32,
+    /// After sorting, the list ends with the first hit whose
+    /// contents meet this mask (that hit is kept). 0 never
+    /// stops.
+    pub stop_mask: i32,
+    /// After sorting and the stop rule, at most this many hits
+    /// are kept. Literal: 0 keeps none. [`TraceQuery::ALL_HITS`]
+    /// keeps every hit, since no query can find that many.
+    pub max_hits: u16,
+}
+
+impl TraceQuery {
+    /// A `max_hits` larger than any list: one world entry plus
+    /// one hull and [`MAX_HIT_BOXES`] boxes for each of 1,024
+    /// entities is under 34,000.
+    pub const ALL_HITS: u16 = u16::MAX;
+}
+
+/// One shape a hit-list query crossed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    /// Entity number, or the stock world number.
+    pub entity: i32,
+    /// `None` for the world, a hull, a brush model, or an
+    /// entity without hit boxes.
+    pub hit_box: Option<BoxRef>,
+    /// Where along the query it met the shape, 0 to below 1.
+    /// Stops 0.125 units before the surface, as brush hits do.
+    pub fraction: f32,
+    pub end: Vec3,
+    /// Outward normal of the surface entered. For a start
+    /// inside a hit box: back along the query, or zero for a
+    /// zero-length query.
+    pub normal: Vec3,
+    /// The world's brush contents, a hull's `hull_contents`, a
+    /// box's `contents`, or the stock answer for an entity
+    /// without hit boxes.
+    pub contents: i32,
+    pub surface_flags: i32,
+    /// The query began inside this shape. A hit box started in
+    /// is a hit at fraction 0.
+    pub start_solid: bool,
+}
+
+/// Everything a hit-list query crossed, nearest first.
+///
+/// The engine clears and fills it on every call and only grows
+/// its buffer, so a game that keeps one list allocates nothing
+/// once it has grown. Contract:
+///
+/// - one entry per hit box crossed; the world, a hull, and a
+///   brush model each give at most one, their nearest hit;
+/// - order is fraction, then entity number with the world
+///   first, then box index with the hull first, so ties are
+///   deterministic;
+/// - `stop_mask` then `max_hits` apply after sorting;
+/// - `truncated` is set only when `max_hits` removed a hit.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HitList {
+    pub hits: Vec<Hit>,
+    pub truncated: bool,
+}
+
+impl HitList {
+    /// Empty and not truncated, keeping the buffer.
+    pub fn clear(&mut self) {
+        self.hits.clear();
+        self.truncated = false;
     }
 }
 
@@ -752,6 +982,40 @@ mod tests {
         let trace = Trace::default();
         assert_eq!(trace.fraction, 1.0);
         assert_eq!(trace.entity, 1023);
+        assert_eq!(trace.hit_box, None);
+    }
+
+    #[test]
+    fn bodies_and_hit_lists_clear_without_losing_capacity() {
+        let mut body = Body {
+            hull_contents: 0x10000,
+            boxes: alloc::vec![
+                HitBox {
+                    center: [0.0; 3],
+                    rotation: Quat::IDENTITY,
+                    half: [1.0; 3],
+                    contents: CONTENTS_HITBOX,
+                    part: PartId(3),
+                };
+                4
+            ],
+        };
+        let capacity = body.boxes.capacity();
+        body.clear();
+        assert!(body.is_hull_only());
+        assert_eq!(body.hull_contents, 0);
+        assert_eq!(body.boxes.capacity(), capacity);
+
+        let mut list = HitList {
+            hits: Vec::with_capacity(8),
+            truncated: true,
+        };
+        list.clear();
+        assert!(list.hits.is_empty() && !list.truncated);
+        assert_eq!(list.hits.capacity(), 8);
+        assert_eq!(Quat::default(), Quat::IDENTITY);
+        // one world entry, then a hull and every box of 1,024 entities
+        assert!(1 + 1024 * (1 + MAX_HIT_BOXES) < usize::from(TraceQuery::ALL_HITS));
     }
     #[test]
     fn state_field_accessors_hit_stock_words() {
