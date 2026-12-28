@@ -169,6 +169,48 @@ divergence. CI (`.github/workflows/build.yml`) runs build, asset
 guard, fetch, pack, menu/map/timedemo smoke, seeded playback
 (`--samples 10`), Rust tests, and Rust guardrails on every push/PR.
 
+## End-to-end tests
+
+`harness/e2e/journey.py` plays a player's journey in a real browser
+(Firefox under xvfb) using only real Playwright mouse and keyboard
+events. Run it after any change a player could see or feel: input,
+menus, rendering, loading, memory, the shell or the page. Unit tests,
+corpus sessions and checks do not cover this: they all set the game
+up through test hooks and skip the player's path.
+
+| Tier | Build | Command | What it checks |
+|---|---|---|---|
+| shipped | `dist/` (product, `./tools/build.sh`) | `.venv/bin/python harness/e2e/journey.py` | real time, full pack set, fresh profile; only what a browser sees: canvas pixels (not blank, not mostly white, changed after a click), the console (no missing images that are in the packs), page errors, pointer lock, the canvas cursor style |
+| repeatable | `dist-debug/` (`./tools/build.sh --debug`) | `.venv/bin/python harness/e2e/journey.py --tier repeatable` | the same journey on fixed frames under manual stepping, plus probe assertions: the UI cursor as drawn, menu, session state, map, heap ceiling |
+
+- Both tiers run the viewport matrix 800x600@1, 1600x900@1 and
+  1280x720@2. Use `--viewport 800x600@1` (repeatable) for a quick
+  run. The full set takes minutes per viewport.
+- Each check prints `[phase] check: pass|FAIL detail`. The run ends
+  with a summary listing the failing phases (boot, grab, navigate,
+  load). Exit 0 means every check passed.
+- Artifacts are in `harness/out/e2e/<tier>-<viewport>/`:
+  screenshots per step, `console.log`, `results.json`. Look at the
+  screenshots before trusting any explanation of a failure.
+- Journeys are data: `harness/e2e/scenarios/<tier>-journey.json`.
+  Steps are `{"do": ...}` (boot, hover, click_canvas, ui_point,
+  ui_click, key, wait_frames, wait_log, screenshot, and in the
+  repeatable tier only, exec and wait_probe). Checks are
+  `{"check": ...}` (screen, screen_changed, console_clean,
+  cursor_hidden, pointer_locked, and in the repeatable tier only,
+  probe, cursor_at, heap).
+- Menu points are q3_ui 640x480 coordinates, taken from
+  `engine/code/q3_ui/*.c`. `ui_point` homes the grabbed UI cursor
+  into its top-left clamp and then moves by the offset. In the
+  repeatable tier, check the aim with `cursor_at` before trusting
+  a click.
+- A new player-visible bug gets a journey step that fails first,
+  before the fix. A failing check is never loosened to get green.
+- Custom drivers: `harness/smoke.py`
+  `run_engine(args, cmds, dist, drive=fn)` hands `fn` a `ManualPage`
+  (`step`, `step_until`, `press`, `mouse_to`, `exec`, `probe`).
+  Manual stepping and the probe are documented in `docs/harness.md`.
+
 ## How determinism is pinned
 
 `timedemo 1` + `fixedtime 50` (frame stepping, virtualized clock),

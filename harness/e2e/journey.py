@@ -1,0 +1,487 @@
+#!/usr/bin/env python3
+"""End-to-end player journeys in a real browser.
+
+A journey is a JSON scenario (harness/e2e/scenarios/*.json) of
+steps a player takes: boot, grab the mouse, click through the
+menu, load a map. Input is real Playwright mouse and keyboard
+events only, never console injection through test hooks.
+
+Tiers:
+  shipped     the product build (dist/) as a player gets it:
+              real time, no hooks, full pack set, a fresh
+              browser profile. Checks only what a browser sees
+              from outside: canvas pixels, the console, page
+              errors, pointer lock and the canvas cursor style.
+  repeatable  the debug build (dist-debug/) under manual
+              stepping: the same journey on fixed frames, with
+              probe assertions (cursor as drawn, menu, session
+              state, heap).
+
+Every check reports pass or fail and the journey goes on, so
+one run shows every broken phase. A page error or a wait that
+times out ends it: later steps report "skipped".
+
+Usage:
+  journey.py                      # shipped tier, all viewports
+  journey.py --viewport 800x600@1
+  journey.py --tier repeatable
+Exit 0 when every check passes, 1 otherwise.
+"""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+sys.path.insert(0, str(ROOT / "harness"))
+import smoke  # noqa: E402
+
+SCENARIOS = HERE / "scenarios"
+OUT = ROOT / "harness" / "out" / "e2e"
+VIEWPORTS = ["800x600@1", "1600x900@1", "1280x720@2"]
+IMAGE_MISS = re.compile(r"R_FindImageFile could not find '([^']+)'")
+
+
+class Fatal(Exception):
+    """The journey cannot go on (page error, wait timed out)."""
+
+
+def parse_viewport(text: str) -> tuple[int, int, float]:
+    m = re.fullmatch(r"(\d+)x(\d+)(?:@([\d.]+))?", text)
+    if not m:
+        raise argparse.ArgumentTypeError(f"bad viewport {text!r}")
+    return int(m.group(1)), int(m.group(2)), float(m.group(3) or 1)
+
+
+def ui_to_canvas(ux: float, uy: float, w: float, h: float):
+    """q3_ui 640x480 virtual point to canvas CSS pixels
+    (ui_atoms.c UI_Init: wide screens scale by height and
+    centre with a bias)."""
+    if w * 480 > h * 640:
+        scale = h / 480
+        bias = 0.5 * (w - h * 640 / 480)
+    else:
+        scale, bias = w / 640, 0.0
+    return ux * scale + bias, uy * scale
+
+
+class Pixels:
+    """Canvas screenshot statistics (Pillow)."""
+
+    def __init__(self, png: bytes):
+        from PIL import Image
+        self.image = Image.open(io.BytesIO(png)).convert("RGB")
+        self.data = list(self.image.get_flattened_data()) if hasattr(self.image, "get_flattened_data") else list(self.image.getdata())
+
+    def fraction(self, test) -> float:
+        return sum(1 for px in self.data if test(px)) / len(self.data)
+
+    def white(self) -> float:
+        return self.fraction(lambda p: min(p) > 230)
+
+    def lit(self) -> float:
+        return self.fraction(lambda p: max(p) > 24)
+
+    def changed(self, other: "Pixels") -> float:
+        if self.image.size != other.image.size:
+            return 1.0
+        return sum(1 for a, b in zip(self.data, other.data)
+                   if max(abs(x - y) for x, y in zip(a, b)) > 24) \
+            / len(self.data)
+
+
+class Journey:
+    def __init__(self, page, out: Path, scenario: dict, manual=None):
+        self.page = page
+        self.out = out
+        self.scenario = scenario
+        self.manual = manual
+        self.logs: list[str] = []
+        self.errors: list[str] = []
+        self.shots: dict[str, Pixels] = {}
+        self.results: list[dict] = []
+        self.phase = "start"
+        self.ui_cursor = None  # virtual point the driver last homed to
+
+    # ----- plumbing -----
+
+    def record(self, check: str, ok: bool, detail: str = ""):
+        self.results.append({"phase": self.phase, "check": check,
+                             "ok": ok, "detail": detail})
+        mark = "pass" if ok else "FAIL"
+        print(f"  [{self.phase}] {check}: {mark} {detail}")
+
+    def box(self):
+        return self.page.locator("#game").bounding_box()
+
+    def frames(self, n: int):
+        """Let time pass: n manual frames in the repeatable
+        tier, n * 16 ms of real time in the shipped tier."""
+        if self.manual is not None:
+            self.manual.step(n)
+            self.logs[:] = self.manual.console
+        else:
+            self.page.wait_for_timeout(max(1, n) * 16)
+        self.fatal_check()
+
+    def fatal_check(self):
+        if self.errors:
+            raise Fatal(f"page error: {self.errors[0]}")
+
+    def screenshot(self, name: str) -> Pixels:
+        png = self.page.locator("#game").screenshot()
+        (self.out / f"{name}.png").write_bytes(png)
+        shot = Pixels(png)
+        self.shots[name] = shot
+        return shot
+
+    def wait_for(self, what: str, test, timeout_s: float, frames=10):
+        deadline = time.time() + timeout_s
+        while not test():
+            if time.time() > deadline:
+                raise Fatal(f"timed out after {timeout_s}s waiting for {what}")
+            self.frames(frames)
+
+    # ----- steps -----
+
+    def do_phase(self, step):
+        self.phase = step["name"]
+
+    def do_boot(self, step):
+        self.wait_for("the main menu",
+                      lambda: any("main menu active" in l for l in self.logs),
+                      step.get("timeout_s", 120), frames=30)
+        self.frames(step.get("settle_frames", 300))
+
+    def do_wait_frames(self, step):
+        self.frames(step["frames"])
+
+    def do_wait_log(self, step):
+        text = step["text"]
+        self.wait_for(f"console line {text!r}",
+                      lambda: any(text in l for l in self.logs),
+                      step.get("timeout_s", 90), frames=30)
+
+    def do_hover(self, step):
+        b = self.box()
+        self.page.mouse.move(b["x"] + b["width"] / 2,
+                             b["y"] + b["height"] / 2)
+        self.frames(2)
+
+    def do_click_canvas(self, step):
+        b = self.box()
+        self.page.mouse.click(b["x"] + b["width"] / 2,
+                              b["y"] + b["height"] / 2)
+        self.frames(step.get("frames", 30))
+
+    def do_ui_point(self, step):
+        """Point at a spot of the 640x480 menu with real mouse
+        motion. The UI cursor moves by relative deltas (it is
+        grabbed, as in windowed ioquake3), so the driver homes
+        it into the top-left clamp with one large move, then
+        moves by the target offset."""
+        ux, uy = step["at"]
+        b = self.box()
+        w, h = b["width"], b["height"]
+        x0, y0 = b["x"] + w - 1, b["y"] + h - 1
+        self.page.mouse.move(x0, y0)
+        self.frames(1)
+        # Home: a move of at least the canvas size up-left
+        # clamps the cursor at (-bias, 0) in UI units.
+        self.page.mouse.move(b["x"], b["y"], steps=4)
+        self.frames(1)
+        _, _, bias = self.ui_metrics()
+        self.page.mouse.move(b["x"] + ux + bias, b["y"] + uy, steps=4)
+        self.frames(step.get("frames", 2))
+
+    def do_ui_click(self, step):
+        """Point (do_ui_point), then a real left click."""
+        self.do_ui_point({"at": step["at"]})
+        self.page.mouse.down()
+        self.frames(2)
+        self.page.mouse.up()
+        self.frames(step.get("frames", 30))
+
+    def ui_metrics(self):
+        w, h = self.page.evaluate(
+            "() => [document.getElementById('game').width,"
+            " document.getElementById('game').height]")
+        if w * 480 > h * 640:
+            xscale = h / 480
+            return w, h, 0.5 * (w - h * 640 / 480) / xscale
+        return w, h, 0.0
+
+    def do_key(self, step):
+        self.page.keyboard.press(step["key"])
+        self.frames(step.get("frames", 3))
+
+    def do_console(self, step):
+        """Open the console with the console key, type a line,
+        run it, close the console: all real keystrokes."""
+        self.page.keyboard.press("Backquote")
+        self.frames(10)
+        self.page.keyboard.type(step["line"])
+        self.frames(2)
+        self.page.keyboard.press("Enter")
+        self.frames(2)
+        self.page.keyboard.press("Backquote")
+        self.frames(step.get("frames", 10))
+
+    def do_exec(self, step):
+        """Repeatable tier only: run a console line through the
+        debug hook (the shipped tier has no hook)."""
+        if self.manual is None:
+            raise Fatal("exec needs the repeatable tier")
+        self.manual.exec(step["line"])
+        self.frames(step.get("frames", 1))
+
+    def probe_matches(self, expect: dict):
+        probe = self.manual.probe()
+        out = {}
+        for key, want in expect.items():
+            got = probe
+            for part in key.split("."):
+                got = got.get(part) if isinstance(got, dict) else None
+            out[key] = (got == want, got)
+        return out
+
+    def do_wait_probe(self, step):
+        if self.manual is None:
+            raise Fatal("wait_probe needs the repeatable tier")
+        self.wait_for(f"probe {step['expect']}",
+                      lambda: all(ok for ok, _ in
+                                  self.probe_matches(step["expect"]).values()),
+                      step.get("timeout_s", 120), frames=10)
+
+    def do_screenshot(self, step):
+        self.screenshot(step["name"])
+
+    # ----- checks -----
+
+    def check_screen(self, step):
+        shot = self.screenshot(step["name"])
+        white, lit = shot.white(), shot.lit()
+        self.record("screen not blank", lit >= step.get("min_lit", 0.05),
+                    f"lit {lit:.3f}")
+        self.record("screen not mostly white",
+                    white <= step.get("max_white", 0.10),
+                    f"white {white:.3f}")
+
+    def check_screen_changed(self, step):
+        shot = self.screenshot(step["name"])
+        before = self.shots.get(step["since"])
+        changed = shot.changed(before) if before else 0.0
+        self.record(f"screen changed since {step['since']}",
+                    changed >= step.get("min_changed", 0.2),
+                    f"changed {changed:.3f}")
+
+    def check_console_clean(self, step):
+        allowed = set(self.scenario.get("absent_from_packs", []))
+        missing = sorted({m.group(1) for l in self.logs
+                          for m in [IMAGE_MISS.search(l)] if m}
+                         - allowed)
+        self.record("no missing images", not missing,
+                    ", ".join(missing[:5]) + (" ..." if len(missing) > 5 else ""))
+
+    def check_cursor_hidden(self, step):
+        cursor = self.page.evaluate(
+            "() => getComputedStyle(document.getElementById('game')).cursor")
+        self.record("system cursor hidden over the game",
+                    cursor == "none", f"cursor {cursor!r}")
+
+    def check_pointer_locked(self, step):
+        locked = self.page.evaluate(
+            "() => document.pointerLockElement === document.getElementById('game')")
+        self.record("pointer locked after a click", locked)
+
+    def check_probe(self, step):
+        if self.manual is None:
+            return
+        for key, (ok, got) in self.probe_matches(step["expect"]).items():
+            self.record(f"probe {key} == {step['expect'][key]!r}", ok,
+                        f"got {got!r}")
+
+    def check_cursor_at(self, step):
+        """Repeatable tier: the drawn UI cursor is where the
+        driver aimed (probe cursor, canvas pixels)."""
+        if self.manual is None:
+            return
+        probe = self.manual.probe()
+        ux, uy = step["at"]
+        w, h = probe["canvas"]
+        want = ui_to_canvas(ux, uy, w, h)
+        got = probe.get("cursor")
+        ok = got is not None and abs(got[0] - want[0]) <= 2 \
+            and abs(got[1] - want[1]) <= 2
+        self.record(f"UI cursor drawn at {step['at']}", ok,
+                    f"want {want[0]:.1f},{want[1]:.1f} got {got}")
+
+    def check_heap(self, step):
+        if self.manual is None:
+            return
+        heap = self.manual.probe()["heap_bytes"]
+        limit = step["max_mb"] * 1024 * 1024
+        self.record(f"heap under {step['max_mb']} MB", heap <= limit,
+                    f"heap {heap / 1048576:.0f} MB")
+
+    # ----- run -----
+
+    def run(self):
+        steps = self.scenario["steps"]
+        for i, step in enumerate(steps):
+            kind = next(iter(step))
+            handler = getattr(self, f"{kind}_{step[kind]}", None)
+            if handler is None:
+                raise ValueError(f"unknown step {step}")
+            try:
+                handler(step)
+                self.fatal_check()
+            except Fatal as exc:
+                self.record("journey continues", False, str(exc))
+                for rest in steps[i + 1:]:
+                    k = next(iter(rest))
+                    if k == "do" and rest[k] == "phase":
+                        self.phase = rest["name"]
+                    elif k == "check":
+                        self.results.append({"phase": self.phase,
+                                             "check": rest[k], "ok": None,
+                                             "detail": "skipped"})
+                return
+
+
+def serve(directory: Path):
+    class Quiet(SimpleHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0), functools.partial(Quiet, directory=str(directory)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def run_shipped(args, scenario, viewport, out: Path) -> list[dict]:
+    from playwright.sync_api import sync_playwright
+    w, h, dpr = viewport
+    server = serve(Path(args.dist))
+    try:
+        with sync_playwright() as p:
+            browser = smoke._launch_browser(p, args)
+            context = browser.new_context(
+                viewport={"width": w, "height": h}, device_scale_factor=dpr)
+            page = context.new_page()
+            journey = Journey(page, out, scenario)
+            page.on("console", lambda m: journey.logs.append(m.text))
+            page.on("pageerror", lambda e: journey.errors.append(str(e)[:300]))
+            page.goto(f"http://127.0.0.1:{server.server_address[1]}/raw.html")
+            journey.run()
+            (out / "console.log").write_text("\n".join(journey.logs))
+            browser.close()
+            return journey.results
+    finally:
+        server.shutdown()
+
+
+def run_repeatable(args, scenario, viewport, out: Path) -> list[dict]:
+    w, h, dpr = viewport
+    results: list[dict] = []
+    cmds = ["+set fixedtime 50", f"+set harness_seed {args.seed}"]
+    run_args = argparse.Namespace(browser=args.browser, full=True,
+                                  timeout=args.timeout, viewport=(w, h))
+
+    def drive(manual):
+        journey = Journey(manual.page, out, scenario, manual=manual)
+        manual.page.on("pageerror",
+                       lambda e: journey.errors.append(str(e)[:300]))
+        journey.logs[:] = manual.console
+        journey.run()
+        results.extend(journey.results)
+
+    console, _ = smoke.run_engine(run_args, cmds, Path(args.dist), drive=drive)
+    (out / "console.log").write_text("\n".join(console))
+    failed = [l for l in console if l.startswith("DRIVE FAILED")]
+    if failed:
+        results.append({"phase": "driver", "check": "driver ran",
+                        "ok": False, "detail": failed[0]})
+    return results
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--tier", choices=["shipped", "repeatable"], default="shipped")
+    ap.add_argument("--scenario", default=None,
+                    help="scenario JSON (default: scenarios/<tier>-journey.json)")
+    ap.add_argument("--dist", default=None,
+                    help="build to test (default dist/ for shipped, "
+                         "dist-debug/ for repeatable)")
+    ap.add_argument("--viewport", type=parse_viewport, action="append",
+                    help="WxH@DPR, repeatable (default: the matrix "
+                         + ", ".join(VIEWPORTS) + ")")
+    ap.add_argument("--seed", type=int, default=1337)
+    ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--out", default=str(OUT))
+    ap.add_argument("--browser", choices=["firefox", "chromium"], default="firefox")
+    args = ap.parse_args()
+
+    if (not os.environ.get("DISPLAY") and not os.environ.get("HARNESS_XVFB")
+            and shutil.which("xvfb-run")):
+        env = {**os.environ, "HARNESS_XVFB": "1"}
+        return subprocess.call(
+            ["xvfb-run", "-a", "-s", "-screen 0 3840x2160x24",
+             sys.executable, str(Path(__file__).resolve())] + sys.argv[1:],
+            env=env)
+
+    args.dist = args.dist or str(ROOT / ("dist" if args.tier == "shipped"
+                                         else "dist-debug"))
+    if not smoke.is_raw_dist(args.dist):
+        print(f"no raw build in {args.dist}; run ./tools/build.sh"
+              + (" --debug" if args.tier == "repeatable" else ""),
+              file=sys.stderr)
+        return 2
+    scenario_path = Path(args.scenario) if args.scenario else \
+        SCENARIOS / f"{args.tier}-journey.json"
+    scenario = json.loads(scenario_path.read_text())
+    viewports = args.viewport or [parse_viewport(v) for v in VIEWPORTS]
+
+    summary = {}
+    for vp in viewports:
+        label = f"{vp[0]}x{vp[1]}@{vp[2]:g}"
+        out = Path(args.out) / f"{args.tier}-{label}"
+        shutil.rmtree(out, ignore_errors=True)
+        out.mkdir(parents=True)
+        print(f"=== {args.tier} {scenario_path.stem} at {label} ===")
+        runner = run_shipped if args.tier == "shipped" else run_repeatable
+        results = runner(args, scenario, vp, out)
+        (out / "results.json").write_text(json.dumps(results, indent=1))
+        summary[label] = results
+
+    print("\n=== summary ===")
+    ok = True
+    for label, results in summary.items():
+        failed = [r for r in results if r["ok"] is False]
+        skipped = [r for r in results if r["ok"] is None]
+        phases = sorted({r["phase"] for r in failed},
+                        key=[r["phase"] for r in results].index)
+        ok &= not failed and not skipped and bool(results)
+        print(f"{label}: {len(results) - len(failed) - len(skipped)} pass, "
+              f"{len(failed)} fail, {len(skipped)} skipped"
+              + (f"; failing phases: {', '.join(phases)}" if phases else ""))
+    print("E2E JOURNEY:", "pass" if ok else "FAIL")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

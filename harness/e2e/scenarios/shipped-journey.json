@@ -1,0 +1,125 @@
+{
+  "description": "Product build as a player gets it: boot to the menu, grab the mouse, open a submenu by clicking, start a single player match by clicking. Points are q3_ui 640x480 menu coordinates: main menu items at x 320, y 134 + 34 per row (ui_menu.c); FIGHT at the bottom right, 128x64 right-justified at 640, 416 (ui_splevel.c, ui_spskill.c).",
+  "absent_from_packs": [
+    "gfx/2d/sunflare"
+  ],
+  "steps": [
+    {
+      "do": "phase",
+      "name": "boot"
+    },
+    {
+      "do": "boot",
+      "timeout_s": 180,
+      "settle_frames": 600
+    },
+    {
+      "check": "screen",
+      "name": "boot-menu",
+      "max_white": 0.1,
+      "min_lit": 0.05
+    },
+    {
+      "check": "console_clean"
+    },
+    {
+      "do": "phase",
+      "name": "grab"
+    },
+    {
+      "do": "hover"
+    },
+    {
+      "check": "cursor_hidden"
+    },
+    {
+      "do": "click_canvas",
+      "frames": 60
+    },
+    {
+      "check": "pointer_locked"
+    },
+    {
+      "do": "phase",
+      "name": "navigate"
+    },
+    {
+      "do": "screenshot",
+      "name": "before-click"
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        320,
+        216
+      ],
+      "frames": 60
+    },
+    {
+      "check": "screen_changed",
+      "name": "setup-menu",
+      "since": "before-click",
+      "min_changed": 0.15
+    },
+    {
+      "do": "key",
+      "key": "Escape",
+      "frames": 60
+    },
+    {
+      "do": "phase",
+      "name": "load"
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        320,
+        148
+      ],
+      "frames": 120
+    },
+    {
+      "check": "screen_changed",
+      "name": "level-select",
+      "since": "boot-menu",
+      "min_changed": 0.15
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        576,
+        448
+      ],
+      "frames": 120
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        576,
+        448
+      ],
+      "frames": 60
+    },
+    {
+      "do": "wait_log",
+      "text": "------- Game Initialization -------",
+      "timeout_s": 180
+    },
+    {
+      "do": "wait_frames",
+      "frames": 900
+    },
+    {
+      "check": "screen",
+      "name": "in-map",
+      "max_white": 0.1,
+      "min_lit": 0.05
+    },
+    {
+      "check": "screen_changed",
+      "name": "in-map-vs-menu",
+      "since": "boot-menu",
+      "min_changed": 0.3
+    }
+  ]
+}
