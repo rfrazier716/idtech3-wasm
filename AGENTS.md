@@ -42,7 +42,15 @@ came from, but does not need to be a sub-issue of it.
   `rust/README.md`. rustc is pinned in `rust/rust-toolchain.toml`
   (guest and check-shim crates symlink to it). The product is the
   raw `wasm32-unknown-unknown` host-web module plus the hand-written
-  JS shell in `web/`; `tools/build.sh` builds it into `dist/`. No
+  JS shell in `web/`; `tools/build.sh` builds it into `dist/`.
+  Test instrumentation is never in the product: the `harness`
+  cargo feature (ledger, transcripts, virtual clock, network
+  schedule, scenes, fault injection) and the hooked page
+  `web/raw-debug.html` exist only in the debug build,
+  `tools/build.sh --debug` into `dist-debug/` (packs linked to
+  `dist/`), which every harness script, check, corpus session and
+  gate step runs against. The product guardrail rejects harness
+  markers in the product module and test hooks in its page. No
   Emscripten, SDL, binder, or C is linked into the product; the
   product guardrail proves every linked object is a Rust codegen
   unit. Emscripten remains only as a local setup dependency for
@@ -63,7 +71,9 @@ came from, but does not need to be a sub-issue of it.
   happens. The live surface is `python3 -m loop evaluate`,
   `gate-regress`, and `corpus`, which CI and `tools/corpus.py` use.
   Design: `loop/README.md`.
-- `dist/` — build output + fetched assets (gitignored).
+- `dist/` — product build output + fetched assets (gitignored).
+- `dist-debug/` — debug build output, the harness's target
+  (gitignored; never deployed).
 - `harness/out/` — ledgers, goldens, screenshots, console logs
   (gitignored). Recorded ledger dirs live wherever `--out` points;
   by convention `harness/out/<name>/` containing `ledger.jsonl`,
@@ -94,8 +104,9 @@ emcc/em++ scoped to the engine configure.
 |---|---|
 | One-time setup (emsdk, Rust, venv, Firefox) | `./tools/setup.sh` |
 | Build raw product to Wasm -> `dist/` | `./tools/build.sh` |
+| Build debug build (harness feature, hooked page) -> `dist-debug/` | `./tools/build.sh --debug` |
 | Sanity: cheap rules before every commit (`--quick`, `--baseline SHA`) | `./tools/sanity.py` |
-| Rust crate tests (native; compare with the C sources) | `(cd rust && cargo test)` |
+| Rust crate tests (native; compare with the C sources) | `(cd rust && cargo test)`, plus `cargo test -p idt3-runtime -p idt3-host-web --features harness` |
 | Rust guardrails: source checks | `python3 tools/check-rust-guardrails.py source` |
 | Rust guardrails: built product (after `build.sh`) | `python3 tools/check-rust-guardrails.py product` |
 | Review triggers: symptoms of a 1:1 port (not a CI step: a finding starts a review, it is not a failure) | `python3 tools/check-review-triggers.py --range main --c-ref engine/code/qcommon/huffman.c` (no arguments: all Rust code; exit 1 = flagged, not proof) |

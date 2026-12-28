@@ -32,11 +32,22 @@ case "${IDT3_CBOT:-}" in
         exit 1
         ;;
 esac
-# Transition: the product still carries the harness until the
-# product/debug split lands (#109); this keeps today's dist/
-# behaviour while the instrumentation moves behind the feature.
-features="${features:+$features,harness}"
-features="${features:---features harness}"
+# Harness instrumentation (ledger, transcripts, virtual clock,
+# network schedule, scenes, fault injection) is excluded from
+# the product: IDT3_HARNESS=1 builds the debug variant only
+# (tools/build.sh --debug).
+case "${IDT3_HARNESS:-}" in
+    ""|0) ;;
+    1)
+        features="${features:+$features,harness}"
+        features="${features:---features harness}"
+        echo "IDT3_HARNESS=1: debug build with the harness instrumentation; do not distribute" >&2
+        ;;
+    *)
+        echo "IDT3_HARNESS must be unset, 0, or 1 (got '${IDT3_HARNESS}')" >&2
+        exit 1
+        ;;
+esac
 mkdir -p dist-host
 root="$(pwd)"
 # Linker map for the guardrails product retired-C check: every
@@ -44,10 +55,7 @@ root="$(pwd)"
 (cd rust && RUSTFLAGS="-C link-arg=-Map=$root/dist-host/host_web.map" cargo build -p idt3-host-web --target wasm32-unknown-unknown --release $features)
 
 cp rust/target/wasm32-unknown-unknown/release/host_web.wasm dist-host/host_web.wasm
-# Flip page beside the Emscripten page: raw.html plus the
-# hand-written shell, served from dist-host beside a
-# baseoa/ pack directory (symlink or copy from dist/).
-cp web/host.js web/raw.html dist-host/
+cp web/host.js dist-host/
 bytes=$(wc -c < dist-host/host_web.wasm)
 echo "host_web.wasm: $bytes bytes (report-only)"
 

@@ -132,7 +132,7 @@ class RealTree(unittest.TestCase):
                       g.check_no_globals, g.check_ffi_in_place, g.check_dependencies_approved,
                       g.check_no_banned_crates,
                       g.check_checks_have_teeth,
-                      g.check_target_imports, g.check_cbot_default_off):
+                      g.check_target_imports, g.check_test_features_default_off):
             with self.subTest(check.__name__):
                 self.assertEqual(check(repo)[0], [])
 
@@ -503,3 +503,51 @@ class ChecksHaveTeeth(Fixture):
         self.rejected("has no checks", self.CHECK)
 
 
+
+
+class TestFeaturesDefaultOff(Fixture):
+    CHECK = staticmethod(g.check_test_features_default_off)
+
+    def test_unmodified(self):
+        self.ok(self.CHECK)
+
+    def test_rejects_direct_and_transitive_defaults(self):
+        base = (ROOT / "rust/host-web/Cargo.toml").read_text()
+        for features, name in (
+                ('default = ["harness"]\nharness = []\n', "harness"),
+                ('default = ["cbot"]\ncbot = []\n', "cbot"),
+                ('default = ["tools"]\ntools = ["runtime/harness"]\n', "harness")):
+            with self.subTest(features=features):
+                text = base.split("[features]")[0] + "[features]\n" + features
+                (self.root / "rust/host-web/Cargo.toml").write_text(text)
+                self.rejected(f"default features enable {name}", self.CHECK)
+
+
+class ProductHarnessArtifacts(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.repo = g.Repo(ROOT)
+
+    def test_harness_marker_rejected(self):
+        wasm = self.dir / "host_web.wasm"
+        wasm.write_bytes(b"\0asm\1\0\0\0 clean module")
+        self.assertEqual(g.check_product_harness_absent(self.repo, wasm)[0], [])
+        for marker in g.HARNESS_MARKERS:
+            with self.subTest(marker=marker):
+                wasm.write_bytes(b"\0asm\1\0\0\0 ..." + marker + b"...")
+                errors = g.check_product_harness_absent(self.repo, wasm)[0]
+                self.assertEqual(len(errors), 1)
+                self.assertIn(marker.decode(), errors[0])
+
+    def test_product_page_hooks_rejected(self):
+        page = self.dir / "raw.html"
+        self.assertRegex(g.check_product_page(self.repo, page)[0][0], "missing")
+        page.write_text((ROOT / "web/raw.html").read_text())
+        self.assertEqual(g.check_product_page(self.repo, page)[0], [])
+        debug = (ROOT / "web/raw-debug.html").read_text()
+        page.write_text(debug)
+        errors = g.check_product_page(self.repo, page)[0]
+        for needle in ("URLSearchParams", "__rawHost", "queueCommand", "harness"):
+            self.assertTrue(any(needle in e for e in errors), (needle, errors))

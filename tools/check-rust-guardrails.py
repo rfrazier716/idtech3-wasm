@@ -584,13 +584,19 @@ def check_target_imports(repo: Repo):
     return errors, note
 
 
-def check_cbot_default_off(repo: Repo):
-    """Cbot is a profiling instrument, never a default feature.
+TEST_FEATURES = ("cbot", "harness")
 
-    Dependency direction allows runtime -> cbot regardless of
-    features, so the feature graph itself needs this leg: no
-    default feature in host-web or runtime may enable cbot
-    directly or transitively.
+
+def check_test_features_default_off(repo: Repo):
+    """Test-only features are never default features.
+
+    cbot (the client-side bot instrument) and harness (ledger,
+    transcripts, virtual clock, network schedule, scenes, fault
+    injection) exist for profiling and the debug build. Dependency
+    direction allows runtime -> cbot regardless of features, so
+    the feature graph itself needs this leg: no default feature in
+    host-web or runtime may enable either, directly or
+    transitively.
     """
     errors = []
     for rel in ("rust/host-web/Cargo.toml", "rust/runtime/Cargo.toml"):
@@ -602,15 +608,17 @@ def check_cbot_default_off(repo: Repo):
         seen, stack = set(), list(features.get("default", []))
         while stack:
             entry = stack.pop()
-            if entry == "cbot" or entry == "dep:cbot" or entry.endswith("/cbot"):
-                errors.append(f"{rel}: default features enable cbot "
-                              f"through {entry!r}; cbot is profiling-only")
-                break
             name = entry.removeprefix("dep:")
+            test = next((f for f in TEST_FEATURES
+                         if name == f or entry.endswith("/" + f)), None)
+            if test:
+                errors.append(f"{rel}: default features enable {test} "
+                              f"through {entry!r}; {test} is test-only")
+                break
             if name in features and name not in seen:
                 seen.add(name)
                 stack.extend(features[name])
-    return errors, "cbot off by default"
+    return errors, "cbot and harness off by default"
 
 
 # ----------------------------------------------------------- artifact checks
@@ -770,6 +778,45 @@ def check_product_cbot_absent(repo: Repo, wasm: Path):
     return errors, "no cbot markers"
 
 
+HARNESS_MARKERS = (b"HARNESS_MATCH_DONE", b"HARNESS_TRANSCRIPT_DONE",
+                   b"HARNESS_SCENE", b"harness_vclock", b"harness_net",
+                   b"harness_seed")
+
+
+def check_product_harness_absent(repo: Repo, wasm: Path):
+    """The product module carries no harness instrumentation.
+
+    The markers are strings only harness code holds: ledger DONE
+    lines, the scene print, and the harness settings it reads.
+    tools/build.sh --debug builds the positive control.
+    """
+    data = wasm.read_bytes()
+    errors = [f"harness marker {marker.decode()!r} is in {wasm.name}; "
+              "the product build must not carry the harness"
+              for marker in HARNESS_MARKERS if marker in data]
+    return errors, "no harness markers"
+
+
+# Product page hooks: URL-driven startup commands, the harness boot
+# gate, and the test global. The debug page (web/raw-debug.html)
+# carries them; the product page must not.
+PAGE_HOOKS = (("URLSearchParams", "reads URL parameters"),
+              ("location.search", "reads URL parameters"),
+              ("__rawHost", "exposes the test global"),
+              ("queueCommand", "queues console commands"),
+              ("harness", "names the harness"))
+
+
+def check_product_page(repo: Repo, page: Path):
+    """The product page takes no URL parameters and exposes no test hooks."""
+    if not page.is_file():
+        return [f"{page} missing (build first)"], ""
+    text = page.read_text()
+    errors = [f"{page.name} {why} ({needle!r})"
+              for needle, why in PAGE_HOOKS if needle in text]
+    return errors, "no test hooks"
+
+
 def check_product_retired(repo: Repo, map_path: Path):
     """No C is linked into the shipped raw product.
 
@@ -830,13 +877,16 @@ def main(argv=None) -> int:
             ("no banned crates", check_no_banned_crates, repo),
             ("checks have teeth", check_checks_have_teeth, repo),
             ("target host imports", check_target_imports, repo),
-            ("cbot default off", check_cbot_default_off, repo),
+            ("test features default off", check_test_features_default_off, repo),
         ])
     wasm = args.wasm or root / "dist/host_web.wasm"
     return run([
         ("size report", check_size, repo, wasm, "product"),
         ("product imports", check_product_imports, repo, wasm),
         ("product cbot absent", check_product_cbot_absent, repo, wasm),
+        ("product harness absent", check_product_harness_absent, repo, wasm),
+        ("product page", check_product_page, repo,
+         wasm.parent / "raw.html"),
         ("product C absent", check_product_retired, repo,
          args.map or root / "build/host_web.map"),
     ])

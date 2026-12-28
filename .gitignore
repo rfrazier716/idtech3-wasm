@@ -1,6 +1,7 @@
 build/
 dist/
 dist-host/
+dist-debug/
 target/
 *.pk3
 *.data

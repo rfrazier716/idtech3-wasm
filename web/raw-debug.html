@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>idtech3-wasm raw host (debug build)</title>
+<style>
+  body { margin: 0; background: #111; color: #eee;
+         font-family: system-ui, sans-serif; }
+  #game { display: block; width: 100vw; height: 100vh; }
+  #status { position: fixed; left: 1rem; bottom: 1rem;
+            background: rgba(0,0,0,.6); padding: .5rem .75rem;
+            border-radius: 8px; font-size: .85rem; }
+</style>
+<canvas id="game" tabindex="0"></canvas>
+<div id="status">loading raw host module</div>
+<script type="module">
+// Debug build page (tools/build.sh --debug installs it as
+// dist-debug/raw.html beside the harness-feature module).
+// It carries the test hooks the product page must not:
+// ?exec= startup commands, the ?harness=1 boot gate, and
+// window.__rawHost (logs, captured files and screenshots,
+// exec). Never deploy it; the product page is web/raw.html.
+import { loadHost, attachBrowserHost } from "./host.js";
+
+const status = document.getElementById("status");
+const canvas = document.getElementById("game");
+// Ask for persistent storage so the OPFS pack cache is
+// not evicted under quota pressure; denial is a capability
+// fact the composition surfaces, not a boot failure.
+navigator.storage?.persist?.().catch(() => {});
+const browserHost = attachBrowserHost(canvas, {});
+const host = await loadHost("./host_web.wasm");
+host.setGlImports(browserHost.glImports(host.memory));
+canvas.focus();
+
+const params = new URLSearchParams(location.search);
+// Harness gate (?harness=1, set by harness/smoke.py): the
+// first step issues the pack fetches, then stepping holds
+// until every fetch issued before the gate releases has
+// settled. The merged input then mounts all packs, loads
+// the UI guest, and runs the queued startup commands in
+// one step, so an overlay pack injected by the harness is
+// in place before boot exactly as MEMFS injection was.
+// Without the parameter the product path steps every frame.
+const harnessGate = params.get("harness") === "1";
+
+let frames = 0;
+let lastLog = "";
+const logs = [];
+const shotBytes = {};
+// Storage writes captured by path as base64, beside the
+// screenshot leg: match and transcript JSONL reach the
+// harness through here. Write replaces, Append extends,
+// Delete drops. Capture happens in request order inside
+// the frame that issues the write, before any later log
+// line (a DONE marker) from the same or a following step
+// can be observed, so a completed file precedes its DONE.
+const fileBytes = {};
+function bytesToB64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 8192) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  }
+  return btoa(bin);
+}
+function concatChunks(chunks) {
+  if (!Array.isArray(chunks)) return chunks ?? new Uint8Array();
+  const total = chunks.reduce((n, c) => n + c.length, 0);
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) { out.set(chunk, at); at += chunk.length; }
+  return out;
+}
+function captureFile(request) {
+  const path = request.path;
+  if (request.kind === "Write") {
+    fileBytes[path] = [Uint8Array.from(request.bytes ?? [])];
+  } else if (request.kind === "Append") {
+    (fileBytes[path] ??= []).push(Uint8Array.from(request.bytes ?? []));
+  } else if (request.kind === "Delete") {
+    delete fileBytes[path];
+    return;
+  }
+  // Base64 is encoded lazily on read below. Encoding the
+  // whole ledger on every append was quadratic in match
+  // length and dominated raw harness wall time.
+}
+window.__rawHost = { host, browserHost, logs,
+  get shots() {
+    return Object.fromEntries(
+      Object.entries(shotBytes).map(([k, v]) => [k, bytesToB64(concatChunks(v))]));
+  },
+  get files() {
+    return Object.fromEntries(
+      Object.entries(fileBytes).map(([k, v]) => [k, bytesToB64(concatChunks(v))]));
+  },
+  frames: () => frames,
+  exec: (line) => host.queueCommand(line) };
+// Config/command at raw entry: ?exec=set+timedemo+1;demo+demo088-test1
+const exec = params.get("exec");
+if (exec) host.queueCommand(exec);
+status.textContent = "raw host running, fetching packs";
+
+// Gate state: fetch ids issued by the first step, the
+// input merged while holding, and whether the gate has
+// released (it arms once, for the boot pack set only;
+// later fetches never hold stepping).
+const pendingFetches = new Set();
+let heldInput = null;
+let stepped = false;
+let gateReleased = !harnessGate;
+
+function mergeHeld(input) {
+  if (!heldInput) {
+    heldInput = input;
+    return;
+  }
+  heldInput.nowMs = input.nowMs;
+  heldInput.hiddenMs += input.hiddenMs;
+  heldInput.gamepadsRevealed ||= input.gamepadsRevealed;
+  heldInput.events.push(...input.events);
+  heldInput.controllers = input.controllers;
+  heldInput.storage.push(...input.storage);
+  heldInput.random.push(...input.random);
+  const progress = new Map(
+    heldInput.storageProgress.map((p) => [p.id, p]));
+  for (const p of input.storageProgress) progress.set(p.id, p);
+  heldInput.storageProgress = [...progress.values()];
+}
+
+async function frame(now) {
+  mergeHeld(browserHost.drainFrame(Math.floor(now)));
+  if (!gateReleased && stepped && pendingFetches.size > 0) {
+    const settled = new Set(heldInput.storage.map((c) => c.id));
+    if ([...pendingFetches].some((id) => !settled.has(id))) {
+      requestAnimationFrame(frame);
+      return;
+    }
+    gateReleased = true;
+    pendingFetches.clear();
+  }
+  const input = heldInput;
+  heldInput = null;
+  host.queueFrame(input);
+  stepped = true;
+  frames++;
+  const requests = host.takeRequests();
+  for (const request of requests) {
+    if (request.type === "Storage") {
+      if (!gateReleased && request.request?.kind === "Fetch") {
+        pendingFetches.add(request.request.id);
+      }
+      captureFile(request.request);
+      if (request.request?.path?.startsWith("screenshots/") &&
+          (request.request.kind === "Write" ||
+           request.request.kind === "Append")) {
+        // Frame-locked screenshot leg: bytes as written by
+        // the composition, for harness golden comparison.
+        shotBytes[request.request.path.split("/").pop()] =
+          fileBytes[request.request.path];
+      }
+    }
+    if (request.type === "Log") {
+      lastLog = request.text;
+      logs.push(request.text);
+      console.log(request.text);
+    }
+  }
+  await browserHost.executeRequests(requests);
+  const audio = browserHost.audioOutput?.();
+  if (audio?.dmaPosition) host.noteDma(audio.dmaPosition(16384).dmaPos);
+  if (frames % 30 === 0) {
+    status.textContent =
+      `raw host frame ${frames} presents ${browserHost.presentCount()} ${lastLog}`;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>

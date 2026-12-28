@@ -90,6 +90,12 @@ jobs:
         run: rustup toolchain install
       - name: Build product (raw host, default entry)
         run: ./tools/build.sh
+      # The harness, smoke and gate run on the debug build: the
+      # same module with the harness feature, its page with the
+      # test hooks. The product guardrails below prove dist/
+      # carries neither.
+      - name: Build debug (harness instrumentation)
+        run: ./tools/build.sh --debug
       - name: Guardrails, product checks
         run: |
           python3 tools/check-rust-guardrails.py product
@@ -100,16 +106,16 @@ jobs:
         run: ./tools/fetch-assets.sh
       - name: Build minimal harness pack
         run: python3 tools/make-harness-pack.py
-      - name: Smoke test (raw product)
+      - name: Smoke test (debug build)
         run: |
           python3 -m venv .venv
           .venv/bin/pip install -q playwright pillow
           .venv/bin/playwright install --with-deps firefox
           sudo apt-get install -y -q xvfb libgl1-mesa-dri
-          .venv/bin/python harness/smoke.py --dist dist
-          .venv/bin/python harness/smoke.py --dist dist --map aggressor --wait-frames 1200
-          .venv/bin/python harness/smoke.py --dist dist --timedemo --wait-frames 600
-          .venv/bin/python harness/smoke.py --dist dist --seeded-playback --seed 1337 --samples 10
+          .venv/bin/python harness/smoke.py --dist dist-debug
+          .venv/bin/python harness/smoke.py --dist dist-debug --map aggressor --wait-frames 1200
+          .venv/bin/python harness/smoke.py --dist dist-debug --timedemo --wait-frames 600
+          .venv/bin/python harness/smoke.py --dist dist-debug --seeded-playback --seed 1337 --samples 10
           .venv/bin/python harness/raw-page-smoke.py
           .venv/bin/python harness/raw-seeded.py
           .venv/bin/python harness/raw-scenes.py

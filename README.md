@@ -13,7 +13,12 @@ dependencies.** `tools/build.sh` builds `dist/host_web.wasm`, a raw
 `wasm32-unknown-unknown` Rust module, plus the hand-written JS shell
 in `web/host.js`: no Emscripten runtime, no SDL, no binder code in
 the artifact. The shell supplies canvas, input, audio, storage, and
-a datagram transport callback. Assets are never bundled: they are
+a datagram transport callback. The product carries no test
+instrumentation: `web/raw.html` takes no URL parameters and exposes
+no globals, and the harness (ledger, transcripts, virtual clock,
+network schedule, fault injection) exists only in the debug build,
+`tools/build.sh --debug` into `dist-debug/`, which the harness and
+the gate run against. Never deploy `dist-debug/`. Assets are never bundled: they are
 user-supplied or fetched separately (OpenArena's free assets are the
 default pack), cached in OPFS, and loaded on demand rather than
 preloaded.
@@ -146,6 +151,7 @@ sudo apt install git curl cmake build-essential xz-utils python3 python3-venv un
 ```bash
 ./tools/setup.sh                     # emsdk + Rust + venv + Firefox
 ./tools/build.sh                     # raw product -> dist/host_web.wasm + shell
+./tools/build.sh --debug             # debug build (harness hooks) -> dist-debug/
 ./tools/fetch-assets.sh              # OpenArena 0.8.8 -> dist/baseoa/
 python3 tools/make-harness-pack.py   # minimal harness pack
 python3 -m http.server -d dist 8000  # open http://localhost:8000/ and pick a game
