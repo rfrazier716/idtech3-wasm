@@ -79,7 +79,11 @@ widening the pattern.
 
 ## Commands
 
-Pinned emsdk: 6.0.12 (matches upstream ioquake3 CI). Pinned rustc:
+Pinned Node: `.nvmrc`, through nvm (`tools/setup.sh` installs
+nvm; build scripts activate the pin via `tools/node-env.sh`;
+CI uses actions/setup-node with the same file). Pinned emsdk:
+6.0.12, optional via `./tools/setup.sh --with-emsdk`, only for
+differential C arms and frozen-reference bootstrap. Pinned rustc:
 1.100.1, through rustup. Harness
 browser is Firefox/llvmpipe (Chromium SwiftShader segfaults on this
 engine; see harness/README.md); smoke/playback re-exec under
@@ -87,12 +91,12 @@ engine; see harness/README.md); smoke/playback re-exec under
 `sudo apt install git curl cmake build-essential xz-utils python3 python3-venv unzip xvfb libgl1-mesa-dri`.
 After a failed CMake configure, `rm -rf build` before retrying
 (a poisoned cache keeps failing). Never export `CC=emcc` globally:
-host tools (lburg) need the host compiler; `tools/build.sh` passes
-emcc/em++ scoped to the engine configure.
+host tools (lburg) need the host compiler, and never source
+`emsdk_env.sh` to put Node on PATH.
 
 | Task | Command |
 |---|---|
-| One-time setup (emsdk, Rust, venv, Firefox) | `./tools/setup.sh` |
+| One-time setup (nvm Node, Rust, venv, Firefox; `--with-emsdk` optional) | `./tools/setup.sh` |
 | Build raw product to Wasm -> `dist/` | `./tools/build.sh` |
 | Sanity: cheap rules before every commit (`--quick`, `--baseline SHA`) | `./tools/sanity.py` |
 | Rust crate tests (native; compare with the C sources) | `(cd rust && cargo test)` |
