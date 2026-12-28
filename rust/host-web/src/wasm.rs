@@ -352,7 +352,7 @@ pub extern "C" fn idt3_engine_step(handle: *mut HostState, now_ms: u32) -> u32 {
     };
     let frame = state.events.drain_frame(now_ms);
     state.last_rest = 0; // composition settles every event leg
-    let (settled, requests) = state.composition.step(&frame);
+    let (settled, requests) = state.composition.step_owned(frame);
     #[cfg(feature = "harness")]
     {
         state.steps += 1;
@@ -384,7 +384,7 @@ pub extern "C" fn idt3_queue_frame(handle: *mut HostState, ptr: *const u8, len: 
         return u32::MAX;
     };
     state.last_rest = 0; // composition settles every event leg
-    let (settled, requests) = state.composition.step(&frame);
+    let (settled, requests) = state.composition.step_owned(frame);
     #[cfg(feature = "harness")]
     {
         state.steps += 1;

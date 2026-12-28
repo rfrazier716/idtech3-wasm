@@ -53,8 +53,8 @@ use crate::settings::Settings;
 
 use crate::contract::{
     AudioOutputConfig, CanvasSize, CursorShape, FrameInput, GlCapabilities, GlContextAttributes,
-    GlPowerPreference, HostEvent, HostRequest, StorageClass, StorageCompletion, StorageDurability,
-    StorageKind, StorageRequest, StorageValue, controller_key_events,
+    GlPowerPreference, HostEvent, HostRequest, StorageClass, StorageDurability, StorageKind,
+    StorageRequest, StorageValue, controller_key_events,
 };
 use crate::engine_adapter::{settle_frame, wiring_requests};
 
@@ -101,7 +101,14 @@ pub struct CompositionHost {
     pub avi: AviSession,
     pub avi_handle: Option<AviHandle>,
     pub mounts: Mounts,
-    pub pack_bytes: BTreeMap<u32, Vec<u8>>,
+    /// Pack bytes by mount id, for PackedFile supply. Shared
+    /// with `pack_files`: one buffer per pack, however many
+    /// mount tables (client, UI snapshot, server) use it.
+    pub pack_bytes: BTreeMap<u32, Rc<Vec<u8>>>,
+    /// Pack bytes by path, the source every remount reads.
+    /// Packs are not in `files`: the loose cache is cloned
+    /// for guest snapshots and must stay small.
+    pub pack_files: BTreeMap<String, Rc<Vec<u8>>>,
     pub cinematics: Cinematics,
     pub cin_frames: BTreeMap<i32, (u32, u32, Vec<u8>)>,
     pub cin_audio: Vec<(i32, Vec<i16>, u32, u32)>,
@@ -121,6 +128,7 @@ impl Default for CompositionHost {
             avi_handle: None,
             mounts: Mounts::default(),
             pack_bytes: BTreeMap::new(),
+            pack_files: BTreeMap::new(),
             cinematics: Cinematics::new(),
             cin_frames: BTreeMap::new(),
             cin_audio: Vec::new(),
@@ -265,6 +273,12 @@ impl CompositionHost {
     /// are not a pack; the caller keeps the loose cache
     /// entry either way.
     pub fn mount_pack_bytes(&mut self, path: &str, bytes: &[u8]) -> Option<MountId> {
+        self.mount_pack(path, Rc::new(bytes.to_vec()))
+    }
+
+    /// mount_pack_bytes over shared bytes: the mount keeps a
+    /// reference, never a copy.
+    pub fn mount_pack(&mut self, path: &str, bytes: Rc<Vec<u8>>) -> Option<MountId> {
         let tail_len = bytes.len().min(runtime::vfs::TAIL + 22);
         let tail = &bytes[bytes.len() - tail_len..];
         let directory = Directory::locate(tail, bytes.len() as u32)?;
@@ -280,7 +294,8 @@ impl CompositionHost {
         };
         self.mounts
             .mount_pack(id, game.as_bytes(), file.as_bytes(), pack);
-        self.pack_bytes.insert(id.0, bytes.to_vec());
+        self.pack_bytes.insert(id.0, bytes.clone());
+        self.pack_files.insert(String::from(path), bytes);
         Some(id)
     }
 
@@ -289,17 +304,28 @@ impl CompositionHost {
     /// ones this server generation expects. References
     /// clear with the mounts, as FS_ClearPakReferences.
     pub fn restart_packs(&mut self, feed: i32) {
-        let packs: Vec<(String, Vec<u8>)> = self
-            .files
-            .iter()
-            .filter(|(name, _)| name.ends_with(".pk3"))
-            .map(|(name, bytes)| (name.clone(), bytes.clone()))
-            .collect();
+        let packs = core::mem::take(&mut self.pack_files);
         self.mounts.clear(feed as u32);
         self.pack_bytes.clear();
-        for (name, bytes) in &packs {
-            self.mount_pack_bytes(name, bytes);
+        for (name, bytes) in packs {
+            self.mount_pack(&name, bytes);
         }
+    }
+
+    /// A fresh host with this host's loose files and every
+    /// pack mounted again over the same shared bytes, for a
+    /// guest that reads files while the composition holds
+    /// this host mutably (UI calls, the server).
+    pub fn pack_snapshot(&self, feed: u32) -> CompositionHost {
+        let mut snapshot = CompositionHost {
+            files: self.files.clone(),
+            ..CompositionHost::default()
+        };
+        snapshot.mounts.clear(feed);
+        for (name, bytes) in &self.pack_files {
+            snapshot.mount_pack(name, bytes.clone());
+        }
+        snapshot
     }
 
     /// PakChecksums from the mount table: loaded and
@@ -591,7 +617,6 @@ pub struct EngineComposition<G: Gpu> {
     pub client_msec_total: i64,
     pub storage_next_id: u64,
     pub pending_storage: BTreeMap<u64, StorageRequest>,
-    pub last_storage: Vec<StorageCompletion>,
     /// Flip-page menu leg state: packs requested through
     /// storage fetch, UI guest loaded and main menu active,
     /// or load failed loudly once.
@@ -649,6 +674,8 @@ pub struct EngineComposition<G: Gpu> {
     /// Mouse grab last asked of the host (IN_Frame's
     /// activate/deactivate), None before the first decision.
     pub mouse_grabbed: Option<bool>,
+    /// Storage completions handed over by `step_owned`.
+    incoming_storage: Vec<crate::contract::StorageCompletion>,
     pub demo_first_snapshot: bool,
     pub console_partial: String,
     pub server_console_partial: String,
@@ -898,7 +925,6 @@ impl<G: Gpu> EngineComposition<G> {
             client_msec_total: 0,
             storage_next_id: 0,
             pending_storage: BTreeMap::new(),
-            last_storage: Vec::new(),
             packs_requested: false,
             ui_menu_active: false,
             ui_menu_failed: false,
@@ -931,6 +957,7 @@ impl<G: Gpu> EngineComposition<G> {
             instruments,
             vclock_started: false,
             mouse_grabbed: None,
+            incoming_storage: Vec::new(),
             demo_first_snapshot: false,
             console_partial: String::new(),
             server_console_partial: String::new(),
@@ -1010,31 +1037,37 @@ impl<G: Gpu> EngineComposition<G> {
     /// writes update the cache optimistically only on
     /// completion so a quota refusal cannot fake a config.
     fn settle_storage(&mut self, frame: &FrameInput) {
-        self.last_storage = frame.storage.clone();
-        for completion in &frame.storage {
+        // Completions handed over by step_owned are consumed,
+        // so pack bytes move into their mount uncopied; a
+        // borrowed frame (step) clones.
+        let owned = core::mem::take(&mut self.incoming_storage);
+        let completions = owned.into_iter().chain(frame.storage.iter().cloned());
+        for completion in completions {
             let Some(request) = self.pending_storage.remove(&completion.id) else {
                 continue;
             };
-            if let Ok(value) = &completion.result {
+            if let Ok(value) = completion.result {
                 match value {
                     StorageValue::Bytes(bytes) => {
-                        self.client_host
-                            .services
-                            .host
-                            .files
-                            .insert(request.path.clone(), bytes.clone());
                         if request.class == StorageClass::PackCache
                             && request.path.ends_with(".pk3")
                         {
                             // Real pack: central directory
                             // parsed, mounted in search
-                            // order, bytes cache-resident
-                            // for PackedFile supply.
-                            let mounted = self
-                                .client_host
-                                .services
-                                .host
-                                .mount_pack_bytes(&request.path, bytes);
+                            // order, bytes resident once
+                            // (shared) for PackedFile supply.
+                            // Bytes that are not a pack stay
+                            // a loose cache entry.
+                            let host = &mut self.client_host.services.host;
+                            let length = bytes.len();
+                            let shared = Rc::new(bytes);
+                            let mounted = host.mount_pack(&request.path, shared.clone());
+                            if mounted.is_none() {
+                                // The mount kept nothing: the
+                                // bytes come back uncopied.
+                                host.files
+                                    .insert(request.path.clone(), Rc::unwrap_or_clone(shared));
+                            }
                             if mounted.is_some() {
                                 // Shader scripts load at
                                 // renderer open; a pack
@@ -1056,9 +1089,15 @@ impl<G: Gpu> EngineComposition<G> {
                                         } else {
                                             "not a pack"
                                         },
-                                        bytes.len()
+                                        length
                                     ),
                                 });
+                        } else {
+                            self.client_host
+                                .services
+                                .host
+                                .files
+                                .insert(request.path.clone(), bytes);
                         }
                     }
                     StorageValue::Written { .. } => {
@@ -1079,7 +1118,7 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                     StorageValue::Names(_) | StorageValue::Quota { .. } | StorageValue::Done => {}
                 }
-            } else if let Err(error) = &completion.result {
+            } else if let Err(error) = completion.result {
                 self.client_host
                     .services
                     .host
@@ -3633,6 +3672,17 @@ impl<G: Gpu> EngineComposition<G> {
 
     /// One composed step. Returns host requests in settle
     /// order and the settled leg count.
+    /// `step` over an owned frame: storage completions are
+    /// consumed instead of cloned, so a pack's bytes move from
+    /// the decoded frame into its mount with no copy. The wasm
+    /// entry points use this; at boot the whole pack set can
+    /// arrive in one frame, and a copy then doubles the heap's
+    /// high-water mark.
+    pub fn step_owned(&mut self, mut frame: FrameInput) -> (usize, Vec<HostRequest>) {
+        self.incoming_storage = core::mem::take(&mut frame.storage);
+        self.step(&frame)
+    }
+
     pub fn step(&mut self, frame: &FrameInput) -> (usize, Vec<HostRequest>) {
         let mut requests = Vec::new();
         self.scan_startup_cvars();
@@ -4132,6 +4182,10 @@ impl<G: Gpu> EngineComposition<G> {
                 }
             };
             mix(&host.mounts.feed().to_le_bytes());
+            for (name, bytes) in &host.pack_files {
+                mix(name.as_bytes());
+                mix(&bytes.len().to_le_bytes());
+            }
             for (name, bytes) in &host.files {
                 if name.ends_with(".jsonl") || name.starts_with("screenshots/") {
                     continue;
@@ -4149,21 +4203,14 @@ impl<G: Gpu> EngineComposition<G> {
             return;
         }
         self.server_files_stamp = stamp;
-        let files = self.client_host.services.host.files.clone();
-        // Pack-only server reads: rebuild the server pack
-        // mounts from the pk3 cache entries, the UI
-        // snapshot shape, so game reads of files that
-        // exist only inside a pack resolve.
-        let mut packs = CompositionHost::default();
-        // Server packs mount under the same checksum feed
-        // as the client mounts, or pure checksums differ
-        // across the loopback seat.
-        packs
-            .mounts
-            .clear(self.client_host.services.host.mounts.feed());
-        for (name, bytes) in files.iter().filter(|(n, _)| n.ends_with(".pk3")) {
-            packs.mount_pack_bytes(name, bytes);
-        }
+        let host = &self.client_host.services.host;
+        let files = host.files.clone();
+        // Pack-only server reads: the server mounts the same
+        // packs over the shared bytes, so game reads of files
+        // that exist only inside a pack resolve. Server packs
+        // mount under the client's checksum feed, or pure
+        // checksums differ across the loopback seat.
+        let packs = host.pack_snapshot(host.mounts.feed());
         let checksums = packs.pak_checksums();
         let engine = self.server_host.engine_mut();
         engine.c_backend.files = files
@@ -4255,25 +4302,13 @@ impl<G: Gpu> EngineComposition<G> {
         let host = &self.client_host.services.host;
         let stamp = (
             host.files.len(),
-            host.pack_bytes.len(),
+            host.pack_files.len(),
             host.files.values().map(Vec::len).sum::<usize>(),
         );
         if self.ui_snapshot.is_none() || self.ui_snapshot_stamp != stamp {
-            let mut snapshot = CompositionHost {
-                files: host.files.clone(),
-                mounts: Mounts::default(),
-                pack_bytes: host.pack_bytes.clone(),
-                ..CompositionHost::default()
-            };
-            let packs: Vec<(String, Vec<u8>)> = host
-                .files
-                .iter()
-                .filter(|(name, _)| name.ends_with(".pk3"))
-                .map(|(name, bytes)| (name.clone(), bytes.clone()))
-                .collect();
-            for (name, bytes) in &packs {
-                snapshot.mount_pack_bytes(name, bytes);
-            }
+            // Packs mount over the shared bytes: the snapshot
+            // copies the loose files only.
+            let snapshot = host.pack_snapshot(Mounts::default().feed());
             self.ui_snapshot = Some(Box::new(snapshot));
             self.ui_snapshot_stamp = stamp;
         }
@@ -4677,10 +4712,14 @@ mod tests {
             ..FrameInput::default()
         };
         engine.step(&frame);
-        assert_eq!(
-            engine.client_host.services.host.files["baseoa/pak0.pk3"],
-            pack
-        );
+        // Held once, shared by the mounts; not a loose entry.
+        let host = &engine.client_host.services.host;
+        assert_eq!(&*host.pack_files["baseoa/pak0.pk3"], &pack[..]);
+        assert!(!host.files.contains_key("baseoa/pak0.pk3"));
+        assert!(Rc::ptr_eq(
+            &host.pack_files["baseoa/pak0.pk3"],
+            host.pack_bytes.values().next().unwrap()
+        ));
         assert_eq!(
             engine.client_host.services.host.mounts.summaries().count(),
             1
@@ -4703,6 +4742,28 @@ mod tests {
     }
 
     #[test]
+    fn pack_snapshots_share_bytes() {
+        // UI and server snapshots mount the same packs: one
+        // buffer per pack, never a copy per mount table.
+        let mut host = CompositionHost::default();
+        let pack = stored_pack("vm/ui.qvm", b"ui-bytes");
+        host.mount_pack_bytes("baseoa/pak0.pk3", &pack);
+        host.restart_packs(7);
+        let snapshot = host.pack_snapshot(host.mounts.feed());
+        let mut snapshot = snapshot;
+        assert_eq!(
+            snapshot.read_named("vm/ui.qvm").as_deref(),
+            Some(&b"ui-bytes"[..])
+        );
+        assert!(Rc::ptr_eq(
+            &host.pack_files["baseoa/pak0.pk3"],
+            &snapshot.pack_files["baseoa/pak0.pk3"]
+        ));
+        // Host, its pack_bytes entry, the snapshot's two.
+        assert_eq!(Rc::strong_count(&host.pack_files["baseoa/pak0.pk3"]), 4);
+    }
+
+    #[test]
     fn pack_listing_finds_shader_scripts() {
         let mut host = CompositionHost::default();
         let pack = stored_pack("scripts/test.shader", b"white { }");
@@ -4722,8 +4783,7 @@ mod tests {
         // across server generations.
         let mut host = CompositionHost::default();
         let pack = stored_pack("vm/cgame.qvm", b"guest-bytes");
-        host.files
-            .insert(String::from("baseoa/pak0.pk3"), pack.clone());
+        host.mount_pack_bytes("baseoa/pak0.pk3", &pack);
         host.restart_packs(111);
         assert!(host.read_named("vm/cgame.qvm").is_some());
         let first = host.mounts.proof();
