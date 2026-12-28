@@ -780,7 +780,7 @@ def check_product_cbot_absent(repo: Repo, wasm: Path):
 
 HARNESS_MARKERS = (b"HARNESS_MATCH_DONE", b"HARNESS_TRANSCRIPT_DONE",
                    b"HARNESS_SCENE", b"harness_vclock", b"harness_net",
-                   b"harness_seed")
+                   b"harness_seed", b"idt3_probe")
 
 
 def check_product_harness_absent(repo: Repo, wasm: Path):

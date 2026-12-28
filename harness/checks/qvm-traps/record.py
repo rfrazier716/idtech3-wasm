@@ -54,9 +54,39 @@ RENDER_CMDS = [
 ]
 
 
+# ui scenario input: real key presses on the game canvas,
+# each followed by the frames to run before the next.
+# Down, Down, Enter opens a submenu; Down, Escape backs out;
+# Up, Enter opens a second submenu; Escape backs out.
+UI_KEYS = [
+    ("ArrowDown", 3), ("ArrowDown", 3), ("Enter", 5),
+    ("ArrowDown", 3), ("Escape", 5), ("ArrowUp", 3),
+    ("Enter", 5), ("Escape", 5),
+]
+# Each press is a keydown and a keyup, each one UI_KEY_EVENT.
+UI_KEY_EVENTS = 2 * len(UI_KEYS)
+
+
+def drive_ui(page) -> None:
+    """Menu session with real browser input under manual
+    stepping: wait for the menu, settle five frames, press
+    the keys, then flush the transcript and step until it is
+    written."""
+    page.step_until(lambda p, _c: p["menu"], limit=600)
+    page.step(5)
+    for key, frames in UI_KEYS:
+        page.press(key)
+        page.step(frames)
+    page.exec("harness_transcript_flush")
+    page.step_until(
+        lambda _p, c: any("HARNESS_TRANSCRIPT_DONE " in l for l in c),
+        limit=60)
+
+
 def scenario_cmds(scenario: str, seed: int, debug: bool,
-                  fault_trap: int = -1) -> tuple[str, list[str]]:
-    """Return (memfs_path, engine_cmds) for the given scenario."""
+                  fault_trap: int = -1):
+    """Return (memfs_path, engine_cmds, drive) for the given
+    scenario; drive is None for console-scripted scenarios."""
     base = list(RENDER_CMDS) + [
         "+set fixedtime 50",
         f"+set harness_seed {seed}",
@@ -68,32 +98,11 @@ def scenario_cmds(scenario: str, seed: int, debug: bool,
 
     if scenario == "ui":
         memfs = "/transcript-ui.jsonl"
-        script = "; ".join([
-            "wait 5",
-            "harness_key 133",  # K_DOWNARROW
-            "wait 3",
-            "harness_key 133",  # K_DOWNARROW
-            "wait 3",
-            "harness_key 13",   # K_ENTER (open submenu)
-            "wait 5",
-            "harness_key 133",  # K_DOWNARROW
-            "wait 3",
-            "harness_key 27",   # K_ESCAPE (back)
-            "wait 5",
-            "harness_key 132",  # K_UPARROW
-            "wait 3",
-            "harness_key 13",   # K_ENTER (second submenu)
-            "wait 5",
-            "harness_key 27",   # K_ESCAPE
-            "wait 5",
-            "harness_transcript_flush",
-        ])
         cmds = base + [
             "+set harness_transcript ui",
             f"+set harness_transcript_out {memfs}",
-            f"+{script}",
         ]
-        return memfs, cmds
+        return memfs, cmds, drive_ui
 
     if scenario == "cgame":
         memfs = "/transcript-cgame.jsonl"
@@ -103,7 +112,7 @@ def scenario_cmds(scenario: str, seed: int, debug: bool,
             f"+set harness_transcript_out {memfs}",
             "+demo demo088-test1; wait 35; harness_transcript_flush",
         ]
-        return memfs, cmds
+        return memfs, cmds, None
 
     if scenario == "game":
         memfs = "/transcript-game.jsonl"
@@ -130,7 +139,7 @@ def scenario_cmds(scenario: str, seed: int, debug: bool,
             "+set sv_maxclients 8",
             f"+{script}",
         ]
-        return memfs, cmds
+        return memfs, cmds, None
 
     raise ValueError(f"unknown scenario: {scenario}")
 
@@ -138,7 +147,7 @@ def scenario_cmds(scenario: str, seed: int, debug: bool,
 def record_one(scenario: str, dist: Path, seed: int, debug: bool,
                timeout: int, full: bool = False,
                fault_trap: int = -1) -> tuple[bytes, list[str], dict]:
-    memfs_path, cmds = scenario_cmds(scenario, seed, debug, fault_trap)
+    memfs_path, cmds, drive = scenario_cmds(scenario, seed, debug, fault_trap)
     args = SimpleNamespace(browser="firefox", full=full, timeout=timeout)
     memfs_out: dict[str, bytes] = {memfs_path: b""}
 
@@ -146,7 +155,8 @@ def record_one(scenario: str, dist: Path, seed: int, debug: bool,
         return any("HARNESS_TRANSCRIPT_DONE " in l for l in console)
 
     console, _shots = smoke.run_engine(
-        args, cmds, dist, stop_when=stop_when, memfs_out=memfs_out
+        args, cmds, dist, stop_when=stop_when, memfs_out=memfs_out,
+        drive=drive,
     )
     raw = memfs_out.get(memfs_path, b"")
     done_lines = [l for l in console if "HARNESS_TRANSCRIPT_DONE " in l]
@@ -367,6 +377,16 @@ def main() -> int:
                         if req not in exp_names:
                             print(f"  ERROR: ui scenario missed export {req}")
                             all_ok = False
+                    # Every real key transition reaches the UI
+                    # guest: a dropped press is a failure.
+                    keys = sum(c for _, n, c in info["exports_seen"]
+                               if n == "UI_KEY_EVENT")
+                    if keys != UI_KEY_EVENTS:
+                        print(f"  ERROR: ui scenario saw {keys} "
+                              f"UI_KEY_EVENT calls, expected "
+                              f"{UI_KEY_EVENTS} (one per key "
+                              f"down and up)")
+                        all_ok = False
                 if sc == "cgame":
                     exp_names = {n for _, n, _ in info["exports_seen"]}
                     for req in ("CG_INIT", "CG_DRAW_ACTIVE_FRAME"):

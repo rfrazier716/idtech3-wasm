@@ -27,12 +27,26 @@ const canvas = document.getElementById("game");
 // not evicted under quota pressure; denial is a capability
 // fact the composition surfaces, not a boot failure.
 navigator.storage?.persist?.().catch(() => {});
-const browserHost = attachBrowserHost(canvas, {});
+const params = new URLSearchParams(location.search);
+// Manual stepping (?step=manual): the page steps on its own
+// only until the boot gate releases and the first booted
+// step runs; after that a frame runs only when the driver
+// calls __rawHost.step(n). Each manual frame advances a
+// synthetic clock by ?step_ms= (default 16), and input is
+// stamped with that clock, so a run is the same whatever
+// the machine speed, and DOM input the driver dispatches
+// between steps lands in exactly the next frame.
+const manual = params.get("step") === "manual";
+const stepMs = Number(params.get("step_ms") ?? 16) || 16;
+let clockMs = 0;
+let booted = false;
+let bootWaiters = [];
+const browserHost = attachBrowserHost(canvas, manual
+  ? { now: () => clockMs, eventTime: () => clockMs } : {});
 const host = await loadHost("./host_web.wasm");
 host.setGlImports(browserHost.glImports(host.memory));
 canvas.focus();
 
-const params = new URLSearchParams(location.search);
 // Harness gate (?harness=1, set by harness/smoke.py): the
 // first step issues the pack fetches, then stepping holds
 // until every fetch issued before the gate releases has
@@ -41,7 +55,10 @@ const params = new URLSearchParams(location.search);
 // one step, so an overlay pack injected by the harness is
 // in place before boot exactly as MEMFS injection was.
 // Without the parameter the product path steps every frame.
-const harnessGate = params.get("harness") === "1";
+// Manual stepping implies the gate: the driver's first
+// step must find the packs mounted and the UI loaded.
+const harnessGate = params.get("harness") === "1" ||
+  params.get("step") === "manual";
 
 let frames = 0;
 let lastLog = "";
@@ -94,7 +111,30 @@ window.__rawHost = { host, browserHost, logs,
       Object.entries(fileBytes).map(([k, v]) => [k, bytesToB64(concatChunks(v))]));
   },
   frames: () => frames,
-  exec: (line) => host.queueCommand(line) };
+  exec: (line) => host.queueCommand(line),
+  probe: () => pageProbe(),
+  manual,
+  // Resolves once the page has booted (manual mode stops
+  // its own loop there).
+  booted: () => booted ? Promise.resolve(frames)
+    : new Promise((resolve) => bootWaiters.push(resolve)),
+  // Run n frames on the synthetic clock; returns the probe.
+  async step(n = 1) {
+    if (!manual) throw new Error("step() needs ?step=manual");
+    if (!booted) throw new Error("step() before boot; await booted()");
+    for (let i = 0; i < n; i++) {
+      clockMs = (frames + 1) * stepMs;
+      await runFrame(clockMs);
+    }
+    return pageProbe();
+  } };
+// The module probe plus the page facts only the page sees:
+// pointer lock and the canvas size the cursor maps onto.
+function pageProbe() {
+  return { ...host.probe(),
+    pointer_locked: document.pointerLockElement === canvas,
+    canvas: [canvas.width, canvas.height] };
+}
 // Config/command at raw entry: ?exec=set+timedemo+1;demo+demo088-test1
 const exec = params.get("exec");
 if (exec) host.queueCommand(exec);
@@ -127,13 +167,14 @@ function mergeHeld(input) {
   heldInput.storageProgress = [...progress.values()];
 }
 
-async function frame(now) {
+// One frame: drain input, settle a composed step, run its
+// requests. Returns false while the boot gate holds.
+async function runFrame(now) {
   mergeHeld(browserHost.drainFrame(Math.floor(now)));
   if (!gateReleased && stepped && pendingFetches.size > 0) {
     const settled = new Set(heldInput.storage.map((c) => c.id));
     if ([...pendingFetches].some((id) => !settled.has(id))) {
-      requestAnimationFrame(frame);
-      return;
+      return false;
     }
     gateReleased = true;
     pendingFetches.clear();
@@ -171,6 +212,26 @@ async function frame(now) {
   if (frames % 30 === 0) {
     status.textContent =
       `raw host frame ${frames} presents ${browserHost.presentCount()} ${lastLog}`;
+  }
+  return true;
+}
+
+async function frame(now) {
+  // Manual mode: boot frames run on the synthetic clock too
+  // (frame k at k * step_ms; a frame the gate holds does not
+  // count), so nothing in a run depends on wall time.
+  clockMs = manual ? (frames + 1) * stepMs : Math.floor(now);
+  const ran = await runFrame(clockMs);
+  // Booted: the gate has released and the step after it
+  // (packs mounted, UI loaded, startup commands run) is done.
+  if (ran && gateReleased && !booted && frames >= 2) {
+    booted = true;
+    for (const resolve of bootWaiters) resolve(frames);
+    bootWaiters = [];
+    if (manual) {
+      status.textContent = `raw host manual stepping at frame ${frames}`;
+      return;
+    }
   }
   requestAnimationFrame(frame);
 }
