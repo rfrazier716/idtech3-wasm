@@ -48,8 +48,17 @@ case "${IDT3_SDK_APP:-}" in
         features="$features --lib --no-default-features"
         echo "IDT3_SDK_APP=pushcube: native push-cube SDK app build" >&2
         ;;
+    range)
+        # Same app crate, range composition at the wasm entry;
+        # packs: baseoa/ plus range/pak0.pk3 from
+        # examples/target-range/build-assets.py.
+        package="idt3-pushcube-app"
+        artifact="pushcube_app.wasm"
+        features="$features --lib --no-default-features --features range"
+        echo "IDT3_SDK_APP=range: native target-range SDK app build" >&2
+        ;;
     *)
-        echo "IDT3_SDK_APP must be unset or pushcube (got '${IDT3_SDK_APP}')" >&2
+        echo "IDT3_SDK_APP must be unset, pushcube, or range (got '${IDT3_SDK_APP}')" >&2
         exit 1
         ;;
 esac

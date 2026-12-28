@@ -43,6 +43,8 @@ extern crate alloc;
 
 mod banfile;
 mod bans;
+#[cfg(test)]
+mod body_tests;
 mod bulletin;
 mod challenges;
 mod clip;
@@ -97,7 +99,10 @@ pub use challenges::{
     Admission, BOOK, Challenges, Issued, PER_ADDRESS, Peer, PingLimits, Ticket, kind as peer_kind,
 };
 
-pub use clip::{ClipError, MAX_ENTITIES, NO_ENTITY, Scene, Shape, Solid, Tally, WORLD_ENTITY};
+pub use clip::{
+    BoxTrace, ClipError, MAX_ENTITIES, NO_ENTITY, Scene, Shape, Solid, Tally, WORLD_ENTITY,
+    hit_order, settle_hits,
+};
 
 pub use flood::{Asker, AskerFamily, Bucket, FLOOD_BUCKETS, FloodBook};
 
@@ -107,7 +112,8 @@ pub use intake::{
 };
 
 pub use link::{
-    Body, Home, KEPT_CLUSTERS, MAX_LEAVES, Placement, SOLID_BMODEL, home, place, settle,
+    Body, BodyCopy, Home, KEPT_CLUSTERS, LinkedBody, LinkedBox, MAX_LEAVES, Placement,
+    SOLID_BMODEL, box_axes, copy_body, home, place, settle, widen,
 };
 
 pub use listing::{

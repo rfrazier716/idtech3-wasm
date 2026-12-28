@@ -1423,6 +1423,8 @@ fn sdk_trace(trace: &Trace) -> sdk_types::Trace {
         entity: trace.entity_num,
         all_solid: trace.all_solid,
         start_solid: trace.start_solid,
+        // Client-side collision: clients never see hit boxes.
+        hit_box: None,
     }
 }
 

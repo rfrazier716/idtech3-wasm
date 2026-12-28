@@ -28,10 +28,11 @@
 //! borrow the queries need.
 
 use collision::{Rules, Scratch, Space, Sweep, Trace, Vec3};
+use game_api::sdk_types::{HitList, TraceQuery};
 use game_api::{SharedEntity, WorldEntities};
 
-use crate::clip::{ClipError, Scene, Shape, Solid, Tally};
-use crate::link::{Body, home, place};
+use crate::clip::{BoxTrace, ClipError, Scene, Shape, Solid, Tally};
+use crate::link::{Body, BodyCopy, copy_body, home, place, widen};
 use crate::sectors::{Bounds, Found};
 use crate::server::Server;
 use crate::vantage::{Blind, Doors, Glance, glance};
@@ -524,6 +525,10 @@ pub struct LinkReport {
     /// (sv_world.c:458).
     pub linked: bool,
     pub crowded: u32,
+    /// Hit boxes the link skipped or dropped, for the host's
+    /// log (`link::copy_body`). Zero for an entity without a
+    /// body.
+    pub boxes: BodyCopy,
 }
 
 impl Server {
@@ -531,13 +536,17 @@ impl Server {
     /// rebuild the sectors for the world model's bounds. Guest
     /// `r.linked` flags and per-entity areas/clusters are not
     /// touched; C clears only the sector index, and spawn (M3.10)
-    /// owns the rest of the reset.
+    /// owns the rest of the reset. Every linked body is cleared
+    /// (buffers kept): a map load never carries hit boxes over.
     pub fn clear_world(&mut self, space: &Space) -> Result<(), WorldError> {
         let world = space.bounds_of(0).map_err(|_| WorldError::NoWorldModel)?;
         self.sectors.reset(Bounds {
             mins: world.mins.0,
             maxs: world.maxs.0,
         });
+        for data in &mut self.entities {
+            data.body.clear();
+        }
         Ok(())
     }
 
@@ -547,6 +556,17 @@ impl Server {
     /// clusters back, and file it in the sectors. An entity
     /// outside the world is left unfiled with its areas and
     /// clusters recorded (see [`LinkReport::linked`]).
+    ///
+    /// Bodies: the engine record (`EntityData::body`) is
+    /// replaced whole. When `world.body(number)` has boxes and
+    /// the entity is not a brush entity, they are copied in,
+    /// placed at `currentOrigin` (`link::copy_body`), and the
+    /// abs box grows to hold them (`link::widen`) before the
+    /// entity is homed and filed, so area queries, trace
+    /// candidates, and snapshot visibility all see the union.
+    /// Otherwise the record is cleared and every answer is the
+    /// stock one, bit for bit. `s.solid` always encodes the
+    /// hull alone.
     pub fn link_entity(
         &mut self,
         world: &mut dyn WorldEntities,
@@ -569,7 +589,20 @@ impl Server {
         }
         self.entities[number].linked = false;
 
-        let placement = place(&body_of(&world.entity(number)));
+        let entity = world.entity(number);
+        let mut placement = place(&body_of(&entity));
+        let record = &mut self.entities[number].body;
+        let boxes = match world.body(number) {
+            Some(body) if !entity.bmodel && !body.is_hull_only() => {
+                let copied = copy_body(body, entity.origin, record);
+                widen(&mut placement, record);
+                copied
+            }
+            _ => {
+                record.clear();
+                BodyCopy::default()
+            }
+        };
         let home = home(space, &placement);
 
         world.set_solid(number, placement.solid);
@@ -589,6 +622,7 @@ impl Server {
             return LinkReport {
                 linked: false,
                 crowded: 0,
+                boxes,
             };
         }
 
@@ -607,12 +641,14 @@ impl Server {
         LinkReport {
             linked: filed_as.is_some(),
             crowded: home.crowded,
+            boxes,
         }
     }
 
     /// `SV_UnlinkEntity` (sv_world.c:231): `r.linked` cleared
     /// whether or not the entity was filed, then unfiled. Areas
-    /// and clusters are left as linking recorded them.
+    /// and clusters are left as linking recorded them; the
+    /// linked body is cleared.
     pub fn unlink_entity(&mut self, world: &mut dyn WorldEntities, number: usize) {
         world.set_linked(number, false);
         if let Ok(filed_as) = u16::try_from(number) {
@@ -620,6 +656,7 @@ impl Server {
         }
         if let Some(data) = self.entities.get_mut(number) {
             data.linked = false;
+            data.body.clear();
         }
     }
 
@@ -649,6 +686,9 @@ impl Server {
     /// `pass` is a guest entity number as the game passes it
     /// (`ENTITYNUM_NONE` for none); `found` is the caller's area
     /// scratch, so nested probes cannot clobber each other.
+    ///
+    /// The nearest hit of [`Server::trace_with_box`], without the
+    /// box reference: the QVM path, where no entity has boxes.
     pub fn trace(
         &self,
         world: &dyn WorldEntities,
@@ -657,6 +697,25 @@ impl Server {
         pass: i32,
         found: &mut Found,
     ) -> Result<Probe<Trace>, WorldError> {
+        let probe = self.trace_with_box(world, collision, sweep, pass, found)?;
+        Ok(Probe {
+            value: probe.value.trace,
+            tally: probe.tally,
+        })
+    }
+
+    /// [`Server::trace`] with the hit box it stopped on, if any
+    /// (`clip::Scene::trace_with_box`). Entities with linked
+    /// boxes follow the body rules; the rest are the stock
+    /// answer bit for bit.
+    pub fn trace_with_box(
+        &self,
+        world: &dyn WorldEntities,
+        collision: &mut Collision<'_>,
+        sweep: Sweep,
+        pass: i32,
+        found: &mut Found,
+    ) -> Result<Probe<BoxTrace>, WorldError> {
         let solid = |n: i32| solid_of(&world.entity(usize::try_from(n).unwrap_or(usize::MAX)));
         let reach = |n: u16| reach_of(&world.entity(usize::from(n)));
         let mut scene = Scene {
@@ -665,20 +724,52 @@ impl Server {
             rules: collision.rules,
             solid: &solid,
             reach: &reach,
+            records: &self.entities,
             trig: collision.trig,
             tally: Tally::default(),
         };
-        let value = scene.trace(&self.sectors, found, sweep, pass)?;
+        let value = scene.trace_with_box(&self.sectors, found, sweep, pass)?;
         Ok(Probe {
             value,
             tally: scene.tally,
         })
     }
 
+    /// Every shape a swept box crosses, sorted, into `out`
+    /// (`clip::Scene::trace_hits`; the list contract is
+    /// `sdk_types::HitList`'s). `out` is cleared first and its
+    /// buffer reused; with `found` and `out` grown, the call
+    /// allocates nothing.
+    pub fn trace_hits(
+        &self,
+        world: &dyn WorldEntities,
+        collision: &mut Collision<'_>,
+        query: &TraceQuery,
+        found: &mut Found,
+        out: &mut HitList,
+    ) -> Result<Tally, WorldError> {
+        let solid = |n: i32| solid_of(&world.entity(usize::try_from(n).unwrap_or(usize::MAX)));
+        let reach = |n: u16| reach_of(&world.entity(usize::from(n)));
+        let mut scene = Scene {
+            space: collision.space,
+            scratch: collision.scratch,
+            rules: collision.rules,
+            solid: &solid,
+            reach: &reach,
+            records: &self.entities,
+            trig: collision.trig,
+            tally: Tally::default(),
+        };
+        scene.trace_hits(&self.sectors, found, query, out)?;
+        Ok(scene.tally)
+    }
+
     /// `SV_ClipToEntity` (sv_world.c:879): sweep against entity
     /// `number` alone, whatever its link state
     /// (`clip::Scene::contact`). An entity whose contents the
-    /// sweep's mask excludes is not looked at.
+    /// sweep's mask excludes is not looked at. Hull only: hit
+    /// boxes are never tested here (trigger touches and entity
+    /// contact are movement questions).
     pub fn clip_to_entity(
         &self,
         world: &dyn WorldEntities,
@@ -694,6 +785,7 @@ impl Server {
             rules: collision.rules,
             solid: &solid,
             reach: &reach,
+            records: &[],
             trig: collision.trig,
             tally: Tally::default(),
         };
@@ -706,7 +798,8 @@ impl Server {
 
     /// `SV_PointContents` (sv_world.c:905): the world's contents
     /// at `point`, joined with those of every entity filed there
-    /// except `pass` (`clip::Scene::contents`).
+    /// except `pass` (`clip::Scene::contents`). Hulls only: hit
+    /// boxes have no contents here.
     pub fn point_contents(
         &self,
         world: &dyn WorldEntities,
@@ -723,6 +816,7 @@ impl Server {
             rules: collision.rules,
             solid: &solid,
             reach: &reach,
+            records: &[],
             trig: collision.trig,
             tally: Tally::default(),
         };
@@ -1026,7 +1120,8 @@ pub(crate) mod tests {
             report,
             LinkReport {
                 linked: true,
-                crowded: 0
+                crowded: 0,
+                boxes: BodyCopy::default(),
             }
         );
         let report = server.link_entity(&mut guest(&mut memory), &space, 1);
@@ -1108,7 +1203,8 @@ pub(crate) mod tests {
             report,
             LinkReport {
                 linked: false,
-                crowded: 0
+                crowded: 0,
+                boxes: BodyCopy::default(),
             }
         );
         assert_eq!(filed(&server), 0);

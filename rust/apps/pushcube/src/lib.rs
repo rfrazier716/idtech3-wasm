@@ -52,6 +52,42 @@ pub fn template_module_spec() -> SdkModuleSpec {
     )
 }
 
+/// The target range (S3 of #116): range game and cgame, with
+/// the push-cube UI for the menu. The hull/hitbox split proven
+/// in a playable game.
+pub fn range_module_spec() -> SdkModuleSpec {
+    SdkModuleSpec::new(range_game::module, range_cgame::module, pushcube_ui::module)
+}
+
+/// Composition for the range: a mod over the OpenArena assets
+/// (charset, crosshair, the `white` shader) with the
+/// asset-only `range/pak0.pk3` overlay carrying the map
+/// (`examples/target-range/build-assets.py`).
+pub fn range_composition_config() -> CompositionConfig {
+    let mut packs: Vec<String> = engine::BASEOA_PAKS
+        .iter()
+        .map(|pak| String::from(*pak))
+        .collect();
+    packs.push(String::from("range/pak0.pk3"));
+    CompositionConfig {
+        assets: AssetConfig {
+            fs_game: String::from("range"),
+            packs,
+        },
+        modules: Some(range_module_spec()),
+    }
+}
+
+/// The composition the wasm entry instantiates: push-cube, or
+/// the range under the `range` feature.
+pub fn entry_config() -> CompositionConfig {
+    if cfg!(feature = "range") {
+        range_composition_config()
+    } else {
+        composition_config()
+    }
+}
+
 /// All three slots legacy QVM, the OpenArena shape. Behind
 /// the `legacy-qvm` feature so a pure SDK build does not
 /// name the adapter constructors.
@@ -102,5 +138,5 @@ pub fn composition_config() -> CompositionConfig {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn idt3_create() -> *mut host_web::wasm::HostState {
-    host_web::wasm::create_with_config(composition_config())
+    host_web::wasm::create_with_config(entry_config())
 }

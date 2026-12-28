@@ -35,8 +35,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 pub use sdk_types::{
-    CvarValue, EntityNum, EntityState, HostStep, ModelHandle, ModuleFault, PlayerState, Seat,
-    ShaderHandle, SoundHandle, Trace, UserCmd, Vec3,
+    Body, BoxRef, CONTENTS_HITBOX, CvarValue, EntityNum, EntityState, Hit, HitBox, HitList,
+    HostStep, MAX_HIT_BOXES, ModelHandle, ModuleFault, PartId, PlayerState, Quat, Seat,
+    ShaderHandle, SoundHandle, Trace, TraceQuery, UserCmd, Vec3,
 };
 
 /// The shared half of one entity: the state clients predict
@@ -150,6 +151,16 @@ pub trait WorldEntities {
     fn player_count(&self) -> usize;
     fn player_state(&self, seat: usize) -> PlayerState;
     fn write_player_ping(&mut self, seat: usize, ping: i32);
+    /// The game's current body for entity `number`, which
+    /// `link_entity` copies into the engine record. `None`
+    /// means hull only, and so does a body with no boxes. The
+    /// engine reads it only while linking, never while
+    /// tracing. The QVM adapter keeps this default: guests
+    /// have no hit boxes.
+    fn body(&self, number: usize) -> Option<&Body> {
+        let _ = number;
+        None
+    }
 }
 
 /// The native world's storage: dense vectors indexed by
@@ -157,9 +168,19 @@ pub trait WorldEntities {
 /// Capacity is a runtime value; the stock protocol and stock
 /// guests stay at the default entity capacity unless more is
 /// negotiated.
+///
+/// `bodies` runs beside `entities`, same index. It is the
+/// game's copy: edit it freely, then link the entity to make
+/// the engine see it. Entity numbers are reused, so free and
+/// respawn go through [`NativeWorld::reset_entity`], which
+/// clears entity and body together and keeps an old body from
+/// being linked again under the new occupant.
 #[derive(Clone, Debug, Default)]
 pub struct NativeWorld {
     pub entities: Vec<SharedEntity>,
+    /// Same index as `entities`. A number past its end reads
+    /// as hull only.
+    pub bodies: Vec<Body>,
     pub players: Vec<PlayerState>,
 }
 
@@ -167,7 +188,22 @@ impl NativeWorld {
     pub fn new(entities: usize, players: usize) -> Self {
         Self {
             entities: alloc::vec![SharedEntity::default(); entities],
+            bodies: alloc::vec![Body::default(); entities],
             players: alloc::vec![[sdk_types::Word::default(); 117]; players],
+        }
+    }
+
+    /// Entity `number` back to a default entity with no body,
+    /// keeping the body's box buffer. A number outside the
+    /// world is ignored. This is game storage only: the engine
+    /// record changes at the next link or unlink, so unlink a
+    /// linked entity through the host before resetting it.
+    pub fn reset_entity(&mut self, number: usize) {
+        if let Some(entity) = self.entities.get_mut(number) {
+            *entity = SharedEntity::default();
+        }
+        if let Some(body) = self.bodies.get_mut(number) {
+            body.clear();
         }
     }
 }
@@ -251,6 +287,10 @@ impl WorldEntities for NativeWorld {
             .get(seat)
             .copied()
             .unwrap_or([sdk_types::Word::default(); 117])
+    }
+
+    fn body(&self, number: usize) -> Option<&Body> {
+        self.bodies.get(number).filter(|body| !body.is_hull_only())
     }
 
     fn write_player_ping(&mut self, seat: usize, ping: i32) {
@@ -420,6 +460,13 @@ pub trait GameHost: LegacyBotlib {
         pass_entity: i32,
         content_mask: i32,
     ) -> Trace;
+    /// Every shape a swept box crosses, sorted, into `out`
+    /// (cleared first, buffer reused). The shape rules are
+    /// `trace`'s, the list rules are [`HitList`]'s. Reads hit
+    /// boxes from the engine record linking made, never from
+    /// `world`'s bodies.
+    fn trace_hits(&mut self, world: &dyn WorldEntities, query: &TraceQuery, out: &mut HitList);
+    /// Hulls only: hit boxes have no contents here.
     fn point_contents(&mut self, world: &dyn WorldEntities, point: Vec3, pass_entity: i32) -> i32;
     fn in_pvs(&mut self, eye: Vec3, target: Vec3) -> bool;
     fn set_brush_model(&mut self, world: &mut dyn WorldEntities, number: usize, name: &str);
@@ -629,5 +676,82 @@ mod tests {
         world.write_player_ping(99, 7);
         assert_eq!(world.entity(0), SharedEntity::default());
         assert_eq!(world.player_state(99)[113].as_i32(), 0);
+        assert!(world.body(99).is_none());
+        world.reset_entity(99);
+    }
+
+    fn one_box() -> HitBox {
+        HitBox {
+            center: [0.0, 0.0, 16.0],
+            rotation: Quat::IDENTITY,
+            half: [4.0; 3],
+            contents: CONTENTS_HITBOX,
+            part: PartId(1),
+        }
+    }
+
+    #[test]
+    fn native_world_bodies_sit_beside_entities_and_empty_reads_as_hull() {
+        let mut world = NativeWorld::new(3, 0);
+        assert_eq!(world.bodies.len(), 3);
+        assert!(world.body(1).is_none(), "a default body is hull only");
+        world.bodies[1].hull_contents = 0x10000;
+        assert!(world.body(1).is_none(), "no boxes is hull only");
+        world.bodies[1].boxes.push(one_box());
+        assert_eq!(world.body(1).map(|b| b.boxes.len()), Some(1));
+        assert!(world.body(2).is_none());
+    }
+
+    #[test]
+    fn reset_entity_clears_entity_and_body_together() {
+        let mut world = NativeWorld::new(2, 0);
+        world.entities[1].contents = 0x2000000;
+        world.entities[1].linked = true;
+        world.bodies[1].hull_contents = 0x10000;
+        world.bodies[1].boxes.extend([one_box(); 5]);
+        let capacity = world.bodies[1].boxes.capacity();
+        world.reset_entity(1);
+        assert_eq!(world.entity(1), SharedEntity::default());
+        assert!(world.body(1).is_none());
+        assert_eq!(
+            world.bodies[1],
+            Body {
+                hull_contents: 0,
+                boxes: Vec::new(),
+            }
+        );
+        assert_eq!(world.bodies[1].boxes.capacity(), capacity);
+    }
+
+    #[test]
+    fn the_default_world_view_reports_no_bodies() {
+        // What the QVM adapter's view inherits.
+        struct Bare;
+        impl WorldEntities for Bare {
+            fn count(&self) -> usize {
+                1
+            }
+            fn entity(&self, _: usize) -> SharedEntity {
+                SharedEntity::default()
+            }
+            fn set_linked(&mut self, _: usize, _: bool) {}
+            fn bump_linkcount(&mut self, _: usize) {}
+            fn set_solid(&mut self, _: usize, _: i32) {}
+            fn set_abs_box(&mut self, _: usize, _: Vec3, _: Vec3) {}
+            fn set_number(&mut self, _: usize, _: i32) {}
+            fn set_bounds(&mut self, _: usize, _: Vec3, _: Vec3) {}
+            fn set_contents(&mut self, _: usize, _: i32) {}
+            fn set_bmodel(&mut self, _: usize, _: bool) {}
+            fn set_sv_flags(&mut self, _: usize, _: i32) {}
+            fn set_modelindex(&mut self, _: usize, _: i32) {}
+            fn player_count(&self) -> usize {
+                0
+            }
+            fn player_state(&self, _: usize) -> PlayerState {
+                [sdk_types::Word::default(); 117]
+            }
+            fn write_player_ping(&mut self, _: usize, _: i32) {}
+        }
+        assert!(Bare.body(0).is_none());
     }
 }

@@ -128,6 +128,7 @@ version = "0.0.0"
 dependencies = [
  "idt3-abi",
  "idt3-cgame-api",
+ "idt3-collision",
  "idt3-engine",
  "idt3-game-api",
  "idt3-host-web",
@@ -137,7 +138,11 @@ dependencies = [
  "idt3-pushcube-game",
  "idt3-pushcube-shared",
  "idt3-pushcube-ui",
+ "idt3-range-cgame",
+ "idt3-range-game",
+ "idt3-range-shared",
  "idt3-sdk-types",
+ "idt3-server",
  "idt3-template-game",
  "idt3-ui-api",
 ]
@@ -175,6 +180,31 @@ name = "idt3-qvm"
 version = "0.0.0"
 dependencies = [
  "idt3-abi",
+]
+
+[[package]]
+name = "idt3-range-cgame"
+version = "0.0.0"
+dependencies = [
+ "idt3-cgame-api",
+ "idt3-range-shared",
+]
+
+[[package]]
+name = "idt3-range-game"
+version = "0.0.0"
+dependencies = [
+ "idt3-game-api",
+ "idt3-movement",
+ "idt3-range-shared",
+]
+
+[[package]]
+name = "idt3-range-shared"
+version = "0.0.0"
+dependencies = [
+ "idt3-math",
+ "idt3-sdk-types",
 ]
 
 [[package]]

@@ -214,9 +214,30 @@ module = "game"
 # entry lives here and nowhere else in the app. The
 # library denies unsafe_code and allows it at that site
 # only; the game crates keep forbid.
+# Target range (S3 of #116): the hull/hitbox split proven in a
+# playable SDK game. Shared holds the dummy box derivation both
+# sides run; it names the non-API Tier 0 crates only.
+[crate.range-shared]
+path = "rust/range-shared"
+deps = ["math", "sdk-types"]
+tier = 1
+module = "shared"
+
+[crate.range-game]
+path = "rust/range-game"
+deps = ["game-api", "movement", "range-shared"]
+tier = 1
+module = "game"
+
+[crate.range-cgame]
+path = "rust/range-cgame"
+deps = ["cgame-api", "range-shared"]
+tier = 1
+module = "cgame"
+
 [crate.pushcube-app]
 path = "rust/apps/pushcube"
-deps = ["engine", "host-web", "pushcube-game", "pushcube-cgame", "pushcube-ui", "template-game", "game-api", "cgame-api", "ui-api", "sdk-types", "abi", "netcode", "movement", "pushcube-shared"]
+deps = ["engine", "host-web", "pushcube-game", "pushcube-cgame", "pushcube-ui", "template-game", "range-game", "range-cgame", "range-shared", "game-api", "cgame-api", "ui-api", "sdk-types", "abi", "netcode", "movement", "pushcube-shared", "server", "collision"]
 tier = 3
 std = true
 unsafe = true

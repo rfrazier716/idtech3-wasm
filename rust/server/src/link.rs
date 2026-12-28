@@ -4,7 +4,16 @@
 //!
 //! The game owns the entity; this only answers from its fields, and the
 //! caller writes the answers back.
-use collision::{Space, Vec3, square_root};
+//!
+//! Hit boxes are the one thing linking keeps: [`copy_body`] copies the
+//! game's [`Body`](game_api::sdk_types::Body) into a [`LinkedBody`], the engine's record for
+//! that entity number, placed in the world. Traces read boxes only from that
+//! record. The hull keeps the stock answers: `s.solid` encodes the hull
+//! alone, and [`widen`] grows the abs box to hold the boxes.
+use alloc::vec::Vec;
+
+use collision::{OrientedBox, Space, Vec3, square_root};
+use game_api::sdk_types::{BoxRef, Quat};
 
 /// How many leaves one entity's box may name (`MAX_TOTAL_ENT_LEAFS`).
 pub const MAX_LEAVES: usize = 128;
@@ -116,6 +125,190 @@ pub fn place(body: &Body) -> Placement {
         solid,
         absmin,
         absmax,
+    }
+}
+
+/// One hit box as linked: placed in the world and ready for the oriented box
+/// kernel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LinkedBox {
+    /// `center` is the game's center plus the entity's `currentOrigin` at
+    /// link, added once; `axes` come from the normalized quaternion
+    /// ([`box_axes`]); `half` is the game's. Meets every kernel
+    /// precondition: finite, orthonormal axes, positive half extents.
+    pub shape: OrientedBox,
+    /// `shape.bounds()`, kept so linking and candidate tests do not
+    /// recompute it.
+    pub bounds: collision::Bounds,
+    /// What the box is made of, tested against a trace mask.
+    pub contents: i32,
+    /// The game's part id, and the box's index in the game's
+    /// `Body::boxes` (not in this record: skipped boxes do not shift it).
+    pub reference: BoxRef,
+}
+
+/// The engine's record of an entity's body (`EntityData::body`), replaced
+/// whole by every link.
+///
+/// Empty means hull only: the entity takes the stock path everywhere. The
+/// buffer only grows, so relinking every frame allocates nothing once it
+/// has held the largest body.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LinkedBody {
+    /// The game's `hull_contents`. Meaningful only when `boxes` is not
+    /// empty.
+    pub hull_contents: i32,
+    /// Valid boxes in the game's order, at most [`MAX_HIT_BOXES`](game_api::sdk_types::MAX_HIT_BOXES).
+    pub boxes: Vec<LinkedBox>,
+}
+
+impl LinkedBody {
+    /// Back to hull only, keeping the buffer.
+    pub fn clear(&mut self) {
+        self.hull_contents = 0;
+        self.boxes.clear();
+    }
+
+    /// No linked boxes: the stock path.
+    pub fn is_empty(&self) -> bool {
+        self.boxes.is_empty()
+    }
+}
+
+/// What [`copy_body`] left out, for the host's log. The domain never
+/// prints.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BodyCopy {
+    /// Boxes within the limit skipped as invalid: a non-finite value, a
+    /// zero quaternion, or a half extent that is not positive.
+    pub invalid: u32,
+    /// Boxes past [`MAX_HIT_BOXES`](game_api::sdk_types::MAX_HIT_BOXES) in the game's list, dropped unread
+    /// whether valid or not.
+    pub dropped: u32,
+}
+
+/// Axes `[x, y, z]` of a box turned by `rotation`, each written in world
+/// coordinates: the columns of the rotation matrix of the normalized
+/// quaternion. `None` when the quaternion is zero or any component is not
+/// finite, or when normalizing leaves it unusable.
+///
+/// Deterministic: plain `f32` products in a fixed order and
+/// [`collision::square_root`], so native and wasm link the same boxes.
+pub fn box_axes(rotation: Quat) -> Option<[Vec3; 3]> {
+    let q = rotation.0;
+    if !q.iter().all(|c| c.is_finite()) {
+        return None;
+    }
+    // scale by the largest component first, so a huge or tiny quaternion
+    // neither overflows nor underflows when squared
+    let biggest = q
+        .iter()
+        .fold(0.0_f32, |m, c| if c.abs() > m { c.abs() } else { m });
+    if biggest == 0.0 {
+        return None;
+    }
+    let q = q.map(|c| c / biggest);
+    let length = square_root(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if !(length.is_finite() && length > 0.0) {
+        return None;
+    }
+    let [x, y, z, w] = q.map(|c| c / length);
+    let axes = [
+        Vec3([
+            1.0 - 2.0 * (y * y + z * z),
+            2.0 * (x * y + z * w),
+            2.0 * (x * z - y * w),
+        ]),
+        Vec3([
+            2.0 * (x * y - z * w),
+            1.0 - 2.0 * (x * x + z * z),
+            2.0 * (y * z + x * w),
+        ]),
+        Vec3([
+            2.0 * (x * z + y * w),
+            2.0 * (y * z - x * w),
+            1.0 - 2.0 * (x * x + y * y),
+        ]),
+    ];
+    axes.iter()
+        .all(|a| a.0.iter().all(|c| c.is_finite()))
+        .then_some(axes)
+}
+
+/// Replace `out` with the game's `body` placed at `origin`
+/// (`currentOrigin`): only the first [`MAX_HIT_BOXES`](game_api::sdk_types::MAX_HIT_BOXES) entries of
+/// `body.boxes` are read; each valid one becomes a [`LinkedBox`] with
+/// `reference.index` its index in `body.boxes`; invalid ones are skipped.
+/// `hull_contents` is copied. A body that leaves no valid box leaves `out`
+/// empty (hull only). Reuses `out`'s buffer; never allocates once it has
+/// grown to the body's size.
+pub fn copy_body(
+    body: &game_api::sdk_types::Body,
+    origin: [f32; 3],
+    out: &mut LinkedBody,
+) -> BodyCopy {
+    out.clear();
+    let mut report = BodyCopy::default();
+    let limit = game_api::sdk_types::MAX_HIT_BOXES;
+    report.dropped = body.boxes.len().saturating_sub(limit) as u32;
+    for (index, hit_box) in body.boxes.iter().take(limit).enumerate() {
+        let positive = |v: f32| v > 0.0 && v.is_finite();
+        let valid = hit_box.center.iter().all(|c| c.is_finite())
+            && hit_box.half.iter().all(|&h| positive(h));
+        let Some(axes) = valid.then(|| box_axes(hit_box.rotation)).flatten() else {
+            report.invalid += 1;
+            continue;
+        };
+        let shape = OrientedBox {
+            center: Vec3(core::array::from_fn(|i| origin[i] + hit_box.center[i])),
+            axes,
+            half: Vec3(hit_box.half),
+        };
+        let bounds = shape.bounds();
+        let finite = shape.center.0.iter().all(|c| c.is_finite())
+            && bounds
+                .mins
+                .0
+                .iter()
+                .chain(&bounds.maxs.0)
+                .all(|c| c.is_finite());
+        if !finite {
+            report.invalid += 1;
+            continue;
+        }
+        out.boxes.push(LinkedBox {
+            shape,
+            bounds,
+            contents: hit_box.contents,
+            reference: BoxRef {
+                part: hit_box.part,
+                index: index as u16,
+            },
+        });
+    }
+    if !out.boxes.is_empty() {
+        out.hull_contents = body.hull_contents;
+    }
+    report
+}
+
+/// Grow `placement`'s abs box to hold every linked box's bounds, one unit
+/// wider on each side, as the hull's already is: per axis,
+/// `absmin = min(absmin, box.mins - 1)` and `absmax = max(absmax,
+/// box.maxs + 1)`. `solid` is left as the hull encoded it. An empty body
+/// leaves the placement as it was, bit for bit.
+pub fn widen(placement: &mut Placement, body: &LinkedBody) {
+    for b in &body.boxes {
+        for i in 0..3 {
+            let low = b.bounds.mins.0[i] - 1.0;
+            let high = b.bounds.maxs.0[i] + 1.0;
+            if low < placement.absmin[i] {
+                placement.absmin[i] = low;
+            }
+            if high > placement.absmax[i] {
+                placement.absmax[i] = high;
+            }
+        }
     }
 }
 

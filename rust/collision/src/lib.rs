@@ -4,6 +4,7 @@
 //! or capsule can move ([`Space::sweep`]), what a point is inside of, which
 //! leaves a box touches, which areas are connected. Nothing here knows about
 //! entities. A host that moves one of the map's models passes a [`Pose`].
+//! [`OrientedBox`] traces against one free-standing box with its own axes.
 //!
 //! Results are gameplay: jumps depend on the last bit of a fraction. So the
 //! order of operations, and where an intermediate value has 64 bits, follow
@@ -18,6 +19,7 @@ mod capsule;
 mod grid;
 mod load;
 mod map;
+mod oriented;
 mod patch;
 mod polygon;
 mod space;
@@ -27,6 +29,7 @@ mod vector;
 pub use grid::GridError;
 pub use load::LoadError;
 pub use map::{BOX, CAPSULE, CONTENTS_BODY, MapPlane, TempShape};
+pub use oriented::{OrientedBox, OrientedHit};
 pub use patch::{DebugPoly, DebugSurface, Oddity, PatchError};
 pub use space::{AreaError, HandleError, IndexError, LoadReport, Space};
 pub use sweep::{
