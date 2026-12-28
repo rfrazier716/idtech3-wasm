@@ -115,6 +115,47 @@ class Pixels:
         return part
 
 
+def left_turn_degrees(before, after) -> tuple[int, float]:
+    """How far the view turned left between two pictures of a
+    standing player, and how well that angle explains them
+    (correlation, 1 is exact). A pure yaw moves every pixel by
+    a known perspective mapping, so each whole angle is tried.
+    Only the band above the weapon and HUD is compared. The
+    focal length is half the width (cg_fov 90), or two thirds
+    of the height where a wide screen keeps the vertical view."""
+    w = 200
+    h = round(w * before.height / before.width)
+    old = before.convert("L").resize((w, h)).tobytes()
+    new = after.convert("L").resize((w, h)).tobytes()
+    cx, cy = (w - 1) / 2, (h - 1) / 2
+    best = (0, -1.0)
+    for f in {w / 2, max(w / 2, h * 2 / 3)}:
+        for deg in range(0, 76):
+            sin, cos = math.sin(math.radians(deg)), math.cos(math.radians(deg))
+            columns = []
+            for x in range(w):
+                u = x - cx
+                ahead = u * sin + f * cos
+                if ahead > 0:
+                    ox = f * (u * cos - f * sin) / ahead + cx
+                    if -0.5 < ox < w - 0.5:
+                        columns.append((x, round(ox), f / ahead))
+            pairs = [(new[y * w + x], old[round((y - cy) * k + cy) * w + ox])
+                     for x, ox, k in columns
+                     for y in range(int(h * 0.15), int(h * 0.55))
+                     if -0.5 < (y - cy) * k + cy < h - 0.5]
+            if len(pairs) < w * h * 0.08:
+                continue
+            a, b = zip(*pairs)
+            ma, mb = sum(a) / len(a), sum(b) / len(b)
+            cov = sum((p - ma) * (q - mb) for p, q in pairs)
+            var = sum((p - ma) ** 2 for p in a) * sum((q - mb) ** 2 for q in b)
+            match = cov / math.sqrt(var) if var else 0.0
+            if match > best[1]:
+                best = (deg, match)
+    return best
+
+
 class Journey:
     def __init__(self, page, out: Path, scenario: dict, manual=None):
         self.page = page
@@ -418,6 +459,26 @@ class Journey:
                     and 0 <= now["ammo"] < then["ammo"],
                     f"weapon {then['weapon']} -> {now['weapon']}, "
                     f"ammo {then['ammo']} -> {now['ammo']}")
+
+    def check_turn_speed(self, step):
+        """Game time against real time: hold a turn key and
+        compare the angle the picture turned with cl_yawspeed
+        (140 degrees a second) over the time the key was down."""
+        before = self.screenshot(f"{step['name']}-before")
+        start = time.monotonic()
+        self.page.keyboard.down(step["key"])
+        self.page.wait_for_timeout(step["ms"])
+        self.page.keyboard.up(step["key"])
+        held = time.monotonic() - start
+        self.frames(30)
+        after = self.screenshot(f"{step['name']}-after")
+        turned, match = left_turn_degrees(before.image, after.image)
+        want = step["deg_per_s"] * held
+        self.record("game speed matches real time",
+                    match >= step["min_match"]
+                    and abs(turned - want) <= step["tolerance"] * want,
+                    f"turned {turned} degrees (match {match:.2f}) "
+                    f"in {held * 1000:.0f} ms, want {want:.0f}")
 
     def check_cursor_at(self, step):
         """Repeatable tier: the drawn UI cursor is where the

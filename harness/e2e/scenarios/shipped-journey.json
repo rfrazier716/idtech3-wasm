@@ -160,6 +160,15 @@
       "name": "after-turn",
       "since": "before-turn",
       "min_changed": 0.15
+    },
+    {
+      "check": "turn_speed",
+      "name": "speed",
+      "key": "ArrowLeft",
+      "ms": 250,
+      "deg_per_s": 140,
+      "tolerance": 0.25,
+      "min_match": 0.6
     }
   ]
 }

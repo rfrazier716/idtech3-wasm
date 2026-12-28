@@ -180,7 +180,7 @@ up through test hooks and skip the player's path.
 
 | Tier | Build | Command | What it checks |
 |---|---|---|---|
-| shipped | `dist/` (product, `./tools/build.sh`) | `.venv/bin/python harness/e2e/journey.py` | real time, full pack set, fresh profile; only what a browser sees: canvas pixels (not blank, not mostly white, changed after a click), the console (no missing images that are in the packs), page errors, pointer lock, the canvas cursor style |
+| shipped | `dist/` (product, `./tools/build.sh`) | `.venv/bin/python harness/e2e/journey.py` | real time, full pack set, fresh profile; only what a browser sees: canvas pixels (not blank, not mostly white, changed after a click), the console (no missing images that are in the packs), page errors, pointer lock, the canvas cursor style, game speed against real time (the angle a held turn key moves the picture) |
 | repeatable | `dist-debug/` (`./tools/build.sh --debug`) | `.venv/bin/python harness/e2e/journey.py --tier repeatable` | the same journey on fixed frames under manual stepping, plus probe assertions: the UI cursor as drawn, menu, session state, map, heap ceiling |
 
 - Both tiers run the viewport matrix 800x600@1, 1600x900@1 and
@@ -197,7 +197,7 @@ up through test hooks and skip the player's path.
   ui_click, key, wait_frames, wait_log, screenshot, and in the
   repeatable tier only, exec and wait_probe). Checks are
   `{"check": ...}` (screen, screen_changed, console_clean,
-  cursor_hidden, pointer_locked, and in the repeatable tier only,
+  cursor_hidden, pointer_locked, turn_speed, and in the repeatable tier only,
   probe, cursor_at, heap).
 - Menu points are q3_ui 640x480 coordinates, taken from
   `engine/code/q3_ui/*.c`. `ui_point` homes the grabbed UI cursor
