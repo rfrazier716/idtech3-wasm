@@ -1632,6 +1632,18 @@ export function attachBrowserHost(canvas, options = {}) {
     } catch {
       // Focus is a nicety; input already queued.
     }
+    // A press is a user gesture: claim the pointer lock the
+    // engine asked for (it grabs the mouse as windowed
+    // ioquake3 does) and the browser refused to grant
+    // outside one.
+    if (pointerLockWanted && !pointerLockHeld &&
+        typeof canvas.requestPointerLock === "function") {
+      try {
+        canvas.requestPointerLock()?.catch?.(() => {});
+      } catch {
+        // Refusal arrives as pointerlockerror.
+      }
+    }
   });
   listen(win, "mouseup", (event) => {
     const button = engineMouseButton(event.button);
@@ -1705,6 +1717,10 @@ export function attachBrowserHost(canvas, options = {}) {
   // queues Unsupported. A requested exit queues Granted,
   // because the engine asked for exactly that state.
   let pointerLockHeld = false;
+  // The engine's last SetPointerLock: wanted locks the
+  // browser refused (no user gesture yet) or the user left
+  // with Esc are claimed again on the next canvas press.
+  let pointerLockWanted = false;
   let pointerLockExpectExit = false;
   let pointerLockRefusalQueued = false;
   listen(doc, "pointerlockchange", () => {
@@ -2106,6 +2122,7 @@ export function attachBrowserHost(canvas, options = {}) {
         return true;
       }
       case "SetPointerLock": {
+        pointerLockWanted = request.locked;
         if (!request.locked) {
           if (!pointerLockHeld) return true;
           pointerLockExpectExit = true;
@@ -2113,6 +2130,9 @@ export function attachBrowserHost(canvas, options = {}) {
           return true;
         }
         if (pointerLockHeld) return true;
+        // Outside a user gesture the browser refuses: hold
+        // the want for the next canvas press instead.
+        if (nav?.userActivation && !nav.userActivation.isActive) return true;
         if (typeof canvas.requestPointerLock !== "function") {
           enqueue({
             type: "PointerLockChanged",

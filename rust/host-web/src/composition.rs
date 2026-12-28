@@ -52,7 +52,7 @@ use crate::instrument::{self, Drained, Instrument, NS_CLIENT, NS_SERVER};
 use crate::settings::Settings;
 
 use crate::contract::{
-    AudioOutputConfig, CanvasSize, FrameInput, GlCapabilities, GlContextAttributes,
+    AudioOutputConfig, CanvasSize, CursorShape, FrameInput, GlCapabilities, GlContextAttributes,
     GlPowerPreference, HostEvent, HostRequest, StorageClass, StorageCompletion, StorageDurability,
     StorageKind, StorageRequest, StorageValue, controller_key_events,
 };
@@ -646,6 +646,9 @@ pub struct EngineComposition<G: Gpu> {
     pub loopback_snapshots: u64,
     pub instruments: instrument::Shared,
     pub vclock_started: bool,
+    /// Mouse grab last asked of the host (IN_Frame's
+    /// activate/deactivate), None before the first decision.
+    pub mouse_grabbed: Option<bool>,
     pub demo_first_snapshot: bool,
     pub console_partial: String,
     pub server_console_partial: String,
@@ -927,6 +930,7 @@ impl<G: Gpu> EngineComposition<G> {
             loopback_snapshots: 0,
             instruments,
             vclock_started: false,
+            mouse_grabbed: None,
             demo_first_snapshot: false,
             console_partial: String::new(),
             server_console_partial: String::new(),
@@ -4063,7 +4067,41 @@ impl<G: Gpu> EngineComposition<G> {
                 other => requests.push(other),
             }
         }
+        self.settle_mouse_grab(&mut requests);
         (outcome.settled.len(), requests)
+    }
+
+    /// IN_Frame (sdl_input.c) in windowed mode: the mouse is
+    /// grabbed (relative motion, cursor hidden) unless the
+    /// console is down or a map is loading (neither
+    /// disconnected nor active). Before the UI loads nothing
+    /// takes input, so nothing is grabbed. A change asks the
+    /// host for pointer lock and the cursor shape; the browser
+    /// grants the lock only inside a user gesture, so the
+    /// shell holds the request until the next press on the
+    /// canvas.
+    fn settle_mouse_grab(&mut self, requests: &mut Vec<HostRequest>) {
+        use runtime::client::SessionState;
+        const KEYCATCH_CONSOLE: i32 = 1;
+        let core = &self.client_host.core;
+        let loading = !matches!(
+            core.state,
+            SessionState::Disconnected | SessionState::Active | SessionState::Demo
+        );
+        let started = self.ui_menu_active || core.state != SessionState::Disconnected;
+        let grab = started && core.input.catcher & KEYCATCH_CONSOLE == 0 && !loading;
+        if self.mouse_grabbed == Some(grab) {
+            return;
+        }
+        self.mouse_grabbed = Some(grab);
+        requests.push(HostRequest::SetCursor {
+            cursor: if grab {
+                CursorShape::None
+            } else {
+                CursorShape::Default
+            },
+        });
+        requests.push(HostRequest::SetPointerLock { locked: grab });
     }
 
     /// Host DMA position report (played frames folded by

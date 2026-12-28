@@ -584,6 +584,40 @@ test("pointer lock outcomes: granted, revoked, requested exit", async () => {
   host.detach();
 });
 
+test("pointer lock wanted outside a gesture is claimed on the next press", async () => {
+  const canvas = new FakeCanvas();
+  let requests = 0;
+  canvas.requestPointerLock = () => { requests++; return Promise.resolve(); };
+  const activation = { isActive: false };
+  const { host, doc } = makeHost({
+    canvas,
+    navigator: { platform: "Linux x86_64", getGamepads: () => [], userActivation: activation },
+  });
+  host.drainFrame(1000);
+  // Engine grabs from a frame, not a gesture: held, not refused.
+  assert.equal(await host.execute({ type: "SetPointerLock", locked: true }), true);
+  assert.equal(requests, 0);
+  assert.deepEqual(host.drainFrame(1016).events, []);
+  // The next press on the canvas claims it.
+  canvas.dispatch("mousedown", { button: 0, timeStamp: 1020 });
+  assert.equal(requests, 1);
+  doc.pointerLockElement = canvas;
+  doc.dispatch("pointerlockchange", {});
+  // A press while locked requests nothing more.
+  canvas.dispatch("mousedown", { button: 0, timeStamp: 1030 });
+  assert.equal(requests, 1);
+  // User Esc, then a press: the want still holds, claim again.
+  doc.pointerLockElement = null;
+  doc.dispatch("pointerlockchange", {});
+  canvas.dispatch("mousedown", { button: 0, timeStamp: 1040 });
+  assert.equal(requests, 2);
+  // Once the engine releases the grab a press claims nothing.
+  await host.execute({ type: "SetPointerLock", locked: false });
+  canvas.dispatch("mousedown", { button: 0, timeStamp: 1050 });
+  assert.equal(requests, 2);
+  host.detach();
+});
+
 test("pointer lock denied once and unsupported", async () => {
   const canvas = new FakeCanvas();
   canvas.requestPointerLock = () => Promise.reject(new Error("no gesture"));
