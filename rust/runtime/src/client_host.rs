@@ -21,15 +21,18 @@ use client::{
 };
 
 pub(crate) mod cgame;
+pub mod native;
 pub mod ui;
 use crate::output::Fault;
 use crate::server_host::{GuestAccess, Trap};
 pub use cgame::{
-    CgameCall, CgameEvent, CgameGuest, CgameTrapSink, CgameTrapStep, QvmCgame, trap_name,
+    CgameCall, CgameEvent, CgameGuest, CgameSink, CgameTrapSink, CgameTrapStep, QvmCgame,
+    trap_name,
 };
+pub use native::{CgameSlot, NativeCgame, NativeUi, NullCgameHost, NullUiHost, UiSlot};
 use netcode::transport::{EndpointFacts, EndpointId, Inbound, SendOutcome, Transport};
 pub use ui::{
-    QvmUi, UiCall, UiDispatch, UiEvent, UiFileLoader, UiGuest, UiTrapGroup, UiTrapRoute,
+    QvmUi, UiCall, UiDispatch, UiEvent, UiFileLoader, UiGuest, UiSink, UiTrapGroup, UiTrapRoute,
     UiTrapSink, UiTrapStep, classify as classify_ui_trap, keynum_to_string, ui_trap_name,
 };
 
@@ -210,6 +213,240 @@ pub trait RetainedServices {
     fn lifecycle_call(&mut self, _call: &LifecycleCall, _args: FrameArgs) -> Step {
         Step::Done
     }
+    /// Typed service face for native SDK modules (issue
+    /// #102): the same subsystems the trap face settles,
+    /// at contract granularity, with no guest memory and
+    /// no word frame anywhere in the path. Defaults answer
+    /// none, false, or empty: a service without a typed
+    /// leg says so in its answers, and the composed
+    /// `GuestServices` implements the real legs over the
+    /// renderer, mixer, collision space, files, and cvar
+    /// store. Handles are the renderer's and mixer's own
+    /// numbers, the same values the trap face returns.
+    fn typed_milliseconds(&mut self) -> i32 {
+        0
+    }
+    fn typed_cvar_register(
+        &mut self,
+        _name: &str,
+        default: &str,
+        _flags: u32,
+    ) -> sdk_types::CvarValue {
+        sdk_types::CvarValue {
+            value: 0.0,
+            integer: 0,
+            string: alloc::string::String::from(default),
+        }
+    }
+    fn typed_cvar_update(&mut self, _name: &str) -> sdk_types::CvarValue {
+        sdk_types::CvarValue::default()
+    }
+    fn typed_cvar_set(&mut self, _name: &str, _value: &str) {}
+    fn typed_cvar_string(&mut self, _name: &str) -> alloc::string::String {
+        alloc::string::String::new()
+    }
+    fn typed_cvar_value(&mut self, _name: &str) -> f32 {
+        0.0
+    }
+    fn typed_cvar_reset(&mut self, _name: &str) {}
+    fn typed_cvar_create(&mut self, _name: &str, _value: &str, _flags: u32) {}
+    fn typed_cvar_info_string(&mut self, _flags: u32) -> alloc::string::String {
+        alloc::string::String::new()
+    }
+    fn typed_read_file(&mut self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
+    fn typed_write_file(&mut self, _name: &str, _bytes: &[u8]) -> bool {
+        false
+    }
+    fn typed_file_list(&mut self, _directory: &str, _extension: &str) -> Vec<alloc::string::String> {
+        Vec::new()
+    }
+    fn typed_register_model(&mut self, _name: &str) -> sdk_types::ModelHandle {
+        sdk_types::ModelHandle::default()
+    }
+    fn typed_register_skin(&mut self, _name: &str) -> sdk_types::SkinHandle {
+        sdk_types::SkinHandle::default()
+    }
+    fn typed_register_shader(&mut self, _name: &str, _mip: bool) -> sdk_types::ShaderHandle {
+        sdk_types::ShaderHandle::default()
+    }
+    fn typed_register_font(&mut self, _name: &str, _point_size: i32) -> sdk_types::FontHandle {
+        sdk_types::FontHandle::default()
+    }
+    fn typed_model_bounds(
+        &mut self,
+        _model: sdk_types::ModelHandle,
+    ) -> (sdk_types::Vec3, sdk_types::Vec3) {
+        ([0.0; 3], [0.0; 3])
+    }
+    fn typed_lerp_tag(
+        &mut self,
+        _model: sdk_types::ModelHandle,
+        _start_frame: i32,
+        _end_frame: i32,
+        _fraction: f32,
+        _tag: &str,
+    ) -> Option<(sdk_types::Vec3, [sdk_types::Vec3; 3])> {
+        None
+    }
+    fn typed_clear_scene(&mut self) {}
+    fn typed_add_ref_entity(&mut self, _entity: &sdk_types::RefEntity) {}
+    fn typed_add_poly(
+        &mut self,
+        _shader: sdk_types::ShaderHandle,
+        _verts: &[(sdk_types::Vec3, [f32; 2], [u8; 4])],
+    ) {
+    }
+    fn typed_add_light(
+        &mut self,
+        _origin: sdk_types::Vec3,
+        _intensity: f32,
+        _color: [f32; 3],
+        _additive: bool,
+    ) {
+    }
+    /// Render the submitted scene. Width and height are
+    /// the presented viewport the dispatch read from the
+    /// screen facts; the contract view carries no rect.
+    fn typed_render_scene(&mut self, _view: &sdk_types::SceneView, _width: i32, _height: i32) {}
+    fn typed_set_color(&mut self, _color: Option<[f32; 4]>) {}
+    #[allow(clippy::too_many_arguments)]
+    fn typed_draw_stretch_pic(
+        &mut self,
+        _x: f32,
+        _y: f32,
+        _width: f32,
+        _height: f32,
+        _s1: f32,
+        _t1: f32,
+        _s2: f32,
+        _t2: f32,
+        _shader: sdk_types::ShaderHandle,
+    ) {
+    }
+    fn typed_remap_shader(&mut self, _old: &str, _new: &str, _time_offset: &str) {}
+    fn typed_load_world(&mut self, _name: &str) {}
+    fn typed_light_for_point(
+        &mut self,
+        _point: sdk_types::Vec3,
+    ) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
+        None
+    }
+    fn typed_entity_token(&mut self) -> Option<alloc::string::String> {
+        None
+    }
+    #[allow(clippy::type_complexity)]
+    fn typed_mark_fragments(
+        &mut self,
+        _points: &[sdk_types::Vec3],
+        _projection: sdk_types::Vec3,
+        _max_points: usize,
+        _max_fragments: usize,
+    ) -> Option<(Vec<sdk_types::Vec3>, Vec<(i32, i32)>)> {
+        None
+    }
+    fn typed_load_collision_map(&mut self, _name: &str) {}
+    fn typed_num_inline_models(&mut self) -> i32 {
+        0
+    }
+    fn typed_inline_model(&mut self, _index: i32) -> sdk_types::ModelHandle {
+        sdk_types::ModelHandle::default()
+    }
+    fn typed_temp_model(
+        &mut self,
+        _mins: sdk_types::Vec3,
+        _maxs: sdk_types::Vec3,
+        _capsule: bool,
+    ) -> sdk_types::ModelHandle {
+        sdk_types::ModelHandle::default()
+    }
+    fn typed_point_contents(&mut self, _point: sdk_types::Vec3, _model: sdk_types::ModelHandle) -> i32 {
+        0
+    }
+    fn typed_transformed_point_contents(
+        &mut self,
+        _point: sdk_types::Vec3,
+        _model: sdk_types::ModelHandle,
+        _origin: sdk_types::Vec3,
+        _angles: sdk_types::Vec3,
+    ) -> i32 {
+        0
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn typed_box_trace(
+        &mut self,
+        _start: sdk_types::Vec3,
+        _mins: sdk_types::Vec3,
+        _maxs: sdk_types::Vec3,
+        end: sdk_types::Vec3,
+        _model: sdk_types::ModelHandle,
+        _content_mask: i32,
+        _capsule: bool,
+    ) -> sdk_types::Trace {
+        sdk_types::Trace {
+            end,
+            ..sdk_types::Trace::default()
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn typed_transformed_box_trace(
+        &mut self,
+        _start: sdk_types::Vec3,
+        _mins: sdk_types::Vec3,
+        _maxs: sdk_types::Vec3,
+        end: sdk_types::Vec3,
+        _model: sdk_types::ModelHandle,
+        _content_mask: i32,
+        _origin: sdk_types::Vec3,
+        _angles: sdk_types::Vec3,
+        _capsule: bool,
+    ) -> sdk_types::Trace {
+        sdk_types::Trace {
+            end,
+            ..sdk_types::Trace::default()
+        }
+    }
+    fn typed_in_pvs(&mut self, _eye: sdk_types::Vec3, _target: sdk_types::Vec3) -> bool {
+        true
+    }
+    fn typed_register_sound(&mut self, _name: &str) -> sdk_types::SoundHandle {
+        sdk_types::SoundHandle::default()
+    }
+    fn typed_start_sound(
+        &mut self,
+        _origin: Option<sdk_types::Vec3>,
+        _entity: i32,
+        _channel: i32,
+        _sound: sdk_types::SoundHandle,
+    ) {
+    }
+    fn typed_start_local_sound(&mut self, _sound: sdk_types::SoundHandle, _channel: i32) {}
+    fn typed_clear_looping_sounds(&mut self, _kill_all: bool) {}
+    fn typed_add_looping_sound(
+        &mut self,
+        _entity: i32,
+        _origin: sdk_types::Vec3,
+        _velocity: sdk_types::Vec3,
+        _sound: sdk_types::SoundHandle,
+        _real: bool,
+    ) {
+    }
+    fn typed_stop_looping_sound(&mut self, _entity: i32) {}
+    fn typed_update_entity_position(&mut self, _entity: i32, _origin: sdk_types::Vec3) {}
+    fn typed_respatialize(
+        &mut self,
+        _entity: i32,
+        _origin: sdk_types::Vec3,
+        _axis: [sdk_types::Vec3; 3],
+        _in_water: bool,
+    ) {
+    }
+    fn typed_start_background_track(&mut self, _intro: &str, _loop_track: &str) {}
+    fn typed_stop_background_track(&mut self) {}
+    fn typed_cinematic(&mut self, _call: sdk_types::Cinematic) -> i32 {
+        0
+    }
 }
 
 /// Input service intake. SDL/platform input remains Phase 9; gameplay
@@ -290,7 +527,7 @@ pub struct ClientHost<T, G, S, I> {
     /// lifecycle for UI remains C-loaded until deletion
     /// verdict; trap dispatch, console, and cinematics run
     /// from these values now.
-    pub ui_guest: QvmUi,
+    pub ui_guest: UiSlot,
     pub ui_transcript: Vec<UiEvent>,
     pub console: crate::console_ui::ConsoleUi,
     pub cinematics: crate::cinematics::Cinematics,
@@ -324,7 +561,7 @@ where
             last_paks: None,
             defer_host_actions: false,
             pending_actions: Vec::new(),
-            ui_guest: QvmUi::empty(),
+            ui_guest: UiSlot::qvm(),
             ui_transcript: Vec::new(),
             console: crate::console_ui::ConsoleUi::new(),
             cinematics: crate::cinematics::Cinematics::new(),

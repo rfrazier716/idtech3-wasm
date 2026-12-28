@@ -211,6 +211,20 @@ impl<G: Gpu> GuestServices<G> {
         self.space.load(bytes, &mut self.scratch).is_ok()
     }
 
+    /// Lend the renderer beside the composition host:
+    /// split borrows by taking the renderer out for the
+    /// call, as the scene trap leg does. `None` before
+    /// the GL grant opens the renderer.
+    fn with_renderer<R>(
+        &mut self,
+        f: impl FnOnce(&mut Renderer<G>, &mut CompositionHost) -> R,
+    ) -> Option<R> {
+        let mut renderer = self.renderer.take()?;
+        let result = f(&mut renderer, &mut self.host);
+        self.renderer = Some(renderer);
+        Some(result)
+    }
+
     /// Cbot navigation offer over the composed collision
     /// world. Profiling feature only; distribution builds
     /// carry none of this.
@@ -506,16 +520,23 @@ impl<G: Gpu> GuestServices<G> {
     }
 
     fn register_sound(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
-        self.sound_traps += 1;
         let name = Self::guest_string(guest, trap, 1);
+        Ok(self.register_sound_named(&name))
+    }
+
+    /// Register one sound by name on the mixer bank,
+    /// installing from the cache and packs on first use.
+    /// Shared by the trap face and the typed face.
+    fn register_sound_named(&mut self, name: &str) -> i32 {
+        self.sound_traps += 1;
         let now = self.host.clock_ms;
-        match self.mixer.reserve_sound(&name) {
-            Ok(Reservation::Ready(id)) => Ok(id.0 as i32),
+        match self.mixer.reserve_sound(name) {
+            Ok(Reservation::Ready(id)) => id.0 as i32,
             Ok(Reservation::NeedsLoad(id)) => {
                 // Install from the cache and packs: WAV
                 // directly, Ogg Vorbis and Opus through
                 // the formats decoders (E3 legs).
-                let installed = self.host.read_named(&name).is_some_and(|bytes| {
+                let installed = self.host.read_named(name).is_some_and(|bytes| {
                     if self.mixer.install_wav_bytes(id, &bytes, now).is_ok() {
                         return true;
                     }
@@ -565,11 +586,11 @@ impl<G: Gpu> GuestServices<G> {
                 });
                 if !installed {
                     self.mixer.mark_sound_missing(id);
-                    return Ok(0);
+                    return 0;
                 }
-                Ok(id.0 as i32)
+                id.0 as i32
             }
-            Err(_) => Ok(0),
+            Err(_) => 0,
         }
     }
 
@@ -1316,6 +1337,96 @@ fn vec3_bytes(v: [f32; 3]) -> [u8; 12] {
     out
 }
 
+
+fn fault_text(fault: &Fault) -> &str {
+    match fault {
+        Fault::Fatal(message) | Fault::Drop(message) => message,
+    }
+}
+
+/// Contract entity to renderer scene entity. Fields the
+/// contract does not carry take the stock defaults: model
+/// type, no renderfx, lighting at the origin, no skin
+/// number or texture-coordinate scroll.
+fn scene_entity(entity: &sdk_types::RefEntity) -> SceneEntity {
+    let axis = entity.axis;
+    let cross = [
+        axis[0][1] * axis[1][2] - axis[0][2] * axis[1][1],
+        axis[0][2] * axis[1][0] - axis[0][0] * axis[1][2],
+        axis[0][0] * axis[1][1] - axis[0][1] * axis[1][0],
+    ];
+    let det = axis[2][0] * cross[0] + axis[2][1] * cross[1] + axis[2][2] * cross[2];
+    SceneEntity {
+        re_type: 0,
+        renderfx: 0,
+        h_model: entity.model.raw(),
+        lighting_origin: entity.origin,
+        shadow_plane: 0.0,
+        axis,
+        non_normalized_axes: entity.non_normalized_axes,
+        origin: entity.origin,
+        frame: entity.frame,
+        old_origin: entity.old_origin,
+        old_frame: entity.old_frame,
+        backlerp: entity.backlerp,
+        skin_num: 0,
+        custom_skin: entity.skin.raw(),
+        custom_shader: entity.custom_shader.raw(),
+        shader_rgba: entity.shader_rgba,
+        shader_tex_coord: [0.0, 0.0],
+        shader_time: entity.shader_time,
+        radius: entity.radius,
+        rotation: entity.rotation,
+        mirrored: det < 0.0,
+    }
+}
+
+/// Contract view to renderer scene definition. The
+/// rectangle is the presented viewport the dispatch
+/// read from the screen facts.
+fn scene_def(view: &sdk_types::SceneView, width: i32, height: i32) -> SceneDef {
+    SceneDef {
+        x: 0,
+        y: 0,
+        width,
+        height,
+        fov_x: view.fov[0],
+        fov_y: view.fov[1],
+        vieworg: view.origin,
+        viewaxis: view.axis,
+        time: view.time_ms,
+        rdflags: 0,
+        areamask: view.areamask,
+        text: [[0u8; 32]; 8],
+    }
+}
+
+fn pose_of(origin: sdk_types::Vec3, angles: sdk_types::Vec3) -> Pose {
+    let (forward, right, up) = runtime::shim::shared::angle_vectors(angles);
+    Pose {
+        origin: Vec3(origin),
+        axes: Some([
+            Vec3(forward),
+            Vec3([-right[0], -right[1], -right[2]]),
+            Vec3(up),
+        ]),
+    }
+}
+
+fn sdk_trace(trace: &Trace) -> sdk_types::Trace {
+    sdk_types::Trace {
+        fraction: trace.fraction,
+        end: trace.end_pos.0,
+        plane_normal: trace.plane.normal.0,
+        plane_dist: trace.plane.dist,
+        surface_flags: trace.surface_flags,
+        contents: trace.contents,
+        entity: trace.entity_num,
+        all_solid: trace.all_solid,
+        start_solid: trace.start_solid,
+    }
+}
+
 /// refEntity_t guest layout, 140 bytes (binder CRefEntity
 /// asserts the same offsets against the C struct).
 fn parse_ref_entity(guest: &dyn GuestAccess, at: u32) -> SceneEntity {
@@ -1770,6 +1881,593 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
             75..=79 => self.cin_trap(trap.number - 1, trap, guest),
             103..=108 => self.math_trap(trap, guest),
             _ => Err(self.bad("UI", trap.number)),
+        }
+    }
+
+    // Typed service legs for native SDK modules: the
+    // same renderer, mixer, collision space, files, and
+    // cvar store the trap legs settle, called at contract
+    // granularity. Renderer faults the trap face raises
+    // as drops print here and answer none, because the
+    // contract returns cannot fault.
+    fn typed_milliseconds(&mut self) -> i32 {
+        self.host.clock_ms
+    }
+    fn typed_cvar_register(
+        &mut self,
+        name: &str,
+        default: &str,
+        flags: u32,
+    ) -> sdk_types::CvarValue {
+        let registered = self
+            .cvars
+            .register(name.as_bytes(), default.as_bytes(), flags, &mut self.out);
+        match registered {
+            Ok(handle) => {
+                let mut copy = GuestCopy {
+                    handle: handle as i32,
+                    modification_count: -1,
+                    ..GuestCopy::default()
+                };
+                let _ = self.cvars.update(&mut copy, None);
+                sdk_types::CvarValue {
+                    value: copy.value,
+                    integer: copy.integer,
+                    string: String::from_utf8_lossy(&copy.string).into_owned(),
+                }
+            }
+            Err(fault) => {
+                self.out.print(
+                    alloc::format!("cvar register {name}: {}\n", fault_text(&fault)).as_bytes(),
+                );
+                sdk_types::CvarValue {
+                    value: 0.0,
+                    integer: 0,
+                    string: String::from(default),
+                }
+            }
+        }
+    }
+    fn typed_cvar_update(&mut self, name: &str) -> sdk_types::CvarValue {
+        match self.cvars.by_name(name.as_bytes()) {
+            Some(cvar) => sdk_types::CvarValue {
+                value: cvar.value,
+                integer: cvar.integer,
+                string: String::from_utf8_lossy(&cvar.string).into_owned(),
+            },
+            None => sdk_types::CvarValue::default(),
+        }
+    }
+    fn typed_cvar_set(&mut self, name: &str, value: &str) {
+        if let Err(fault) =
+            self.cvars
+                .set_safe(name.as_bytes(), Some(value.as_bytes()), &mut self.out)
+        {
+            self.out
+                .print(alloc::format!("cvar set {name}: {}\n", fault_text(&fault)).as_bytes());
+        }
+    }
+    fn typed_cvar_string(&mut self, name: &str) -> String {
+        String::from_utf8_lossy(self.cvars.string(name.as_bytes())).into_owned()
+    }
+    fn typed_cvar_value(&mut self, name: &str) -> f32 {
+        self.cvars.value(name.as_bytes())
+    }
+    fn typed_cvar_reset(&mut self, name: &str) {
+        if let Some(cvar) = self.cvars.by_name(name.as_bytes()) {
+            let reset = cvar.reset.clone();
+            self.cvars
+                .set(name.as_bytes(), Some(&reset), true, &mut self.out);
+        }
+    }
+    fn typed_cvar_create(&mut self, name: &str, value: &str, flags: u32) {
+        if let Err(fault) =
+            self.cvars
+                .register(name.as_bytes(), value.as_bytes(), flags, &mut self.out)
+        {
+            self.out.print(
+                alloc::format!("cvar create {name}: {}\n", fault_text(&fault)).as_bytes(),
+            );
+        }
+    }
+    fn typed_cvar_info_string(&mut self, flags: u32) -> String {
+        let info = self.cvars.info_string(flags, false, &mut self.out);
+        String::from_utf8_lossy(&info).into_owned()
+    }
+    fn typed_read_file(&mut self, name: &str) -> Option<Vec<u8>> {
+        self.host.read_named(name)
+    }
+    fn typed_write_file(&mut self, name: &str, bytes: &[u8]) -> bool {
+        self.host.write_named(name, bytes);
+        true
+    }
+    fn typed_file_list(&mut self, directory: &str, extension: &str) -> Vec<String> {
+        self.host.list_named(directory, extension)
+    }
+    fn typed_register_model(&mut self, name: &str) -> sdk_types::ModelHandle {
+        self.scene_traps += 1;
+        let handle = self
+            .with_renderer(|renderer, host| renderer.register_model(name, host))
+            .unwrap_or(0);
+        sdk_types::ModelHandle::from_raw(handle)
+    }
+    fn typed_register_skin(&mut self, name: &str) -> sdk_types::SkinHandle {
+        self.scene_traps += 1;
+        let handle = self
+            .with_renderer(|renderer, host| renderer.register_skin(name, host))
+            .unwrap_or(0);
+        sdk_types::SkinHandle::from_raw(handle)
+    }
+    fn typed_register_shader(&mut self, name: &str, mip: bool) -> sdk_types::ShaderHandle {
+        self.scene_traps += 1;
+        match self.with_renderer(|renderer, host| renderer.register_shader(name, mip, host)) {
+            Some(Ok(handle)) => sdk_types::ShaderHandle::from_raw(handle),
+            Some(Err(fault)) => {
+                self.out.print(
+                    alloc::format!("register shader {name}: {}\n", fault.message).as_bytes(),
+                );
+                sdk_types::ShaderHandle::default()
+            }
+            None => sdk_types::ShaderHandle::default(),
+        }
+    }
+    fn typed_register_font(&mut self, name: &str, point_size: i32) -> sdk_types::FontHandle {
+        self.scene_traps += 1;
+        // The contract handle names registration success;
+        // glyph metrics stay renderer-side, as the adapter
+        // decode already leaves the guest fontInfo unwritten.
+        match self.with_renderer(|renderer, host| renderer.register_font(name, point_size, host))
+        {
+            Some(Some(_font)) => sdk_types::FontHandle::from_raw(1),
+            _ => sdk_types::FontHandle::default(),
+        }
+    }
+    fn typed_model_bounds(
+        &mut self,
+        model: sdk_types::ModelHandle,
+    ) -> (sdk_types::Vec3, sdk_types::Vec3) {
+        self.scene_traps += 1;
+        match self.with_renderer(|renderer, _host| renderer.model_bounds(model.raw())) {
+            Some(bounds) => (bounds[0], bounds[1]),
+            None => ([0.0; 3], [0.0; 3]),
+        }
+    }
+    fn typed_lerp_tag(
+        &mut self,
+        model: sdk_types::ModelHandle,
+        start_frame: i32,
+        end_frame: i32,
+        fraction: f32,
+        tag: &str,
+    ) -> Option<(sdk_types::Vec3, [sdk_types::Vec3; 3])> {
+        self.scene_traps += 1;
+        self.with_renderer(|renderer, host| {
+            renderer.lerp_tag(model.raw(), start_frame, end_frame, fraction, tag, host)
+        })
+        .flatten()
+        .map(|placement| (placement.origin, placement.axes))
+    }
+    fn typed_clear_scene(&mut self) {
+        self.scene_traps += 1;
+        self.with_renderer(|renderer, _host| renderer.clear_scene());
+    }
+    fn typed_add_ref_entity(&mut self, entity: &sdk_types::RefEntity) {
+        self.scene_traps += 1;
+        let entity = scene_entity(entity);
+        self.with_renderer(|renderer, host| renderer.add_ref_entity(entity, host));
+    }
+    fn typed_add_poly(
+        &mut self,
+        shader: sdk_types::ShaderHandle,
+        verts: &[(sdk_types::Vec3, [f32; 2], [u8; 4])],
+    ) {
+        self.scene_traps += 1;
+        let verts: Vec<ScenePolyVert> = verts
+            .iter()
+            .map(|(xyz, st, modulate)| ScenePolyVert {
+                xyz: *xyz,
+                st: *st,
+                modulate: *modulate,
+            })
+            .collect();
+        self.with_renderer(|renderer, host| renderer.add_poly(shader.raw(), &verts, host));
+    }
+    fn typed_add_light(
+        &mut self,
+        origin: sdk_types::Vec3,
+        intensity: f32,
+        color: [f32; 3],
+        additive: bool,
+    ) {
+        self.scene_traps += 1;
+        self.with_renderer(|renderer, _host| {
+            renderer.add_light(origin, intensity, color, additive)
+        });
+    }
+    fn typed_render_scene(&mut self, view: &sdk_types::SceneView, width: i32, height: i32) {
+        self.scene_traps += 1;
+        let scene = scene_def(view, width, height);
+        if let Some(Err(fault)) =
+            self.with_renderer(|renderer, host| renderer.render_scene(&scene, host))
+        {
+            self.out
+                .print(alloc::format!("render scene: {}\n", fault.message).as_bytes());
+        }
+    }
+    fn typed_set_color(&mut self, color: Option<[f32; 4]>) {
+        self.scene_traps += 1;
+        self.with_renderer(|renderer, _host| renderer.set_color(color));
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn typed_draw_stretch_pic(
+        &mut self,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        s1: f32,
+        t1: f32,
+        s2: f32,
+        t2: f32,
+        shader: sdk_types::ShaderHandle,
+    ) {
+        self.scene_traps += 1;
+        self.with_renderer(|renderer, host| {
+            renderer.draw_stretch_pic(x, y, width, height, s1, t1, s2, t2, shader.raw(), host)
+        });
+    }
+    fn typed_remap_shader(&mut self, old: &str, new: &str, time_offset: &str) {
+        self.scene_traps += 1;
+        if let Some(Err(fault)) =
+            self.with_renderer(|renderer, host| renderer.remap_shader(old, new, time_offset, host))
+        {
+            self.out.print(
+                alloc::format!("remap shader {old}: {}\n", fault.message).as_bytes(),
+            );
+        }
+    }
+    fn typed_load_world(&mut self, name: &str) {
+        self.scene_traps += 1;
+        if let Some(Err(fault)) =
+            self.with_renderer(|renderer, host| renderer.load_world(name, host))
+        {
+            self.out
+                .print(alloc::format!("load world {name}: {}\n", fault.message).as_bytes());
+        }
+    }
+    fn typed_light_for_point(
+        &mut self,
+        point: sdk_types::Vec3,
+    ) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
+        self.scene_traps += 1;
+        self.with_renderer(|renderer, _host| renderer.light_for_point(point))
+            .flatten()
+            .map(|light| (light.ambient, light.directed, light.toward))
+    }
+    fn typed_entity_token(&mut self) -> Option<String> {
+        self.scene_traps += 1;
+        self.with_renderer(|renderer, _host| renderer.get_entity_token())
+            .flatten()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    }
+    fn typed_mark_fragments(
+        &mut self,
+        points: &[sdk_types::Vec3],
+        projection: sdk_types::Vec3,
+        max_points: usize,
+        max_fragments: usize,
+    ) -> Option<(Vec<sdk_types::Vec3>, Vec<(i32, i32)>)> {
+        self.collision_traps += 1;
+        self.with_renderer(|renderer, _host| {
+            renderer.mark_fragments(points, projection, max_points, max_fragments)
+        })
+        .flatten()
+        .map(|output| (output.points, output.fragments))
+    }
+    fn typed_load_collision_map(&mut self, name: &str) {
+        self.collision_traps += 1;
+        match self.host.read_named(name) {
+            Some(bytes) => {
+                if self.space.load(&bytes, &mut self.scratch).is_err() {
+                    self.out
+                        .print(alloc::format!("CM_LoadMap: {name} is not a BSP\n").as_bytes());
+                }
+            }
+            None => {
+                self.out
+                    .print(alloc::format!("CM_LoadMap: {name} not found\n").as_bytes());
+            }
+        }
+    }
+    fn typed_num_inline_models(&mut self) -> i32 {
+        self.collision_traps += 1;
+        self.space.submodel_count() as i32
+    }
+    fn typed_inline_model(&mut self, index: i32) -> sdk_types::ModelHandle {
+        self.collision_traps += 1;
+        match self.space.submodel_handle(index) {
+            Ok(handle) => sdk_types::ModelHandle::from_raw(handle),
+            Err(_) => {
+                self.out.print(
+                    alloc::format!("CM_InlineModel: bad index {index}\n").as_bytes(),
+                );
+                sdk_types::ModelHandle::default()
+            }
+        }
+    }
+    fn typed_temp_model(
+        &mut self,
+        mins: sdk_types::Vec3,
+        maxs: sdk_types::Vec3,
+        capsule: bool,
+    ) -> sdk_types::ModelHandle {
+        self.collision_traps += 1;
+        let bounds = Bounds {
+            mins: Vec3(mins),
+            maxs: Vec3(maxs),
+        };
+        sdk_types::ModelHandle::from_raw(self.space.set_temp_box(bounds, capsule).handle())
+    }
+    fn typed_point_contents(&mut self, point: sdk_types::Vec3, model: sdk_types::ModelHandle) -> i32 {
+        self.collision_traps += 1;
+        match self.space.contents_at(Vec3(point), model.raw()) {
+            Ok((contents, _)) => contents,
+            Err(_) => {
+                self.out.print(
+                    alloc::format!("CM_PointContents: bad handle {}\n", model.raw()).as_bytes(),
+                );
+                0
+            }
+        }
+    }
+    fn typed_transformed_point_contents(
+        &mut self,
+        point: sdk_types::Vec3,
+        model: sdk_types::ModelHandle,
+        origin: sdk_types::Vec3,
+        angles: sdk_types::Vec3,
+    ) -> i32 {
+        self.collision_traps += 1;
+        let pose = pose_of(origin, angles);
+        match self.space.contents_at_pose(Vec3(point), model.raw(), pose) {
+            Ok((contents, _)) => contents,
+            Err(_) => {
+                self.out.print(
+                    alloc::format!(
+                        "CM_TransformedPointContents: bad handle {}\n",
+                        model.raw()
+                    )
+                    .as_bytes(),
+                );
+                0
+            }
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn typed_box_trace(
+        &mut self,
+        start: sdk_types::Vec3,
+        mins: sdk_types::Vec3,
+        maxs: sdk_types::Vec3,
+        end: sdk_types::Vec3,
+        model: sdk_types::ModelHandle,
+        content_mask: i32,
+        capsule: bool,
+    ) -> sdk_types::Trace {
+        self.collision_traps += 1;
+        let sweep = Sweep {
+            start: Vec3(start),
+            end: Vec3(end),
+            bounds: Bounds {
+                mins: Vec3(mins),
+                maxs: Vec3(maxs),
+            },
+            mask: content_mask,
+            capsule,
+        };
+        if !self.space.is_loaded() {
+            return sdk_types::Trace {
+                end,
+                ..sdk_types::Trace::default()
+            };
+        }
+        match self
+            .space
+            .sweep(model.raw(), sweep, Rules::default(), &mut self.scratch)
+        {
+            Ok(outcome) => {
+                self.space.record_outcome(&outcome);
+                sdk_trace(&outcome.trace)
+            }
+            Err(_) => {
+                self.out.print(
+                    alloc::format!("CM_BoxTrace: bad handle {}\n", model.raw()).as_bytes(),
+                );
+                sdk_types::Trace {
+                    end,
+                    ..sdk_types::Trace::default()
+                }
+            }
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn typed_transformed_box_trace(
+        &mut self,
+        start: sdk_types::Vec3,
+        mins: sdk_types::Vec3,
+        maxs: sdk_types::Vec3,
+        end: sdk_types::Vec3,
+        model: sdk_types::ModelHandle,
+        content_mask: i32,
+        origin: sdk_types::Vec3,
+        angles: sdk_types::Vec3,
+        capsule: bool,
+    ) -> sdk_types::Trace {
+        self.collision_traps += 1;
+        let sweep = Sweep {
+            start: Vec3(start),
+            end: Vec3(end),
+            bounds: Bounds {
+                mins: Vec3(mins),
+                maxs: Vec3(maxs),
+            },
+            mask: content_mask,
+            capsule,
+        };
+        if !self.space.is_loaded() {
+            return sdk_types::Trace {
+                end,
+                ..sdk_types::Trace::default()
+            };
+        }
+        let pose = pose_of(origin, angles);
+        match self.space.sweep_transformed(
+            model.raw(),
+            sweep,
+            pose,
+            Rules::default(),
+            &mut self.scratch,
+        ) {
+            Ok(outcome) => {
+                self.space.record_outcome(&outcome);
+                sdk_trace(&outcome.trace)
+            }
+            Err(_) => {
+                self.out.print(
+                    alloc::format!("CM_TransformedBoxTrace: bad handle {}\n", model.raw())
+                        .as_bytes(),
+                );
+                sdk_types::Trace {
+                    end,
+                    ..sdk_types::Trace::default()
+                }
+            }
+        }
+    }
+    fn typed_in_pvs(&mut self, eye: sdk_types::Vec3, target: sdk_types::Vec3) -> bool {
+        self.collision_traps += 1;
+        self.space.sees(Vec3(eye), Vec3(target)).unwrap_or(true)
+    }
+    fn typed_register_sound(&mut self, name: &str) -> sdk_types::SoundHandle {
+        sdk_types::SoundHandle::from_raw(self.register_sound_named(name))
+    }
+    fn typed_start_sound(
+        &mut self,
+        origin: Option<sdk_types::Vec3>,
+        entity: i32,
+        channel: i32,
+        sound: sdk_types::SoundHandle,
+    ) {
+        self.sound_traps += 1;
+        let now = self.host.clock_ms;
+        let _ = self.mixer.play_spatial(
+            origin.map(SpatialVec),
+            entity,
+            channel,
+            sound.raw(),
+            false,
+            now,
+        );
+    }
+    fn typed_start_local_sound(&mut self, sound: sdk_types::SoundHandle, channel: i32) {
+        self.sound_traps += 1;
+        let now = self.host.clock_ms;
+        let _ = self.mixer.play_local(sound.raw(), channel, now);
+    }
+    fn typed_clear_looping_sounds(&mut self, kill_all: bool) {
+        self.sound_traps += 1;
+        self.mixer.prune_loops(kill_all);
+    }
+    fn typed_add_looping_sound(
+        &mut self,
+        entity: i32,
+        origin: sdk_types::Vec3,
+        velocity: sdk_types::Vec3,
+        sound: sdk_types::SoundHandle,
+        real: bool,
+    ) {
+        self.sound_traps += 1;
+        let now = self.host.clock_ms;
+        if real {
+            let _ = self.mixer.attach_frame_loop(
+                entity,
+                SpatialVec(origin),
+                SpatialVec(velocity),
+                sound.raw(),
+                now,
+                false,
+            );
+        } else {
+            let _ = self.mixer.attach_ambient_loop(
+                entity,
+                SpatialVec(origin),
+                SpatialVec(velocity),
+                sound.raw(),
+            );
+        }
+    }
+    fn typed_stop_looping_sound(&mut self, entity: i32) {
+        self.sound_traps += 1;
+        self.mixer.halt_entity_loop(entity);
+    }
+    fn typed_update_entity_position(&mut self, entity: i32, origin: sdk_types::Vec3) {
+        self.sound_traps += 1;
+        let _ = self.mixer.move_entity(entity, SpatialVec(origin));
+    }
+    fn typed_respatialize(
+        &mut self,
+        entity: i32,
+        origin: sdk_types::Vec3,
+        axis: [sdk_types::Vec3; 3],
+        _in_water: bool,
+    ) {
+        self.sound_traps += 1;
+        let now = self.host.clock_ms;
+        self.mixer.update_listener(
+            entity,
+            SpatialVec(origin),
+            [
+                SpatialVec(axis[0]),
+                SpatialVec(axis[1]),
+                SpatialVec(axis[2]),
+            ],
+            now,
+        );
+    }
+    fn typed_start_background_track(&mut self, intro: &str, loop_track: &str) {
+        self.start_background(intro, loop_track);
+    }
+    fn typed_stop_background_track(&mut self) {
+        self.stop_background();
+        self.sound_traps += 1;
+    }
+    fn typed_cinematic(&mut self, call: sdk_types::Cinematic) -> i32 {
+        match call {
+            sdk_types::Cinematic::Play {
+                name,
+                x,
+                y,
+                width,
+                height,
+                flags,
+            } => self.host.play_cinematic_named(&name, x, y, width, height, flags),
+            sdk_types::Cinematic::Stop { handle } => self.host.stop_cinematic(handle),
+            sdk_types::Cinematic::Run { handle } => self.host.run_cinematic_now(handle),
+            sdk_types::Cinematic::Draw { handle } => {
+                self.host.draw_cinematic(handle);
+                0
+            }
+            sdk_types::Cinematic::SetExtents {
+                handle,
+                x,
+                y,
+                width,
+                height,
+            } => {
+                self.host
+                    .set_cinematic_extents(handle, x, y, width, height);
+                0
+            }
         }
     }
 }

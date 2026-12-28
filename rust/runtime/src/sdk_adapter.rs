@@ -1195,6 +1195,12 @@ impl CgameBridge<'_> {
     }
 }
 
+impl crate::client_host::CgameSink for CgameBridge<'_> {
+    fn cgame_host(&mut self) -> &mut dyn cgame_api::CgameHost {
+        self.host
+    }
+}
+
 impl CgameTrapSink for CgameBridge<'_> {
     fn dispatch(
         &mut self,
@@ -1897,6 +1903,12 @@ impl UiBridge<'_> {
                 Ok(HostStep::Nested(sdk_ui_call(call)))
             }
         }
+    }
+}
+
+impl crate::client_host::UiSink for UiBridge<'_> {
+    fn ui_host(&mut self) -> &mut dyn ui_api::UiHost {
+        self.host
     }
 }
 

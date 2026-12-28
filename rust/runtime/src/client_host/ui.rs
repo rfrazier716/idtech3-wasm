@@ -127,8 +127,21 @@ pub trait UiTrapSink {
 
 /// UI guest surface. The real QVM ([`QvmUi`]) and test fakes
 /// sit behind this; trap dispatch is the host's.
+/// One UI dispatch value, both faces: the trap sink
+/// the QVM guest traps into and the typed host a native
+/// module calls. Neither face is encoded into the other.
+pub trait UiSink: UiTrapSink {
+    fn ui_host(&mut self) -> &mut dyn ui_api::UiHost;
+}
+
 pub trait UiGuest {
-    fn call(&mut self, sink: &mut dyn UiTrapSink, call: UiCall) -> Result<i32, Fault>;
+    fn call(&mut self, sink: &mut dyn UiSink, call: UiCall) -> Result<i32, Fault>;
+    /// Whether loading reads a `vm/ui.qvm` image. A
+    /// native SDK module is linked into the binary and
+    /// names no image.
+    fn needs_image(&self) -> bool {
+        true
+    }
     fn load(&mut self, _image: &[u8]) -> Result<(), Fault> {
         Ok(())
     }
@@ -282,7 +295,7 @@ impl QvmUi {
 }
 
 impl UiGuest for QvmUi {
-    fn call(&mut self, sink: &mut dyn UiTrapSink, call: UiCall) -> Result<i32, Fault> {
+    fn call(&mut self, sink: &mut dyn UiSink, call: UiCall) -> Result<i32, Fault> {
         if !self.loaded {
             return Err(Fault::Drop(String::from("VM_Create on UI failed")));
         }
@@ -295,7 +308,7 @@ impl UiGuest for QvmUi {
             sink.enter(call, &memory);
         }
         let first = self.enter(call, self.module.memory_size())?;
-        self.drive(sink, first)
+        self.drive(sink as &mut dyn UiTrapSink, first)
     }
     fn load(&mut self, image: &[u8]) -> Result<(), Fault> {
         self.module =
@@ -1361,6 +1374,305 @@ const KEYNAMES: &[(i32, &str)] = &[
     (370, "PAD0_TOUCHPAD"),
 ];
 
+impl<S: RetainedServices, T: netcode::transport::Transport> UiSink for UiDispatch<'_, S, T> {
+    fn ui_host(&mut self) -> &mut dyn ui_api::UiHost {
+        self
+    }
+}
+
+impl<S: RetainedServices, T: netcode::transport::Transport> ui_api::LegacyUi
+    for UiDispatch<'_, S, T>
+{
+}
+
+/// The typed host face of the UI dispatch: domain
+/// answers from the client core and console, service
+/// answers from the typed `RetainedServices` legs over
+/// the same subsystems the trap face settles. No word
+/// frame is encoded anywhere in this path.
+impl<S: RetainedServices, T: netcode::transport::Transport> ui_api::UiHost
+    for UiDispatch<'_, S, T>
+{
+    fn print(&mut self, message: &str) {
+        self.print(message.as_bytes().to_vec());
+    }
+    fn milliseconds(&mut self) -> i32 {
+        self.services.typed_milliseconds()
+    }
+    fn cvar_register(&mut self, name: &str, default: &str, flags: u32) -> sdk_types::CvarValue {
+        self.services.typed_cvar_register(name, default, flags)
+    }
+    fn cvar_update(&mut self, name: &str) -> sdk_types::CvarValue {
+        self.services.typed_cvar_update(name)
+    }
+    fn cvar_set(&mut self, name: &str, value: &str) {
+        self.services.typed_cvar_set(name, value);
+    }
+    fn cvar_string(&mut self, name: &str) -> String {
+        self.services.typed_cvar_string(name)
+    }
+    fn cvar_value(&mut self, name: &str) -> f32 {
+        self.services.typed_cvar_value(name)
+    }
+    fn cmd_execute_text(
+        &mut self,
+        mode: ui_api::ExecMode,
+        command: &str,
+    ) -> Result<ui_api::UiStep, sdk_types::ModuleFault> {
+        // EXEC_NOW rewrite (cl_ui.c:777-785), the same
+        // observable stock behavior the trap face applies.
+        let mut execute_now = mode == ui_api::ExecMode::Now;
+        if execute_now
+            && (command.starts_with("snd_restart")
+                || command.starts_with("vid_restart")
+                || command == "quit")
+        {
+            let shown = &command[..command.len().min(11)];
+            self.print(format!("^3turning EXEC_NOW '{shown}' into EXEC_INSERT\n").into_bytes());
+            execute_now = false;
+        }
+        // Queued through the request leg; the command
+        // buffer is composition state this dispatch does
+        // not hold, so immediate execution settles after
+        // the current module call rather than nesting
+        // inside it.
+        self.requests.push(Request::RunCommand {
+            command: command.as_bytes().to_vec(),
+            redirect: client::RedirectTarget::None,
+            capture: false,
+            execute_now,
+            insert: mode == ui_api::ExecMode::Insert
+                || (mode == ui_api::ExecMode::Now && !execute_now),
+        });
+        Ok(sdk_types::HostStep::Done(()))
+    }
+    fn argv(&mut self) -> Vec<String> {
+        self.core
+            .command_argv
+            .iter()
+            .map(|arg| String::from_utf8_lossy(arg).into_owned())
+            .collect()
+    }
+    fn update_screen(&mut self) -> Result<ui_api::UiStep, sdk_types::ModuleFault> {
+        match UiDispatch::update_screen(self) {
+            Some(call) => match super::native::sdk_ui_call(call) {
+                Some(sdk_call) => Ok(sdk_types::HostStep::Nested(sdk_call)),
+                None => Ok(sdk_types::HostStep::Done(())),
+            },
+            None => Ok(sdk_types::HostStep::Done(())),
+        }
+    }
+    fn gl_config(&mut self) -> ui_api::GlConfig {
+        let width = self.screen_facts.vid_width;
+        let height = self.screen_facts.vid_height;
+        ui_api::GlConfig {
+            vid_width: width,
+            vid_height: height,
+            window_aspect: if height != 0 {
+                width as f32 / height as f32
+            } else {
+                0.0
+            },
+            display_frequency: 0,
+            is_fullscreen: false,
+            stereo_enabled: self.screen_facts.stereo_enabled,
+            smp_active: false,
+        }
+    }
+    fn client_state(&mut self) -> ui_api::ClientState {
+        ui_api::ClientState {
+            conn_state: match self.core.state {
+                client::SessionState::Disconnected => 0,
+                client::SessionState::Challenging => 1,
+                client::SessionState::Connecting => 2,
+                client::SessionState::Connected => 3,
+                client::SessionState::Loading => 4,
+                client::SessionState::Primed => 5,
+                client::SessionState::Active | client::SessionState::Demo => 6,
+            },
+            connect_packet_count: self.core.connect_packet_count,
+            client_num: self.core.client_num,
+            server_name: String::from_utf8_lossy(&self.core.settings.server_name).into_owned(),
+            update_info_string: String::new(),
+            message_string: String::from_utf8_lossy(&self.core.server_message).into_owned(),
+        }
+    }
+    fn configstring(&mut self, index: usize) -> String {
+        self.core
+            .configstrings
+            .get(index)
+            .map(|value| String::from_utf8_lossy(value).into_owned())
+            .unwrap_or_default()
+    }
+    fn clipboard(&mut self) -> String {
+        // Empty until the read leg settles through the
+        // host request queue, as the trap face answers.
+        String::new()
+    }
+    fn register_model(&mut self, name: &str) -> sdk_types::ModelHandle {
+        self.services.typed_register_model(name)
+    }
+    fn register_skin(&mut self, name: &str) -> sdk_types::SkinHandle {
+        self.services.typed_register_skin(name)
+    }
+    fn register_shader_no_mip(&mut self, name: &str) -> sdk_types::ShaderHandle {
+        self.services.typed_register_shader(name, false)
+    }
+    fn register_font(&mut self, name: &str, point_size: i32) -> sdk_types::FontHandle {
+        self.services.typed_register_font(name, point_size)
+    }
+    fn model_bounds(
+        &mut self,
+        model: sdk_types::ModelHandle,
+    ) -> (sdk_types::Vec3, sdk_types::Vec3) {
+        self.services.typed_model_bounds(model)
+    }
+    fn clear_scene(&mut self) {
+        self.services.typed_clear_scene();
+    }
+    fn render_scene(&mut self, view: &sdk_types::SceneView) {
+        self.services.typed_render_scene(
+            view,
+            self.screen_facts.vid_width,
+            self.screen_facts.vid_height,
+        );
+    }
+    fn set_color(&mut self, color: Option<[f32; 4]>) {
+        self.services.typed_set_color(color);
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn draw_stretch_pic(
+        &mut self,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        s1: f32,
+        t1: f32,
+        s2: f32,
+        t2: f32,
+        shader: sdk_types::ShaderHandle,
+    ) {
+        self.services
+            .typed_draw_stretch_pic(x, y, width, height, s1, t1, s2, t2, shader);
+    }
+    fn remap_shader(&mut self, old: &str, new: &str, time_offset: &str) {
+        self.services.typed_remap_shader(old, new, time_offset);
+    }
+    fn register_sound(&mut self, name: &str) -> sdk_types::SoundHandle {
+        self.services.typed_register_sound(name)
+    }
+    fn start_local_sound(&mut self, sound: sdk_types::SoundHandle, channel: i32) {
+        self.services.typed_start_local_sound(sound, channel);
+    }
+    fn start_background_track(&mut self, intro: &str, loop_track: &str) {
+        self.services.typed_start_background_track(intro, loop_track);
+    }
+    fn stop_background_track(&mut self) {
+        self.services.typed_stop_background_track();
+    }
+    fn key_is_down(&mut self, key: i32) -> bool {
+        self.core.key_is_down(key)
+    }
+    fn key_binding(&mut self, key: i32) -> String {
+        String::from_utf8_lossy(self.core.binding(key)).into_owned()
+    }
+    fn set_key_binding(&mut self, key: i32, binding: &str) {
+        self.core.set_binding(key, binding.as_bytes());
+    }
+    fn key_name(&mut self, key: i32) -> String {
+        String::from_utf8_lossy(&keynum_to_string(key)).into_owned()
+    }
+    fn key_catcher(&mut self) -> i32 {
+        self.console.catcher()
+    }
+    fn set_key_catcher(&mut self, catcher: i32) {
+        // Don't allow the UI module to close the console
+        // (cl_ui.c:895-897).
+        let catcher = catcher | (self.console.catcher() & KEYCATCH_CONSOLE);
+        self.console.set_catcher(catcher);
+        let effects = self.core.set_key_catcher(catcher, self.frame.now_ms as u32);
+        self.effects.extend(effects.effects);
+    }
+    fn clear_key_states(&mut self) {
+        let effects = self.core.clear_key_states(self.frame.now_ms as u32);
+        self.effects.extend(effects.effects);
+        self.effects.push(Effect::Lifecycle {
+            call: client::LifecycleCall::ClearKeyStates,
+        });
+    }
+    fn read_file(&mut self, name: &str) -> Option<Vec<u8>> {
+        self.services.typed_read_file(name)
+    }
+    fn file_list(&mut self, directory: &str, extension: &str) -> Vec<String> {
+        self.services.typed_file_list(directory, extension)
+    }
+    fn cvar_set_value(&mut self, name: &str, value: f32) {
+        self.services
+            .typed_cvar_set(name, &alloc::format!("{value}"));
+    }
+    fn cvar_reset(&mut self, name: &str) {
+        self.services.typed_cvar_reset(name);
+    }
+    fn cvar_create(&mut self, name: &str, value: &str, flags: u32) {
+        self.services.typed_cvar_create(name, value, flags);
+    }
+    fn cvar_info_string(&mut self, flags: u32) -> String {
+        self.services.typed_cvar_info_string(flags)
+    }
+    fn write_file(&mut self, name: &str, bytes: &[u8]) -> bool {
+        self.services.typed_write_file(name, bytes)
+    }
+    fn add_ref_entity(&mut self, entity: &sdk_types::RefEntity) {
+        self.services.typed_add_ref_entity(entity);
+    }
+    fn add_poly(
+        &mut self,
+        shader: sdk_types::ShaderHandle,
+        verts: &[(sdk_types::Vec3, [f32; 2], [u8; 4])],
+    ) {
+        self.services.typed_add_poly(shader, verts);
+    }
+    fn add_light(&mut self, origin: sdk_types::Vec3, intensity: f32, color: [f32; 3]) {
+        self.services
+            .typed_add_light(origin, intensity, color, false);
+    }
+    fn lerp_tag(
+        &mut self,
+        model: sdk_types::ModelHandle,
+        start_frame: i32,
+        end_frame: i32,
+        fraction: f32,
+        tag: &str,
+    ) -> Option<(sdk_types::Vec3, [sdk_types::Vec3; 3])> {
+        self.services
+            .typed_lerp_tag(model, start_frame, end_frame, fraction, tag)
+    }
+    fn key_overstrike_mode(&mut self) -> bool {
+        self.console.overstrike()
+    }
+    fn set_key_overstrike_mode(&mut self, overstrike: bool) {
+        self.console.set_overstrike(overstrike);
+    }
+    fn cinematic(&mut self, call: sdk_types::Cinematic) -> i32 {
+        self.services.typed_cinematic(call)
+    }
+    fn resume(
+        &mut self,
+        _call: ui_api::UiCall,
+        _answer: ui_api::UiAnswer,
+    ) -> Result<ui_api::UiStep, sdk_types::ModuleFault> {
+        let pending = core::mem::take(&mut self.pending_screen);
+        if let Some(call) = self.settle_screen(pending)
+            && let Some(sdk_call) = super::native::sdk_ui_call(call)
+        {
+            return Ok(sdk_types::HostStep::Nested(sdk_call));
+        }
+        Ok(sdk_types::HostStep::Done(()))
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1932,8 +2244,14 @@ mod tests {
 
         #[derive(Default)]
         struct Sink {
+            host: super::super::native::NullUiHost,
             traps: Vec<i32>,
             nested: usize,
+        }
+        impl UiSink for Sink {
+            fn ui_host(&mut self) -> &mut dyn ui_api::UiHost {
+                &mut self.host
+            }
         }
         impl UiTrapSink for Sink {
             fn dispatch(

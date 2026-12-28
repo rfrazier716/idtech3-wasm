@@ -147,8 +147,21 @@ pub trait CgameTrapSink {
 
 /// Cgame guest surface. The real QVM ([`QvmCgame`]) and test fakes
 /// sit behind this; trap dispatch is the host's, never the guest's.
+/// One cgame dispatch value, both faces: the trap sink
+/// the QVM guest traps into and the typed host a native
+/// module calls. Neither face is encoded into the other.
+pub trait CgameSink: CgameTrapSink {
+    fn cgame_host(&mut self) -> &mut dyn cgame_api::CgameHost;
+}
+
 pub trait CgameGuest {
-    fn call(&mut self, sink: &mut dyn CgameTrapSink, call: CgameCall) -> Result<i32, Fault>;
+    fn call(&mut self, sink: &mut dyn CgameSink, call: CgameCall) -> Result<i32, Fault>;
+    /// Whether loading reads a `vm/cgame.qvm` image. A
+    /// native SDK module is linked into the binary and
+    /// names no image.
+    fn needs_image(&self) -> bool {
+        true
+    }
     fn load(&mut self, _image: &[u8]) -> Result<(), Fault> {
         Ok(())
     }
@@ -297,12 +310,12 @@ impl QvmCgame {
 }
 
 impl CgameGuest for QvmCgame {
-    fn call(&mut self, sink: &mut dyn CgameTrapSink, call: CgameCall) -> Result<i32, Fault> {
+    fn call(&mut self, sink: &mut dyn CgameSink, call: CgameCall) -> Result<i32, Fault> {
         if !self.loaded {
             return Err(Fault::Drop(String::from("VM_Create on cgame failed")));
         }
         let first = self.enter(call, self.module.memory_size())?;
-        self.drive(sink, first)
+        self.drive(sink as &mut dyn CgameTrapSink, first)
     }
     fn load(&mut self, image: &[u8]) -> Result<(), Fault> {
         self.module = Module::load(image)
@@ -502,6 +515,9 @@ pub struct Dispatch<'a, S: RetainedServices> {
     pub pending_trap: Option<Trap>,
     pub actions: &'a mut Vec<super::HostAction>,
     pub defer: bool,
+    /// Owned snapshot the typed face lends a view of;
+    /// the borrow ends with the module call that took it.
+    pub snapshot_cache: Option<client::Snapshot>,
 }
 
 impl<S: RetainedServices> Dispatch<'_, S> {
@@ -859,6 +875,503 @@ impl<S: RetainedServices> Dispatch<'_, S> {
     }
 }
 
+impl<S: RetainedServices> CgameSink for Dispatch<'_, S> {
+    fn cgame_host(&mut self) -> &mut dyn cgame_api::CgameHost {
+        self
+    }
+}
+
+impl<S: RetainedServices> cgame_api::LegacyCgame for Dispatch<'_, S> {}
+
+/// The typed host face of the cgame dispatch: domain
+/// answers from the client core, service answers from
+/// the typed `RetainedServices` legs over the same
+/// subsystems the trap face settles. No word frame is
+/// encoded anywhere in this path.
+impl<S: RetainedServices> cgame_api::CgameHost for Dispatch<'_, S> {
+    fn print(&mut self, message: &str) {
+        self.effects.push(Effect::Console {
+            line: message.as_bytes().to_vec(),
+            developer: false,
+        });
+    }
+    fn milliseconds(&mut self) -> i32 {
+        self.services.typed_milliseconds()
+    }
+    fn cvar_register(&mut self, name: &str, default: &str, flags: u32) -> sdk_types::CvarValue {
+        self.services.typed_cvar_register(name, default, flags)
+    }
+    fn cvar_update(&mut self, name: &str) -> sdk_types::CvarValue {
+        self.services.typed_cvar_update(name)
+    }
+    fn cvar_set(&mut self, name: &str, value: &str) {
+        self.services.typed_cvar_set(name, value);
+    }
+    fn send_console_command(
+        &mut self,
+        command: &str,
+    ) -> Result<cgame_api::CgameStep, sdk_types::ModuleFault> {
+        // Queued through the request leg for immediate
+        // execution when the host settles this call. The
+        // command buffer is composition state this
+        // dispatch does not hold, so execution does not
+        // nest inside the current module call the way
+        // Cbuf_ExecuteText does in C; a console-command
+        // dispatch it causes arrives as its own call.
+        self.requests.push(Request::RunCommand {
+            command: command.as_bytes().to_vec(),
+            redirect: client::RedirectTarget::None,
+            capture: false,
+            execute_now: true,
+            insert: false,
+        });
+        Ok(sdk_types::HostStep::Done(()))
+    }
+    fn add_command(&mut self, name: &str) {
+        self.core.add_cgame_command(name.as_bytes());
+    }
+    fn send_client_command(&mut self, command: &str) {
+        let effects = self
+            .core
+            .add_reliable_command(command.as_bytes(), false);
+        self.effects.extend(effects.effects);
+    }
+    fn update_screen(&mut self) -> Result<cgame_api::CgameStep, sdk_types::ModuleFault> {
+        match Dispatch::update_screen(self) {
+            Some(call) => Ok(sdk_types::HostStep::Nested(super::native::sdk_cgame_call(
+                call,
+            ))),
+            None => Ok(sdk_types::HostStep::Done(())),
+        }
+    }
+    fn configstring(&mut self, index: usize) -> String {
+        self.core
+            .configstrings
+            .get(index)
+            .map(|value| String::from_utf8_lossy(value).into_owned())
+            .unwrap_or_default()
+    }
+    fn current_snapshot_number(&mut self) -> (i32, i32) {
+        self.core.current_snapshot_number()
+    }
+    fn snapshot(&mut self, number: i32) -> Option<cgame_api::SnapshotView<'_>> {
+        let (snap, effects) = self.core.cgame_snapshot(number);
+        self.effects.extend(effects.effects);
+        self.snapshot_cache = snap;
+        self.snapshot_cache
+            .as_ref()
+            .map(|snap| cgame_api::SnapshotView {
+                server_time_ms: snap.summary.server_time_ms,
+                snap_flags: snap.snap_flags,
+                areamask: snap.areamask,
+                player_state: &snap.player,
+                entities: &snap.entities,
+                server_command_sequence: snap.server_command_num,
+            })
+    }
+    fn server_command(&mut self, number: i32) -> Option<String> {
+        let (cmd, effects) = self.core.get_server_command(number);
+        self.effects.extend(effects.effects);
+        let cmd = cmd?;
+        if cmd.starts_with(b"map_restart") {
+            for cmd in &mut self.core.cmds {
+                *cmd = Default::default();
+            }
+            if self.defer {
+                self.actions.push(super::HostAction::Screen(
+                    ScreenCall::ConsoleDraw,
+                    self.frame,
+                ));
+            } else {
+                self.services
+                    .screen_call(ScreenCall::ConsoleDraw, self.frame);
+            }
+        }
+        if cmd.starts_with(b"clientLevelShot") && self.core.settings.local_server {
+            self.requests.push(Request::RunCommand {
+                command: b"wait ; wait ; wait ; wait ; screenshot levelshot\n".to_vec(),
+                redirect: client::RedirectTarget::None,
+                capture: false,
+                execute_now: false,
+                insert: false,
+            });
+        }
+        self.core.set_command_argv(tokenize(&cmd));
+        Some(String::from_utf8_lossy(&cmd).into_owned())
+    }
+    fn current_cmd_number(&mut self) -> i32 {
+        self.core.current_cmd_number()
+    }
+    fn user_cmd(&mut self, number: i32) -> Option<sdk_types::UserCmd> {
+        let (cmd, effects) = self.core.get_usercmd(number);
+        self.effects.extend(effects.effects);
+        cmd.map(|cmd| sdk_types::UserCmd {
+            server_time: cmd.server_time_ms,
+            angles: cmd.angles,
+            buttons: cmd.buttons as i32,
+            weapon: cmd.weapon,
+            forward: cmd.forward,
+            right: cmd.right,
+            up: cmd.up,
+        })
+    }
+    fn argv(&mut self) -> Vec<String> {
+        self.core
+            .command_argv
+            .iter()
+            .map(|arg| String::from_utf8_lossy(arg).into_owned())
+            .collect()
+    }
+    fn box_trace(
+        &mut self,
+        start: sdk_types::Vec3,
+        mins: sdk_types::Vec3,
+        maxs: sdk_types::Vec3,
+        end: sdk_types::Vec3,
+        model: sdk_types::ModelHandle,
+        content_mask: i32,
+    ) -> sdk_types::Trace {
+        self.services
+            .typed_box_trace(start, mins, maxs, end, model, content_mask, false)
+    }
+    fn point_contents(&mut self, point: sdk_types::Vec3, model: sdk_types::ModelHandle) -> i32 {
+        self.services.typed_point_contents(point, model)
+    }
+    fn inline_model(&mut self, index: i32) -> sdk_types::ModelHandle {
+        self.services.typed_inline_model(index)
+    }
+    fn num_inline_models(&mut self) -> i32 {
+        self.services.typed_num_inline_models()
+    }
+    fn mark_fragments(
+        &mut self,
+        point: sdk_types::Vec3,
+        projection: sdk_types::Vec3,
+        radius: f32,
+        max_points: usize,
+    ) -> Vec<sdk_types::Vec3> {
+        // The contract shape is one projected point with
+        // a radius; the renderer leg takes a corner quad.
+        // Build the quad in the plane facing the
+        // projection direction, as the stock cgame builds
+        // it from the view axes.
+        let len = math::sqrt_f32(
+            projection[0] * projection[0]
+                + projection[1] * projection[1]
+                + projection[2] * projection[2],
+        );
+        let dir = if len > 0.0 {
+            [
+                projection[0] / len,
+                projection[1] / len,
+                projection[2] / len,
+            ]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        let seed = if dir[2].abs() < 0.9 {
+            [0.0, 0.0, 1.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let cross = |a: [f32; 3], b: [f32; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let norm = |v: [f32; 3]| {
+            let l = math::sqrt_f32(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            if l > 0.0 {
+                [v[0] / l, v[1] / l, v[2] / l]
+            } else {
+                v
+            }
+        };
+        let right = norm(cross(dir, seed));
+        let up = cross(right, dir);
+        let corner = |sr: f32, su: f32| {
+            [
+                point[0] + radius * (sr * right[0] + su * up[0]),
+                point[1] + radius * (sr * right[1] + su * up[1]),
+                point[2] + radius * (sr * right[2] + su * up[2]),
+            ]
+        };
+        let corners = [
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+        ];
+        match self
+            .services
+            .typed_mark_fragments(&corners, projection, max_points, 128)
+        {
+            Some((points, _fragments)) => points,
+            None => Vec::new(),
+        }
+    }
+    fn register_model(&mut self, name: &str) -> sdk_types::ModelHandle {
+        self.services.typed_register_model(name)
+    }
+    fn register_skin(&mut self, name: &str) -> sdk_types::SkinHandle {
+        self.services.typed_register_skin(name)
+    }
+    fn register_shader(&mut self, name: &str) -> sdk_types::ShaderHandle {
+        self.services.typed_register_shader(name, true)
+    }
+    fn register_shader_no_mip(&mut self, name: &str) -> sdk_types::ShaderHandle {
+        self.services.typed_register_shader(name, false)
+    }
+    fn register_sound(&mut self, name: &str) -> sdk_types::SoundHandle {
+        self.services.typed_register_sound(name)
+    }
+    fn register_font(&mut self, name: &str, point_size: i32) -> sdk_types::FontHandle {
+        self.services.typed_register_font(name, point_size)
+    }
+    fn clear_scene(&mut self) {
+        self.services.typed_clear_scene();
+    }
+    fn add_ref_entity(&mut self, entity: &sdk_types::RefEntity) {
+        self.services.typed_add_ref_entity(entity);
+    }
+    fn add_poly(
+        &mut self,
+        shader: sdk_types::ShaderHandle,
+        verts: &[(sdk_types::Vec3, [f32; 2], [u8; 4])],
+    ) {
+        self.services.typed_add_poly(shader, verts);
+    }
+    fn add_light(&mut self, origin: sdk_types::Vec3, intensity: f32, color: [f32; 3]) {
+        self.services
+            .typed_add_light(origin, intensity, color, false);
+    }
+    fn render_scene(&mut self, view: &sdk_types::SceneView) {
+        self.services.typed_render_scene(
+            view,
+            self.screen_facts.vid_width,
+            self.screen_facts.vid_height,
+        );
+    }
+    fn set_color(&mut self, color: Option<[f32; 4]>) {
+        self.services.typed_set_color(color);
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn draw_stretch_pic(
+        &mut self,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        s1: f32,
+        t1: f32,
+        s2: f32,
+        t2: f32,
+        shader: sdk_types::ShaderHandle,
+    ) {
+        self.services
+            .typed_draw_stretch_pic(x, y, width, height, s1, t1, s2, t2, shader);
+    }
+    fn start_sound(
+        &mut self,
+        origin: Option<sdk_types::Vec3>,
+        entity: i32,
+        channel: i32,
+        sound: sdk_types::SoundHandle,
+    ) {
+        self.services
+            .typed_start_sound(origin, entity, channel, sound);
+    }
+    fn start_local_sound(&mut self, sound: sdk_types::SoundHandle, channel: i32) {
+        self.services.typed_start_local_sound(sound, channel);
+    }
+    fn clear_looping_sounds(&mut self, kill_all: bool) {
+        self.services.typed_clear_looping_sounds(kill_all);
+    }
+    fn start_background_track(&mut self, intro: &str, loop_track: &str) {
+        self.services.typed_start_background_track(intro, loop_track);
+    }
+    fn stop_background_track(&mut self) {
+        self.services.typed_stop_background_track();
+    }
+    fn read_file(&mut self, name: &str) -> Option<Vec<u8>> {
+        self.services.typed_read_file(name)
+    }
+    fn write_file(&mut self, name: &str, bytes: &[u8]) -> bool {
+        self.services.typed_write_file(name, bytes)
+    }
+    fn remove_command(&mut self, name: &str) {
+        self.core.remove_cgame_command(name.as_bytes());
+    }
+    fn load_map(&mut self, name: &str) {
+        self.services.typed_load_collision_map(name);
+        self.services.typed_load_world(name);
+    }
+    fn temp_model(
+        &mut self,
+        mins: sdk_types::Vec3,
+        maxs: sdk_types::Vec3,
+        capsule: bool,
+    ) -> sdk_types::ModelHandle {
+        self.services.typed_temp_model(mins, maxs, capsule)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn transformed_box_trace(
+        &mut self,
+        start: sdk_types::Vec3,
+        mins: sdk_types::Vec3,
+        maxs: sdk_types::Vec3,
+        end: sdk_types::Vec3,
+        model: sdk_types::ModelHandle,
+        content_mask: i32,
+        origin: sdk_types::Vec3,
+        angles: sdk_types::Vec3,
+        capsule: bool,
+    ) -> sdk_types::Trace {
+        self.services.typed_transformed_box_trace(
+            start,
+            mins,
+            maxs,
+            end,
+            model,
+            content_mask,
+            origin,
+            angles,
+            capsule,
+        )
+    }
+    fn transformed_point_contents(
+        &mut self,
+        point: sdk_types::Vec3,
+        model: sdk_types::ModelHandle,
+        origin: sdk_types::Vec3,
+        angles: sdk_types::Vec3,
+    ) -> i32 {
+        self.services
+            .typed_transformed_point_contents(point, model, origin, angles)
+    }
+    fn in_pvs(&mut self, eye: sdk_types::Vec3, target: sdk_types::Vec3) -> bool {
+        self.services.typed_in_pvs(eye, target)
+    }
+    fn entity_token(&mut self) -> Option<String> {
+        self.services.typed_entity_token()
+    }
+    fn model_bounds(
+        &mut self,
+        model: sdk_types::ModelHandle,
+    ) -> (sdk_types::Vec3, sdk_types::Vec3) {
+        self.services.typed_model_bounds(model)
+    }
+    fn lerp_tag(
+        &mut self,
+        model: sdk_types::ModelHandle,
+        start_frame: i32,
+        end_frame: i32,
+        fraction: f32,
+        tag: &str,
+    ) -> Option<(sdk_types::Vec3, [sdk_types::Vec3; 3])> {
+        self.services
+            .typed_lerp_tag(model, start_frame, end_frame, fraction, tag)
+    }
+    fn gl_config(&mut self) -> (i32, i32, f32) {
+        let width = self.screen_facts.vid_width;
+        let height = self.screen_facts.vid_height;
+        let aspect = if height != 0 {
+            width as f32 / height as f32
+        } else {
+            0.0
+        };
+        (width, height, aspect)
+    }
+    fn game_state(&mut self) -> Vec<String> {
+        self.core
+            .configstrings
+            .iter()
+            .map(|value| String::from_utf8_lossy(value).into_owned())
+            .collect()
+    }
+    fn set_user_cmd_value(&mut self, state_value: i32, sensitivity: f32) {
+        self.core.set_usercmd_value(state_value, sensitivity);
+    }
+    fn key_is_down(&mut self, key: i32) -> bool {
+        self.core.key_is_down(key)
+    }
+    fn key_catcher(&mut self) -> i32 {
+        self.core.input.catcher
+    }
+    fn set_key_catcher(&mut self, catcher: i32) {
+        // Don't allow the cgame module to close the console.
+        let catcher = catcher | (self.core.input.catcher & client::KEYCATCH_CONSOLE);
+        let effects = self
+            .core
+            .set_key_catcher(catcher, self.core.realtime_ms as u32);
+        self.effects.extend(effects.effects);
+        if self.defer {
+            self.actions
+                .push(super::HostAction::Effect(client::Effect::Lifecycle {
+                    call: client::LifecycleCall::SetKeyCatcher { catcher },
+                }));
+        }
+    }
+    fn key_for_binding(&mut self, binding: &str) -> i32 {
+        self.core.key_for_binding(binding.as_bytes())
+    }
+    fn add_additive_light(&mut self, origin: sdk_types::Vec3, intensity: f32, color: [f32; 3]) {
+        self.services
+            .typed_add_light(origin, intensity, color, true);
+    }
+    fn light_for_point(&mut self, point: sdk_types::Vec3) -> ([f32; 3], sdk_types::Vec3) {
+        match self.services.typed_light_for_point(point) {
+            Some((ambient, _directed, toward)) => (ambient, toward),
+            None => ([0.0; 3], [0.0; 3]),
+        }
+    }
+    fn remap_shader(&mut self, old: &str, new: &str, time_offset: &str) {
+        self.services.typed_remap_shader(old, new, time_offset);
+    }
+    fn add_looping_sound(
+        &mut self,
+        entity: i32,
+        origin: sdk_types::Vec3,
+        velocity: sdk_types::Vec3,
+        sound: sdk_types::SoundHandle,
+        real: bool,
+    ) {
+        self.services
+            .typed_add_looping_sound(entity, origin, velocity, sound, real);
+    }
+    fn stop_looping_sound(&mut self, entity: i32) {
+        self.services.typed_stop_looping_sound(entity);
+    }
+    fn update_entity_position(&mut self, entity: i32, origin: sdk_types::Vec3) {
+        self.services.typed_update_entity_position(entity, origin);
+    }
+    fn respatialize(
+        &mut self,
+        entity: i32,
+        origin: sdk_types::Vec3,
+        axis: [sdk_types::Vec3; 3],
+        in_water: bool,
+    ) {
+        self.services
+            .typed_respatialize(entity, origin, axis, in_water);
+    }
+    fn cinematic(&mut self, call: sdk_types::Cinematic) -> i32 {
+        self.services.typed_cinematic(call)
+    }
+    fn resume(
+        &mut self,
+        _call: cgame_api::CgameCall,
+        _answer: cgame_api::CgameAnswer,
+    ) -> Result<cgame_api::CgameStep, sdk_types::ModuleFault> {
+        let pending = core::mem::take(&mut self.pending_screen);
+        self.perform_screen(&pending);
+        Ok(sdk_types::HostStep::Done(()))
+    }
+}
+
+
 fn tokenize(s: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -989,6 +1502,7 @@ where
                 pending_trap: None,
                 actions: &mut actions,
                 defer: self.defer_host_actions,
+                snapshot_cache: None,
             };
             self.cgame.call(&mut sink, call)
         };
@@ -1028,6 +1542,7 @@ where
             pending_trap: None,
             actions: &mut actions,
             defer: self.defer_host_actions,
+            snapshot_cache: None,
         };
         let step = sink.dispatch(trap, guest)?;
         // Pending screen/trap state for a nested step rides the
@@ -1069,6 +1584,7 @@ where
             pending_trap,
             actions: &mut actions,
             defer: self.defer_host_actions,
+            snapshot_cache: None,
         };
         let step = sink.nested_done(call, answer, guest)?;
         Ok((step, effects, requests, actions))
@@ -1090,6 +1606,12 @@ where
     /// CL_InitCGame: load guest image, CG_INIT with C arguments,
     /// state Loading -> Primed. Load failure is the C drop wording.
     pub fn init_cgame(&mut self, image: Option<&[u8]>) -> Result<super::HostStep, Fault> {
+        if image.is_none() && !self.cgame.needs_image() {
+            // Native module linked into the binary: no
+            // image to read, load marks the slot live for
+            // the init call below.
+            self.cgame.load(&[])?;
+        }
         if let Some(image) = image {
             self.cgame.load(image)?;
             let data = self.cgame.guest_data().to_vec();
@@ -1315,8 +1837,14 @@ mod tests {
 
         #[derive(Default)]
         struct Sink {
+            host: super::super::native::NullCgameHost,
             traps: Vec<i32>,
             nested: usize,
+        }
+        impl CgameSink for Sink {
+            fn cgame_host(&mut self) -> &mut dyn cgame_api::CgameHost {
+                &mut self.host
+            }
         }
         impl CgameTrapSink for Sink {
             fn dispatch(

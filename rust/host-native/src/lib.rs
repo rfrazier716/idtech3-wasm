@@ -648,14 +648,14 @@ mod tests {
             return;
         }
         use runtime::client_host::{
-            CgameCall, CgameGuest, CgameTrapSink, FrameArgs, InputService, RetainedServices,
+            CgameCall, CgameGuest, CgameSink, FrameArgs, InputService, RetainedServices,
         };
         use runtime::{ClientCore, ClientHost, ClientSettings, PakFacts, SessionState, Step};
         struct Fake;
         impl CgameGuest for Fake {
             fn call(
                 &mut self,
-                _sink: &mut dyn CgameTrapSink,
+                _sink: &mut dyn CgameSink,
                 _call: CgameCall,
             ) -> Result<i32, runtime::Fault> {
                 Ok(0)

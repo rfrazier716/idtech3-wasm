@@ -7,7 +7,7 @@
 use client::{ClientCore, ClientSettings, PakFacts, SessionState, Step};
 use runtime::ClientHost;
 use runtime::client_host::{
-    CgameCall, CgameEvent, CgameGuest, CgameTrapSink, CgameTrapStep, EXPECTED_FLIP_CROSSINGS,
+    CgameCall, CgameEvent, CgameGuest, CgameSink, CgameTrapSink, CgameTrapStep, EXPECTED_FLIP_CROSSINGS,
     FrameArgs, InputService, RetainedServices,
 };
 use runtime::server_host::{GuestAccess, GuestBytes, Trap};
@@ -69,7 +69,7 @@ impl Default for FakeCgame {
 impl FakeCgame {
     fn trap(
         &mut self,
-        sink: &mut dyn CgameTrapSink,
+        sink: &mut dyn CgameSink,
         number: i32,
         args: &[i32],
     ) -> Result<i32, runtime::Fault> {
@@ -89,7 +89,7 @@ impl FakeCgame {
 impl CgameGuest for FakeCgame {
     fn call(
         &mut self,
-        sink: &mut dyn CgameTrapSink,
+        sink: &mut dyn CgameSink,
         call: CgameCall,
     ) -> Result<i32, runtime::Fault> {
         sink.enter(call, &self.guest);
