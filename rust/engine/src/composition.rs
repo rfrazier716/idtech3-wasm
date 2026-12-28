@@ -3871,12 +3871,24 @@ impl<G: Gpu> EngineComposition<G> {
             self.reopen_renderer(requests, true);
         }
         // Menu leg: once vm/ui.qvm is readable from cache
-        // or a mounted pack and a renderer exists, load
-        // the UI guest, init it, and set the main menu,
-        // the CL_InitUI sequence. Failure logs once and
-        // does not retry every frame.
+        // or a mounted pack, a renderer exists, and every
+        // requested pack has settled, load the UI guest,
+        // init it, and set the main menu, the CL_InitUI
+        // sequence. The pack gate matters: the UI init
+        // registers menu shaders, and a shader registered
+        // before its texture pack mounts binds a missing
+        // image for the life of the renderer, which left
+        // the presented menu as blurred placeholder quads
+        // on the ungated product path while the harness
+        // gate (packs settled before stepping) stayed
+        // green. Failure logs once and does not retry
+        // every frame.
         if !self.ui_menu_active
             && !self.ui_menu_failed
+            && !self
+                .pending_storage
+                .values()
+                .any(|r| r.class == StorageClass::PackCache)
             && self.client_host.services.renderer.is_some()
             && self
                 .client_host
@@ -4077,6 +4089,18 @@ impl<G: Gpu> EngineComposition<G> {
                     time_ms,
                 } => {
                     if *button < 5 {
+                        // A mouse button is a key event
+                        // (K_MOUSE1 and kin) and the UI guest
+                        // is where menu clicks land; routing
+                        // it only to the client core left the
+                        // presented menu unclickable while
+                        // mouse motion moved its cursor.
+                        if self.ui_menu_active {
+                            let _ = self.call_ui(UiCall::KeyEvent {
+                                key: 178 + i32::from(*button),
+                                down: *down,
+                            });
+                        }
                         let effects = self.client_host.core.key_event(
                             178 + i32::from(*button),
                             *down,
