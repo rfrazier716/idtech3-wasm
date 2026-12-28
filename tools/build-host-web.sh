@@ -32,6 +32,11 @@ case "${IDT3_CBOT:-}" in
         exit 1
         ;;
 esac
+# Transition: the product still carries the harness until the
+# product/debug split lands (#109); this keeps today's dist/
+# behaviour while the instrumentation moves behind the feature.
+features="${features:+$features,harness}"
+features="${features:---features harness}"
 mkdir -p dist-host
 root="$(pwd)"
 # Linker map for the guardrails product retired-C check: every

@@ -570,25 +570,29 @@ fn m6_4_cgame_traps_prediction_screen() {
     // Server command delivered to cgame argv exactly once.
     assert_eq!(host.core.command_argv[0], b"print");
     assert_eq!(host.core.last_executed_server_command, 6);
-    // Trap order: init traps, then draw traps, nested draw inside
-    // CG_UPDATESCREEN, screen calls in cl_scrn order.
-    let traps: Vec<i32> = host
-        .cgame_transcript
-        .iter()
-        .filter_map(|e| match e {
-            CgameEvent::Trap { number, .. } => Some(*number),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(&traps[..3], &[15, 50, 49]);
-    assert_eq!(&traps[3..9], &[51, 52, 54, 55, 53, 7]);
-    assert_eq!(traps[9], 17);
-    let enters = host
-        .cgame_transcript
-        .iter()
-        .filter(|e| matches!(e, CgameEvent::Enter(CgameCall::DrawActiveFrame { .. })))
-        .count();
-    assert_eq!(enters, 2, "outer draw plus nested updatescreen draw");
+    // Trap order evidence: recorded only with the harness feature.
+    #[cfg(feature = "harness")]
+    {
+        // Trap order: init traps, then draw traps, nested draw inside
+        // CG_UPDATESCREEN, screen calls in cl_scrn order.
+        let traps: Vec<i32> = host
+            .cgame_transcript
+            .iter()
+            .filter_map(|e| match e {
+                CgameEvent::Trap { number, .. } => Some(*number),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(&traps[..3], &[15, 50, 49]);
+        assert_eq!(&traps[3..9], &[51, 52, 54, 55, 53, 7]);
+        assert_eq!(traps[9], 17);
+        let enters = host
+            .cgame_transcript
+            .iter()
+            .filter(|e| matches!(e, CgameEvent::Enter(CgameCall::DrawActiveFrame { .. })))
+            .count();
+        assert_eq!(enters, 2, "outer draw plus nested updatescreen draw");
+    }
     assert!(
         host.services
             .screen
@@ -629,17 +633,20 @@ fn m6_5_listen_remote_demo_menu_map_restart() {
     )));
     // Menu frame while disconnected: main menu + tail order.
     host.frame(16, 1000, &PakFacts::default()).unwrap();
-    let tail: Vec<_> = host.lifecycle_transcript.iter().rev().take(5).collect();
-    assert_eq!(
-        tail,
-        vec![
-            &LifecycleCall::ConsoleRun,
-            &LifecycleCall::RunCinematic,
-            &LifecycleCall::VoiceFrame,
-            &LifecycleCall::AudioUpdate,
-            &LifecycleCall::SetMainMenu
-        ]
-    );
+    #[cfg(feature = "harness")]
+    {
+        let tail: Vec<_> = host.lifecycle_transcript.iter().rev().take(5).collect();
+        assert_eq!(
+            tail,
+            vec![
+                &LifecycleCall::ConsoleRun,
+                &LifecycleCall::RunCinematic,
+                &LifecycleCall::VoiceFrame,
+                &LifecycleCall::AudioUpdate,
+                &LifecycleCall::SetMainMenu
+            ]
+        );
+    }
     // Listen server: map loading, server frame leg, map change.
     let step = host.local_server(true, b"oa_shouse", 2000);
     assert!(step.requests.iter().any(|r| matches!(

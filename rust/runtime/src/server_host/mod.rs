@@ -688,8 +688,9 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// hashing, as C mutates), then hashes and snapshot rows
     /// over the same guest bytes C reads. Without located
     /// guest data the hashes are zero and rows carry seat
-    /// state only; the binder's observer is off unless the
-    /// ledger is open, so the call is unconditional here.
+    /// state only. Harness builds only: the product never
+    /// pays for the per-tick guest memory and entity hashes.
+    #[cfg(feature = "harness")]
     fn observer_tick(&mut self, time: i32) {
         fn hash(mut h: u64, bytes: &[u8]) -> u64 {
             for &byte in bytes {
@@ -1774,6 +1775,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             let time = self.server.tick_clocks(plan.tick_ms);
             self.call_game(GameCall::RunFrame { time })?;
             self.drain_trap_console(&mut console);
+            #[cfg(feature = "harness")]
             self.observer_tick(time);
         }
         let finish = self.server.finish_frame(facts);

@@ -15,6 +15,11 @@ crate-type = ["cdylib", "rlib"]
 # must not carry it. IDT3_CBOT=1 in tools/build-host-web.sh
 # opts in for profiling and harness runs only.
 cbot = ["runtime/cbot"]
+# Harness instrumentation (ledger, transcripts, virtual clock,
+# network schedule, test scenes, fault injection). Off by default:
+# the product build must not carry it. IDT3_HARNESS=1 builds the
+# debug variant into dist-debug/. Never a default feature.
+harness = ["runtime/harness"]
 
 [dependencies]
 runtime = { package = "idt3-runtime", path = "../runtime" }

@@ -15,6 +15,10 @@ name = "runtime"
 # enables this for IDT3_CBOT=1 profiling/harness builds
 # (tools/build.sh). Never a default feature.
 cbot = ["dep:cbot"]
+# Test observation records (src/observe.rs): guest call order
+# transcripts the harness reads as evidence. Off by default, so
+# the product build carries none of them. Never a default feature.
+harness = []
 
 [dependencies]
 abi = { package = "idt3-abi", path = "../abi" }

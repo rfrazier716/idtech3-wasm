@@ -39,6 +39,13 @@ jobs:
         run: |
           cargo test --locked -p idt3-runtime --features cbot
           cargo test --locked -p idt3-host-web --features cbot
+      # The harness feature (ledger, transcripts, test controls)
+      # is off in the product build, so its tests run here.
+      - name: Rust harness tests (debug build feature)
+        working-directory: rust
+        run: |
+          cargo test --locked -p idt3-runtime --features harness
+          cargo test --locked -p idt3-host-web --features harness
       - name: Guardrails, source checks
         run: python3 tools/check-rust-guardrails.py source
       - name: Guardrails reject seeded violations
