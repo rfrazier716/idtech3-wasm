@@ -233,11 +233,8 @@ mod tests {
     //! - Swept boxes are checked against a separating-axis overlap test of
     //!   the two boxes, which knows nothing about grown extents.
     //!
-    //! Tests that call the kernel are ignored until the kernel bodies exist.
-    extern crate std;
-
     use super::*;
-    use std::format;
+    use alloc::format;
 
     const EPS: f64 = 0.125;
     /// Cases whose outcome turns on a value closer than this to a decision
