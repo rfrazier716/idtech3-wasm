@@ -263,26 +263,21 @@ class SdkTiers(Fixture):
     def test_game_cannot_name_cgame_or_engine(self):
         # A Tier 1 game crate wired to the cgame API, then to an
         # engine crate: both edges reject, in separate fixtures.
-        self.append("rust/guardrails.toml",
-                    '\n[crate.pushcube-game]\npath = "rust/pushcube-game"\n'
-                    'deps = ["game-api", "cgame-api"]\ntier = 1\n'
-                    'module = "game"\n')
+        self.seed('deps = ["game-api", "movement", "pushcube-shared"]',
+                  'deps = ["game-api", "cgame-api"]')
         self.rejected("pushcube-game -> cgame-api: Tier 1 game crate "
                       "depends on the cgame API", self.CHECK)
         self.setUp()
-        self.append("rust/guardrails.toml",
-                    '\n[crate.pushcube-game]\npath = "rust/pushcube-game"\n'
-                    'deps = ["game-api", "server"]\ntier = 1\n'
-                    'module = "game"\n')
+        self.seed('deps = ["game-api", "movement", "pushcube-shared"]',
+                  'deps = ["game-api", "server"]')
         self.rejected("pushcube-game -> server: Tier 1 game crate "
                       "depends on Tier 2", self.CHECK)
 
     def test_shared_crate_sees_no_module_api(self):
-        self.append("rust/guardrails.toml",
-                    '\n[crate.pushcube-shared]\n'
-                    'path = "rust/pushcube-shared"\n'
-                    'deps = ["sdk-types", "math", "game-api"]\ntier = 1\n'
-                    'module = "shared"\n')
+        self.seed('[crate.pushcube-shared]\npath = "rust/pushcube-shared"\n'
+                  'deps = []',
+                  '[crate.pushcube-shared]\npath = "rust/pushcube-shared"\n'
+                  'deps = ["sdk-types", "math", "game-api"]')
         self.rejected("pushcube-shared -> game-api: Tier 1 shared crate",
                       self.CHECK)
 
@@ -301,10 +296,11 @@ class SdkTiers(Fixture):
         self.rejected("crate.game-api: Tier 0 SDK crate may not take "
                       "the unsafe exemption", self.CHECK)
         self.setUp()
-        self.append("rust/guardrails.toml",
-                    '\n[crate.pushcube-ui]\npath = "rust/pushcube-ui"\n'
-                    'deps = ["ui-api"]\ntier = 1\nmodule = "ui"\n'
-                    'std = true\n')
+        self.seed('[crate.pushcube-ui]\npath = "rust/pushcube-ui"\n'
+                  'deps = ["ui-api"]\ntier = 1\nmodule = "ui"',
+                  '[crate.pushcube-ui]\npath = "rust/pushcube-ui"\n'
+                  'deps = ["ui-api"]\ntier = 1\nmodule = "ui"\n'
+                  'std = true')
         self.rejected("crate.pushcube-ui: Tier 1 SDK crate may not take "
                       "the std exemption", self.CHECK)
 
