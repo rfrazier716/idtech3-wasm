@@ -340,6 +340,55 @@ impl CompositionHost {
         }
     }
 
+    /// Referenced-pack pure report from the mount table: cgame
+    /// and ui pure checksums, general referenced pure
+    /// checksums, and the proof text, all under the feed the
+    /// packs were mounted with. The server id is the client
+    /// core's to add.
+    pub fn pak_facts(&self) -> runtime::client::PakFacts {
+        let checksums = self.pak_checksums();
+        let pure_checksum_of = |name: &[u8]| self.mounts.pure_checksum_of(name).map(|n| n as i32);
+        runtime::client::PakFacts {
+            checksum_feed: self.mounts.feed() as i32,
+            cgame_pure_checksum: pure_checksum_of(b"vm/cgame.qvm"),
+            ui_pure_checksum: pure_checksum_of(b"vm/ui.qvm"),
+            general_pure_checksums: self
+                .mounts
+                .referenced_pure_checksums()
+                .into_iter()
+                .map(|sum| sum as i32)
+                .collect(),
+            referenced_names: checksums
+                .referenced_names
+                .split(|b| *b == b' ')
+                .filter(|name| !name.is_empty())
+                .map(|name| name.to_vec())
+                .collect(),
+            referenced_checksums: checksums.referenced,
+            referenced_pure_report: self.mounts.proof(),
+            base_dir: b"baseoa".to_vec(),
+            base_paks: 1,
+            current_game_dir: b"baseoa".to_vec(),
+            ..runtime::client::PakFacts::default()
+        }
+    }
+
+    /// Mark the pack that `name` comes from as used, without
+    /// reading the file: C's SV_TouchFile.
+    pub fn touch_packed(&mut self, name: &str) {
+        let query = Query {
+            name: name.as_bytes(),
+            restricted: false,
+            packs: true,
+            directories: false,
+            demo: false,
+        };
+        let found = self.mounts.candidates(query).next();
+        if let Some((_, Candidate::Packed(id, extent))) = found {
+            self.mounts.open(id, extent, name.as_bytes());
+        }
+    }
+
     pub fn settle_cin_requests_pub(&mut self, requests: Vec<CinRequest>) {
         self.settle_cin_requests(requests);
     }
@@ -2818,43 +2867,10 @@ impl<G: Gpu> EngineComposition<G> {
     /// settle between rounds, bounded per step. The seat
     /// snapshot arriving here is what activates play.
     fn pak_facts(&self) -> runtime::client::PakFacts {
-        // Referenced-pack pure report from the mount table:
-        // cgame and ui pure checksums, general referenced
-        // pure checksums, and the proof text, all under the
-        // gamestate checksum feed the packs remounted with
-        // at FS_Restart. The raw local server runs sv_pure
-        // and judges this report at the moves gate.
-        let host = &self.client_host.services.host;
-        let checksums = host.pak_checksums();
         runtime::client::PakFacts {
             server_id: self.client_host.core.server_id,
             checksum_feed: self.client_host.core.checksum_feed,
-            cgame_pure_checksum: host
-                .mounts
-                .pure_checksum_of(b"vm/cgame.qvm")
-                .map(|sum| sum as i32),
-            ui_pure_checksum: host
-                .mounts
-                .pure_checksum_of(b"vm/ui.qvm")
-                .map(|sum| sum as i32),
-            general_pure_checksums: host
-                .mounts
-                .referenced_pure_checksums()
-                .into_iter()
-                .map(|sum| sum as i32)
-                .collect(),
-            referenced_names: checksums
-                .referenced_names
-                .split(|b| *b == b' ')
-                .filter(|name| !name.is_empty())
-                .map(|name| name.to_vec())
-                .collect(),
-            referenced_checksums: checksums.referenced,
-            referenced_pure_report: host.mounts.proof(),
-            base_dir: b"baseoa".to_vec(),
-            base_paks: 1,
-            current_game_dir: b"baseoa".to_vec(),
-            ..runtime::client::PakFacts::default()
+            ..self.client_host.services.host.pak_facts()
         }
     }
 
@@ -4243,6 +4259,11 @@ impl<G: Gpu> EngineComposition<G> {
     }
 
     fn init_cgame_requests(&mut self, requests: &mut Vec<HostRequest>) -> Result<usize, Fault> {
+        // The UI guest stays loaded across the filesystem
+        // restart that forgot which pack it came from. C loads
+        // it again here (CL_FlushMemory); the pure report after
+        // cgame init has to name its pack.
+        self.client_host.services.host.touch_packed("vm/ui.qvm");
         let image = self.client_host.services.host.read_named("vm/cgame.qvm");
         let step = self.client_host.init_cgame(image.as_deref())?;
         let count = step.effects.effects.len();
@@ -4635,10 +4656,11 @@ mod tests {
         );
     }
 
-    /// Stored (method 0) zip with one entry, CRC zero:
-    /// PackedFile checks header fields, not CRC, on the
-    /// stored path.
+    /// Stored (method 0) zip with one entry. PackedFile checks
+    /// that the two headers agree, not the CRC itself, so any
+    /// number that differs between packs will do.
     fn stored_pack(name: &str, data: &[u8]) -> Vec<u8> {
+        let crc = runtime::vfs::block_checksum(data.iter().copied());
         let mut out = Vec::new();
         // Local header.
         out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
@@ -4647,7 +4669,7 @@ mod tests {
         out.extend_from_slice(&0u16.to_le_bytes()); // method stored
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes()); // crc
+        out.extend_from_slice(&crc.to_le_bytes());
         out.extend_from_slice(&(data.len() as u32).to_le_bytes());
         out.extend_from_slice(&(data.len() as u32).to_le_bytes());
         out.extend_from_slice(&(name.len() as u16).to_le_bytes());
@@ -4663,7 +4685,7 @@ mod tests {
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
         out.extend_from_slice(&(data.len() as u32).to_le_bytes());
         out.extend_from_slice(&(data.len() as u32).to_le_bytes());
         out.extend_from_slice(&(name.len() as u16).to_le_bytes());
@@ -4802,6 +4824,44 @@ mod tests {
         // Unreferenced after restart until read again.
         host.restart_packs(222);
         assert!(host.mounts.referenced_pure_checksums().is_empty());
+    }
+
+    #[test]
+    fn pure_report_after_a_restart_needs_both_modules_named() {
+        use runtime::server::{Expectation, Purity, judge_purity};
+        let mut host = CompositionHost::default();
+        for (path, name) in [
+            ("baseoa/pak0.pk3", "vm/cgame.qvm"),
+            ("baseoa/pak1.pk3", "vm/ui.qvm"),
+        ] {
+            host.mount_pack_bytes(path, &stored_pack(name, name.as_bytes()));
+        }
+        // The menu ran before the server restarted the packs.
+        assert!(host.read_named("vm/ui.qvm").is_some());
+        host.restart_packs(111);
+        let judged = |host: &CompositionHost| {
+            let facts = host.pak_facts();
+            let report = [&b"500 "[..], &facts.referenced_pure_report].concat();
+            let words: Vec<&[u8]> = report
+                .split(|b| *b == b' ')
+                .filter(|word| !word.is_empty())
+                .collect();
+            judge_purity(
+                &words,
+                &Expectation {
+                    game: facts.cgame_pure_checksum.zip(facts.ui_pure_checksum),
+                    loaded: &host.pak_checksums().loaded_pure,
+                    feed: 111,
+                    feed_server_id: 500,
+                },
+            )
+        };
+        assert_eq!(judged(&host), Purity::Unpure);
+        host.touch_packed("vm/ui.qvm");
+        // Without the cgame checksum: still dropped.
+        assert_eq!(judged(&host), Purity::Unpure);
+        assert!(host.read_named("vm/cgame.qvm").is_some());
+        assert_eq!(judged(&host), Purity::Authentic);
     }
 
     #[test]

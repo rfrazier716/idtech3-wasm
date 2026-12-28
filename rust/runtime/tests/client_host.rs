@@ -138,8 +138,21 @@ impl CgameGuest for FakeCgame {
 struct FakeServices {
     screen: Vec<client::ScreenCall>,
     traps: Vec<i32>,
+    /// Cgame traps settled, of any kind.
+    trap_count: usize,
+    /// Answer pak facts that name how far the guest got.
+    tracks_paks: bool,
 }
 impl RetainedServices for FakeServices {
+    fn pak_facts(&mut self) -> Option<PakFacts> {
+        self.tracks_paks.then(|| PakFacts {
+            referenced_pure_report: format!("after {} traps", self.trap_count).into_bytes(),
+            ..PakFacts::default()
+        })
+    }
+    fn cgame_trap_hook(&mut self, after: bool, _: &Trap, _: &dyn GuestAccess, _: i32) {
+        self.trap_count += usize::from(after);
+    }
     fn screen_call(&mut self, call: client::ScreenCall, _args: FrameArgs) -> Step {
         self.screen.push(call);
         Step::Done
@@ -518,6 +531,43 @@ fn m6_3_usercmd_packetdup_rate_cbot_injection() {
             .any(|e| matches!(e, client::Effect::Send { .. }))
     );
     let _ = InputAction::Forward;
+}
+
+#[test]
+fn pure_report_is_read_after_cgame_init() {
+    let report = |tracks_paks| {
+        let mut host = ClientHost::new(
+            ClientCore::default(),
+            FakeTransport,
+            FakeCgame::default(),
+            FakeServices {
+                tracks_paks,
+                ..FakeServices::default()
+            },
+            FakeInput,
+        );
+        host.core.configstrings = vec![Vec::new(); 1024];
+        host.core.server_id = 500;
+        host.last_paks = Some(PakFacts {
+            referenced_pure_report: b"from the packet".to_vec(),
+            ..PakFacts::default()
+        });
+        host.init_cgame(None).unwrap();
+        let traps = host.services.trap_count;
+        let sent = host
+            .core
+            .reliable_out
+            .iter()
+            .map(|(_, command)| command)
+            .find(|command| command.starts_with(b"cp "))
+            .expect("a pure report")
+            .clone();
+        (String::from_utf8(sent).unwrap(), traps)
+    };
+    let (sent, traps) = report(true);
+    assert!(traps > 0);
+    assert_eq!(sent, format!("cp 500 after {traps} traps"));
+    assert_eq!(report(false).0, "cp 500 from the packet");
 }
 
 #[test]

@@ -1111,10 +1111,11 @@ where
         self.core.finish_cgame_init();
         // CL_DownloadsComplete host leg (cl_main.c:2159-2164):
         // cp with fresh facts, then three writes.
-        if let Some(mut paks) = self.last_paks.clone() {
-            // Fresh generation facts: last_paks was stamped
-            // before the gamestate parse set server_id, so
-            // cp would name generation 0 and read outdated.
+        if let Some(last) = self.last_paks.clone() {
+            // The packet's facts predate this load: they miss
+            // the packs the cgame came from and read during
+            // init, and the gamestate's server id and feed.
+            let mut paks = self.services.pak_facts().unwrap_or(last);
             paks.server_id = self.core.server_id;
             paks.checksum_feed = self.core.checksum_feed;
             effects.extend(self.core.send_pure_checksums(&paks).effects);

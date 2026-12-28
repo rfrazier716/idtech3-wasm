@@ -154,6 +154,12 @@ pub trait RetainedServices {
             trap.number
         )))
     }
+    /// The packs in use at this moment, for the pure report
+    /// that follows cgame init. Default: the caller's facts
+    /// from the last packet stand.
+    fn pak_facts(&mut self) -> Option<PakFacts> {
+        None
+    }
     /// Transcript recorder hooks (qvm-traps): before/after
     /// each UI guest entry and trap, with guest memory, so
     /// the product recorder re-roots onto the Rust guest
@@ -282,7 +288,8 @@ pub struct ClientHost<T, G, S, I> {
     /// buffer in netchan_t).
     pub fragment_pieces: Vec<u8>,
     pub pending_screen: Vec<(Vec<client::ScreenCall>, Option<crate::server_host::Trap>)>,
-    /// Last host pak facts, for cp after cgame init.
+    /// Pak facts given with the last packet, for cp after cgame
+    /// init when the services have no fresher ones.
     pub last_paks: Option<PakFacts>,
     pub defer_host_actions: bool,
     pub pending_actions: Vec<HostAction>,
