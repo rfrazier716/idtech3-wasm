@@ -10,9 +10,10 @@ use std::collections::BTreeMap;
 use runtime::output::Fault;
 use runtime::server_host::{
     Address, AuthorizeAddress, BotTrapAnswer, BotWorld, Engine, EngineRequest, FileHandle, FsSeek,
-    FsWriteMode, Game, GameAnswer, GameCall, GuestAccess, GuestBytes, HarnessTick, LifecycleFacts,
+    FsWriteMode, Game, GameAnswer, GameCall, GameSink, GuestAccess, GuestBytes, HarnessTick,
+    LifecycleFacts,
     LifecycleOutcome, OperatorExternal, OperatorHostFacts, PakChecksums, ResumeResult, ServerHost,
-    SpawnKind, Step, Trap, TrapSink, TrapStep,
+    SpawnKind, Step, Trap, TrapStep,
 };
 use server::lobby::Connect;
 use server::{ConnectFacts, Peer, SeatState, UserinfoFacts};
@@ -204,7 +205,7 @@ impl Default for FakeGame {
 }
 
 impl Game for FakeGame {
-    fn call(&mut self, sink: &mut dyn TrapSink, call: GameCall) -> Result<GameAnswer, Fault> {
+    fn call(&mut self, sink: &mut dyn GameSink, call: GameCall) -> Result<GameAnswer, Fault> {
         let expected = self.script.first().copied();
         assert_eq!(expected, Some(call), "fake game called out of script");
         self.script.remove(0);
@@ -620,21 +621,22 @@ fn dry_run_six_hundred_frames() {
         put(&mut memory, PLAYERS_AT + seat * 512 + 41 * 4, 26);
     }
     let space = synthetic_space();
-    let mut world = server::SnapshotWorld {
-        guest: server::GuestEntities::new(
-            &mut memory,
-            server::GuestLayout {
-                base: 0,
-                stride: 1024,
-                count: 320,
-                fields,
-            },
-        ),
-        players: server::PlayerLayout {
-            base: PLAYERS_AT,
-            stride: 512,
-            count: 4,
+    let mut guest = server::GuestEntities::new(
+        &mut memory,
+        server::GuestLayout {
+            base: 0,
+            stride: 1024,
+            count: 320,
+            fields,
         },
+    )
+    .with_players(server::PlayerLayout {
+        base: PLAYERS_AT,
+        stride: 512,
+        count: 4,
+    });
+    let mut world = server::SnapshotWorld {
+        guest: &mut guest,
         space: &space,
     };
     let snapshot = server::SnapshotFacts {
@@ -1172,8 +1174,8 @@ fn snapshot_context() -> runtime::server_host::SnapshotContext<'static, 'static,
 fn snapshot_world() -> &'static mut server::SnapshotWorld<'static> {
     let memory: &'static mut [u8] = Box::leak(vec![0u8; 1 << 16].into_boxed_slice());
     let space: &'static server::Space = Box::leak(Box::new(server::Space::default()));
-    Box::leak(Box::new(server::SnapshotWorld {
-        guest: server::GuestEntities::new(
+    let guest: &'static mut dyn game_api::WorldEntities = Box::leak(Box::new(
+        server::GuestEntities::new(
             memory,
             server::GuestLayout {
                 base: 0,
@@ -1181,14 +1183,14 @@ fn snapshot_world() -> &'static mut server::SnapshotWorld<'static> {
                 count: 64,
                 fields: server::EntityFields::SHARED,
             },
-        ),
-        players: server::PlayerLayout {
+        )
+        .with_players(server::PlayerLayout {
             base: 0,
             stride: 1024,
             count: 64,
-        },
-        space,
-    }))
+        }),
+    ));
+    Box::leak(Box::new(server::SnapshotWorld { guest, space }))
 }
 
 /// M3.4 acceptance in the dry run, written against the scaffold

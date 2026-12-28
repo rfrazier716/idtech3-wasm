@@ -331,8 +331,8 @@ pub fn resume_matches(stage: &SpawnStage, result: &ResumeResult) -> bool {
 mod tests {
     use super::super::{
         Address, AuthorizeAddress, BotTrapAnswer, BotWorld, Engine, FileHandle, FsSeek,
-        FsWriteMode, Game, GameAnswer, GameCall, GuestAccess, GuestBytes, HarnessTick,
-        OperatorHostFacts, PakChecksums, Redirect, ServerHost, Trap, TrapSink, TrapStep,
+        FsWriteMode, Game, GameAnswer, GameCall, GameSink, GuestAccess, GuestBytes, HarnessTick,
+        OperatorHostFacts, PakChecksums, Redirect, ServerHost, Trap, TrapStep,
     };
     use super::*;
     use crate::output::Fault;
@@ -450,7 +450,7 @@ mod tests {
     }
 
     impl Game for FakeGame {
-        fn call(&mut self, _sink: &mut dyn TrapSink, call: GameCall) -> Result<GameAnswer, Fault> {
+        fn call(&mut self, _sink: &mut dyn GameSink, call: GameCall) -> Result<GameAnswer, Fault> {
             self.calls.push(call);
             if self.fault_on_init && matches!(call, GameCall::Init { .. }) {
                 return Err(Fault::Drop(alloc::string::String::from("init boom")));

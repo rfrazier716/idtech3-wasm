@@ -408,6 +408,10 @@ impl GuestEntityMut<'_> {
     pub fn set_modelindex(&mut self, modelindex: i32) {
         self.set_int(self.fields.modelindex, modelindex);
     }
+    /// `r.svFlags` for the shared entity.
+    pub fn set_sv_flags(&mut self, sv_flags: i32) {
+        self.set_int(self.fields.sv_flags, sv_flags);
+    }
 }
 
 /// The fields linking decides from (`link::Body`, sv_world.c:443),
@@ -1827,6 +1831,9 @@ impl WorldEntities for GuestEntities<'_> {
 
     fn set_modelindex(&mut self, number: usize, modelindex: i32) {
         self.entity_mut(number).set_modelindex(modelindex);
+    }
+    fn set_sv_flags(&mut self, number: usize, sv_flags: i32) {
+        self.entity_mut(number).set_sv_flags(sv_flags);
     }
 
     fn player_count(&self) -> usize {

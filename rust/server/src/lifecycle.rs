@@ -6,7 +6,6 @@
 use alloc::vec::Vec;
 
 use crate::server::{EntityData, SeatSlot, SeatState, Server};
-use crate::world::GuestEntities;
 
 /// `MAX_CLIENTS` (q_shared.h:64): the bound's ceiling.
 const MAX_CLIENTS: i32 = 64;
@@ -121,17 +120,17 @@ impl Server {
     /// (`sv.num_entities`) and by the domain array; an
     /// entity the domain has no slot for is skipped
     /// rather than grown into, as spawn sizes both.
-    pub fn create_baselines(&mut self, guest: &mut GuestEntities<'_>) {
+    pub fn create_baselines(&mut self, guest: &mut dyn game_api::WorldEntities) {
         for entity in self.entities_mut() {
             entity.baseline = crate::frame::NO_BASELINE;
         }
         let count = guest.count().min(self.entities().len());
         for number in 1..count {
-            if !guest.entity(number).linked() {
+            if !guest.entity(number).linked {
                 continue;
             }
-            guest.entity_mut(number).set_number(number as i32);
-            let state = guest.entity(number).state();
+            guest.set_number(number, number as i32);
+            let state = guest.entity(number).state;
             self.entities_mut()[number].baseline = state;
         }
     }
@@ -169,7 +168,7 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::{EntityFields, GuestLayout};
+    use crate::world::{EntityFields, GuestEntities, GuestLayout};
 
     fn server_with_seats(states: &[SeatState]) -> Server {
         let mut server = Server::new();

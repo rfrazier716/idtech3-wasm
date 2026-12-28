@@ -439,11 +439,70 @@ pub trait TrapSink {
     }
 }
 
+/// The host side of a game call, both faces: the trap
+/// sink a QVM guest dispatches word frames into, and the
+/// typed [`game_api::GameHost`] a native SDK module calls.
+/// One dispatch value implements both over the same server
+/// domain, engine services, and console, so the two module
+/// kinds execute against identical host state; neither face
+/// is encoded into the other.
+pub trait GameSink: TrapSink {
+    fn game_host(&mut self) -> &mut dyn game_api::GameHost;
+    /// Nested calls queued by typed host methods whose
+    /// contract return cannot carry a step (a configstring
+    /// post overflowing a seat). The native slot dispatches
+    /// these after the current call answers and resumes
+    /// each in order.
+    fn take_deferred(&mut self) -> Vec<game_api::GameCall> {
+        Vec::new()
+    }
+}
+
 /// The game module, fake or real. `G_ERROR` comes back as
 /// [`Fault::Drop`]; the host turns it into `RaiseDrop` only after
 /// unwinding to the host entry.
 pub trait Game {
-    fn call(&mut self, sink: &mut dyn TrapSink, call: GameCall) -> Result<GameAnswer, Fault>;
+    fn call(&mut self, sink: &mut dyn GameSink, call: GameCall) -> Result<GameAnswer, Fault>;
+
+    /// Whether spawn must read a module image
+    /// (`vm/qagame.qvm`) before `load`. A native SDK module
+    /// is linked into the binary and names no image; spawn
+    /// calls `load` with empty bytes instead of failing on
+    /// a pack that deliberately carries no module code.
+    fn needs_image(&self) -> bool {
+        true
+    }
+    /// Whether this slot is a native SDK module. The host
+    /// gates world reads on it: a QVM game without located
+    /// data has no world to read, a native module always
+    /// lends its vectors.
+    fn is_native(&self) -> bool {
+        false
+    }
+
+    /// Lend the shared world between calls, for snapshot
+    /// building, baselines, and ping calculation. The QVM
+    /// form views guest memory at the located layout; a
+    /// native module lends its dense vectors and ignores
+    /// the layout. Before locate (or with no guest) the
+    /// world reads empty.
+    fn with_world(
+        &mut self,
+        located: Option<super::traps::LocatedData>,
+        f: &mut dyn FnMut(&mut dyn game_api::WorldEntities),
+    ) {
+        match (located, self.guest_mut()) {
+            (Some(located), Some(guest)) => {
+                let mut view = server::GuestEntities::new(guest.data_mut(), located.entities)
+                    .with_players(located.players);
+                f(&mut view);
+            }
+            _ => {
+                let mut empty = game_api::NativeWorld::default();
+                f(&mut empty);
+            }
+        }
+    }
 
     /// The guest memory between calls, when the game owns one
     /// (M3.7 fill amendment): the host clears a dropped bot's
@@ -486,4 +545,115 @@ pub trait Game {
     /// unloading with nothing loaded is a no-op, as
     /// `SV_ShutdownGameProgs` returns early on no `gvm`.
     fn unload(&mut self) {}
+}
+
+/// A typed host that answers nothing, for test sinks that
+/// drive the QVM guest face only. A native module driven
+/// through it sees an empty world: no files, no cvars, a
+/// clear trace. Product dispatch implements the real
+/// host over the server domain.
+#[derive(Default)]
+pub struct NullGameHost;
+
+impl game_api::LegacyBotlib for NullGameHost {}
+
+impl game_api::GameHost for NullGameHost {
+    fn print(&mut self, _message: &str) {}
+    fn milliseconds(&mut self) -> i32 {
+        0
+    }
+    fn cvar_register(&mut self, _name: &str, default: &str, _flags: u32) -> sdk_types::CvarValue {
+        sdk_types::CvarValue {
+            value: 0.0,
+            integer: 0,
+            string: alloc::string::String::from(default),
+        }
+    }
+    fn cvar_update(&mut self, _name: &str) -> sdk_types::CvarValue {
+        sdk_types::CvarValue::default()
+    }
+    fn cvar_set(&mut self, _name: &str, _value: &str) {}
+    fn configstring(&mut self, _index: usize) -> alloc::string::String {
+        alloc::string::String::new()
+    }
+    fn set_configstring(&mut self, _index: usize, _value: &str) {}
+    fn userinfo(&mut self, _seat: sdk_types::Seat) -> alloc::string::String {
+        alloc::string::String::new()
+    }
+    fn set_userinfo(&mut self, _seat: sdk_types::Seat, _value: &str) {}
+    fn send_console_command(&mut self, _command: &str) {}
+    fn send_server_command(
+        &mut self,
+        _seat: Option<sdk_types::Seat>,
+        _command: &str,
+    ) -> Result<game_api::GameStep, sdk_types::ModuleFault> {
+        Ok(sdk_types::HostStep::Done(()))
+    }
+    fn drop_client(
+        &mut self,
+        _seat: sdk_types::Seat,
+        _reason: &str,
+    ) -> Result<game_api::GameStep, sdk_types::ModuleFault> {
+        Ok(sdk_types::HostStep::Done(()))
+    }
+    fn link_entity(&mut self, _world: &mut dyn game_api::WorldEntities, _number: usize) {}
+    fn unlink_entity(&mut self, _world: &mut dyn game_api::WorldEntities, _number: usize) {}
+    fn entities_in_box(
+        &mut self,
+        _world: &dyn game_api::WorldEntities,
+        _mins: sdk_types::Vec3,
+        _maxs: sdk_types::Vec3,
+        _list: &mut [i32],
+    ) -> usize {
+        0
+    }
+    fn trace(
+        &mut self,
+        _world: &dyn game_api::WorldEntities,
+        _start: sdk_types::Vec3,
+        _mins: sdk_types::Vec3,
+        _maxs: sdk_types::Vec3,
+        end: sdk_types::Vec3,
+        _pass_entity: i32,
+        _content_mask: i32,
+    ) -> sdk_types::Trace {
+        sdk_types::Trace {
+            end,
+            ..sdk_types::Trace::default()
+        }
+    }
+    fn point_contents(
+        &mut self,
+        _world: &dyn game_api::WorldEntities,
+        _point: sdk_types::Vec3,
+        _pass_entity: i32,
+    ) -> i32 {
+        0
+    }
+    fn in_pvs(&mut self, _eye: sdk_types::Vec3, _target: sdk_types::Vec3) -> bool {
+        true
+    }
+    fn set_brush_model(
+        &mut self,
+        _world: &mut dyn game_api::WorldEntities,
+        _number: usize,
+        _name: &str,
+    ) {
+    }
+    fn user_cmd(&mut self, _seat: sdk_types::Seat) -> Option<sdk_types::UserCmd> {
+        None
+    }
+    fn read_file(&mut self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
+    fn argv(&mut self) -> Vec<alloc::string::String> {
+        Vec::new()
+    }
+    fn resume(
+        &mut self,
+        _call: game_api::GameCall,
+        _answer: game_api::GameAnswer,
+    ) -> Result<game_api::GameStep, sdk_types::ModuleFault> {
+        Ok(sdk_types::HostStep::Done(()))
+    }
 }

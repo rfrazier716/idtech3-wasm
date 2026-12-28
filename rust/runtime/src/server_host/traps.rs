@@ -381,6 +381,17 @@ pub struct Dispatch<'a, E: Engine> {
     /// (module docs). Local to one game call: a fault drops
     /// it with the call, as C's longjmp dropped the rest.
     pub queue: Vec<PendingTrap>,
+    /// Seat sv_flags as last linked through the typed
+    /// host, for the configstring readers the typed face
+    /// judges without borrowing the world.
+    pub typed_sv_flags: [i32; 64],
+    /// Bot seats whose SVF_BOT mark the typed face asked
+    /// to clear; the host applies these through the
+    /// module world after the call.
+    pub bot_clears: Vec<usize>,
+    /// Nested calls deferred by typed methods that cannot
+    /// return a step; see `GameSink::take_deferred`.
+    pub deferred: Vec<game_api::GameCall>,
     /// Traps suspended on nested calls, awaiting their
     /// observer call when they answer (module docs).
     pub unobserved: Vec<Trap>,
@@ -2104,6 +2115,671 @@ fn ceil_f32(value: f32) -> f32 {
     math::ceil_f32(value)
 }
 
+
+/// Typed host execution over the same dispatch state the
+/// trap switch answers from. A native SDK module calls
+/// these methods; a QVM module reaches the same domain,
+/// engine services, and console through word frames. The
+/// bodies mirror the core trap arms at typed granularity:
+/// no guest memory, no buffer rules, no encoding back into
+/// traps. Where a stock trap could re-enter the game
+/// (reliable-command overflow drop, drop-client), the
+/// nested call rides the `HostStep` protocol the contract
+/// names, or the deferred queue for the methods whose
+/// contract return cannot carry a step.
+impl<E: Engine> Dispatch<'_, E> {
+    fn cvar_value_of(&self, name: &str) -> sdk_types::CvarValue {
+        match self.console.cvars.by_name(name.as_bytes()) {
+            Some(cvar) => sdk_types::CvarValue {
+                value: cvar.value,
+                integer: cvar.integer,
+                string: String::from_utf8_lossy(&cvar.string).into_owned(),
+            },
+            None => sdk_types::CvarValue::default(),
+        }
+    }
+
+    /// `perform` for the typed face: seat sv_flags come
+    /// from the cache `link_entity` maintains (the typed
+    /// contract lends the world only to world methods, so
+    /// a seat flag read here cannot borrow it), and a bot
+    /// mark clear queues for the host to apply through
+    /// `with_world` after the call.
+    fn perform_typed(&mut self, effects: Vec<SeatEffect>) {
+        for effect in effects {
+            match effect {
+                SeatEffect::ResendConfigstrings { seat } => {
+                    let hides = self
+                        .typed_sv_flags
+                        .get(seat)
+                        .copied()
+                        .unwrap_or(0)
+                        & SVF_NOSERVERINFO
+                        != 0;
+                    for command in self.server.owed_configstring_commands(seat, hides) {
+                        self.post(seat, &command);
+                    }
+                }
+                SeatEffect::BotFree { seat } => self.bot_clears.push(seat),
+                other => {
+                    // The remaining effects do not read guest
+                    // state; route them through the trap
+                    // perform with an empty guest view. The
+                    // two guest-reading arms are handled
+                    // above, so the empty view is never read.
+                    let mut empty = super::game::GuestBytes::new(16);
+                    self.perform(alloc::vec![other], &mut empty);
+                }
+            }
+        }
+    }
+
+    fn start_pending_typed(
+        &mut self,
+        pending: PendingTrap,
+    ) -> Result<game_api::GameStep, sdk_types::ModuleFault> {
+        match pending {
+            PendingTrap::DropClient { seat, reason } => match self.server.begin_drop(seat, &reason)
+            {
+                DropStep::AlreadyZombie => self.next_queued_typed(),
+                DropStep::AskGame { effects, .. } => {
+                    self.perform_typed(effects);
+                    *self.pending = Some(PendingTrap::DropClient { seat, reason });
+                    Ok(sdk_types::HostStep::Nested(
+                        game_api::GameCall::ClientDisconnect {
+                            seat: sdk_types::Seat::new(seat as u32),
+                        },
+                    ))
+                }
+            },
+            PendingTrap::BotClientCommand {
+                seat,
+                command,
+                value: _,
+            } => {
+                let state = self.server.seats().get(seat).map(|slot| slot.state);
+                if !matches!(state, Some(SeatState::Primed | SeatState::Active)) {
+                    return self.next_queued_typed();
+                }
+                let mut words = Tokens::default();
+                words.split(&command, false);
+                words.sanitize();
+                *self.command_argv = (0..words.count()).map(|n| words.arg(n).to_vec()).collect();
+                *self.pending = Some(PendingTrap::BotClientCommand {
+                    seat,
+                    command,
+                    value: 0,
+                });
+                Ok(sdk_types::HostStep::Nested(
+                    game_api::GameCall::ClientCommand {
+                        seat: sdk_types::Seat::new(seat as u32),
+                    },
+                ))
+            }
+            PendingTrap::UserCommand { seat } => {
+                *self.pending = Some(PendingTrap::UserCommand { seat });
+                Ok(sdk_types::HostStep::Nested(
+                    game_api::GameCall::ClientThink {
+                        seat: sdk_types::Seat::new(seat as u32),
+                    },
+                ))
+            }
+        }
+    }
+
+    fn next_queued_typed(&mut self) -> Result<game_api::GameStep, sdk_types::ModuleFault> {
+        if self.queue.is_empty() {
+            return Ok(sdk_types::HostStep::Done(()));
+        }
+        let next = self.queue.remove(0);
+        self.start_pending_typed(next)
+    }
+
+    /// Drain queued nested work into the deferred list for
+    /// methods whose return cannot carry a step. The native
+    /// slot dispatches these against the module after the
+    /// current call answers, then resumes each through
+    /// `GameHost::resume`, in order.
+    fn defer_queued(&mut self) {
+        while !self.queue.is_empty() && self.pending.is_none() {
+            match self.next_queued_typed() {
+                Ok(sdk_types::HostStep::Nested(call)) => self.deferred.push(call),
+                _ => break,
+            }
+        }
+    }
+}
+
+impl<E: Engine> super::game::GameSink for Dispatch<'_, E> {
+    fn game_host(&mut self) -> &mut dyn game_api::GameHost {
+        self
+    }
+    fn take_deferred(&mut self) -> Vec<game_api::GameCall> {
+        core::mem::take(&mut self.deferred)
+    }
+}
+
+impl<E: Engine> game_api::LegacyBotlib for Dispatch<'_, E> {}
+
+impl<E: Engine> game_api::GameHost for Dispatch<'_, E> {
+    fn print(&mut self, message: &str) {
+        self.line(message.as_bytes().to_vec());
+    }
+    fn milliseconds(&mut self) -> i32 {
+        self.engine.milliseconds()
+    }
+    fn cvar_register(&mut self, name: &str, default: &str, flags: u32) -> sdk_types::CvarValue {
+        let result = self.console.cvars.register(
+            name.as_bytes(),
+            default.as_bytes(),
+            flags,
+            &mut self.console.out,
+        );
+        self.drain_console();
+        if let Err(fault) = result {
+            self.line(format!("cvar_register {name}: {fault:?}\n").into_bytes());
+        }
+        self.cvar_value_of(name)
+    }
+    fn cvar_update(&mut self, name: &str) -> sdk_types::CvarValue {
+        self.cvar_value_of(name)
+    }
+    fn cvar_set(&mut self, name: &str, value: &str) {
+        let result = self.console.cvars.set_safe(
+            name.as_bytes(),
+            Some(value.as_bytes()),
+            &mut self.console.out,
+        );
+        self.drain_console();
+        if let Err(fault) = result {
+            self.line(format!("cvar_set {name}: {fault:?}\n").into_bytes());
+        }
+    }
+    fn cvar_value(&mut self, name: &str) -> sdk_types::CvarValue {
+        self.cvar_value_of(name)
+    }
+    fn cvar_reset(&mut self, name: &str) {
+        let result = self
+            .console
+            .cvars
+            .set_safe(name.as_bytes(), None, &mut self.console.out);
+        self.drain_console();
+        if let Err(fault) = result {
+            self.line(format!("cvar_reset {name}: {fault:?}\n").into_bytes());
+        }
+    }
+    fn configstring(&mut self, index: usize) -> String {
+        self.server
+            .bulletin()
+            .entry(index)
+            .map(|entry| String::from_utf8_lossy(entry).into_owned())
+            .unwrap_or_default()
+    }
+    fn set_configstring(&mut self, index: usize, value: &str) {
+        if index >= server::ENTRIES {
+            self.line(format!("SV_SetConfigstring: bad index {index}\n").into_bytes());
+            return;
+        }
+        let readers: Vec<BulletinReader> = (0..self.max_clients())
+            .map(|seat| BulletinReader {
+                standing: match self.server.seats()[seat].state {
+                    SeatState::Primed => Standing::Loading,
+                    SeatState::Active => Standing::Present,
+                    _ => Standing::Away,
+                },
+                hides_server_info: self.typed_sv_flags.get(seat).copied().unwrap_or(0)
+                    & SVF_NOSERVERINFO
+                    != 0,
+            })
+            .collect();
+        let tell = self.server.bulletin_mut().post(
+            index,
+            value.as_bytes(),
+            self.facts.live,
+            &readers,
+        );
+        if let Ok(Some(tell)) = tell {
+            let lines: Vec<Vec<u8>> = self
+                .server
+                .bulletin()
+                .notices(index)
+                .map(|notices| notices.map(|notice| notice.line()).collect())
+                .unwrap_or_default();
+            for seat in 0..self.max_clients() {
+                if tell >> seat & 1 == 1 {
+                    for line in &lines {
+                        self.post(seat, line);
+                    }
+                }
+            }
+        }
+        self.defer_queued();
+    }
+    fn userinfo(&mut self, seat: sdk_types::Seat) -> String {
+        self.server
+            .seats()
+            .get(seat.index())
+            .map(|slot| String::from_utf8_lossy(&slot.userinfo).into_owned())
+            .unwrap_or_default()
+    }
+    fn set_userinfo(&mut self, seat: sdk_types::Seat, value: &str) {
+        let Some(slot) = self.server.seats_mut().get_mut(seat.index()) else {
+            return;
+        };
+        let text = value.as_bytes();
+        let name = netcode::info::value(text, b"name");
+        slot.name = name[..name.len().min(NAME_LIMIT)].to_vec();
+        slot.userinfo = text[..text.len().min(1023)].to_vec();
+    }
+    fn send_console_command(&mut self, command: &str) {
+        if !command.is_empty() {
+            self.console_commands.push(command.as_bytes().to_vec());
+        }
+    }
+    fn send_server_command(
+        &mut self,
+        seat: Option<sdk_types::Seat>,
+        command: &str,
+    ) -> Result<game_api::GameStep, sdk_types::ModuleFault> {
+        if command.len() > 1022 {
+            return Ok(sdk_types::HostStep::Done(()));
+        }
+        match seat {
+            None => self.broadcast(command.as_bytes()),
+            Some(seat) => {
+                if seat.index() < self.max_clients() {
+                    self.post(seat.index(), command.as_bytes());
+                }
+            }
+        }
+        self.next_queued_typed()
+    }
+    fn drop_client(
+        &mut self,
+        seat: sdk_types::Seat,
+        reason: &str,
+    ) -> Result<game_api::GameStep, sdk_types::ModuleFault> {
+        if seat.index() >= self.max_clients() {
+            return Ok(sdk_types::HostStep::Done(()));
+        }
+        self.queue.push(PendingTrap::DropClient {
+            seat: seat.index(),
+            reason: reason.as_bytes().to_vec(),
+        });
+        self.next_queued_typed()
+    }
+    fn link_entity(&mut self, world: &mut dyn game_api::WorldEntities, number: usize) {
+        if number < self.typed_sv_flags.len() {
+            self.typed_sv_flags[number] = world.entity(number).sv_flags;
+        }
+        if let Some(space) = self.space.as_ref() {
+            let report = self.server.link_entity(world, space, number);
+            if self.facts.loading {
+                let absmin = world.entity(number).absmin;
+                for _ in 0..report.crowded {
+                    self.line(
+                        format!(
+                            "Object {number} touching 3 areas at {:.6} {:.6} {:.6}\n",
+                            absmin[0], absmin[1], absmin[2]
+                        )
+                        .into_bytes(),
+                    );
+                }
+            }
+        }
+    }
+    fn unlink_entity(&mut self, world: &mut dyn game_api::WorldEntities, number: usize) {
+        self.server.unlink_entity(world, number);
+    }
+    fn entities_in_box(
+        &mut self,
+        world: &dyn game_api::WorldEntities,
+        mins: [f32; 3],
+        maxs: [f32; 3],
+        list: &mut [i32],
+    ) -> usize {
+        let query = Bounds { mins, maxs };
+        let mut found = Found::default();
+        self.server
+            .area_entities(world, &query, list.len(), &mut found);
+        for (slot, number) in list.iter_mut().zip(found.numbers.iter()) {
+            *slot = i32::from(*number);
+        }
+        for _ in 0..found.overflows {
+            self.line(b"SV_AreaEntities: MAXCOUNT\n".to_vec());
+        }
+        found.numbers.len()
+    }
+    fn trace(
+        &mut self,
+        world: &dyn game_api::WorldEntities,
+        start: [f32; 3],
+        mins: [f32; 3],
+        maxs: [f32; 3],
+        end: [f32; 3],
+        pass_entity: i32,
+        content_mask: i32,
+    ) -> sdk_types::Trace {
+        self.trace_typed(world, start, mins, maxs, end, pass_entity, content_mask, false)
+    }
+    fn trace_capsule(
+        &mut self,
+        world: &dyn game_api::WorldEntities,
+        start: [f32; 3],
+        mins: [f32; 3],
+        maxs: [f32; 3],
+        end: [f32; 3],
+        pass_entity: i32,
+        content_mask: i32,
+    ) -> sdk_types::Trace {
+        self.trace_typed(world, start, mins, maxs, end, pass_entity, content_mask, true)
+    }
+    fn point_contents(
+        &mut self,
+        world: &dyn game_api::WorldEntities,
+        point: [f32; 3],
+        pass_entity: i32,
+    ) -> i32 {
+        let Some(space) = self.space.as_mut() else {
+            return 0;
+        };
+        let mut collision = Collision {
+            space,
+            scratch: self.scratch,
+            rules: self.facts.rules,
+            trig: &self.facts.trig,
+        };
+        let mut found = Found::default();
+        match self.server.point_contents(
+            world,
+            &mut collision,
+            Vec3(point),
+            pass_entity,
+            &mut found,
+        ) {
+            Ok(probe) => {
+                for _ in 0..probe.tally.overflows {
+                    self.line(b"SV_AreaEntities: MAXCOUNT\n".to_vec());
+                }
+                probe.value
+            }
+            Err(error) => {
+                self.line(format!("point_contents: {error:?}\n").into_bytes());
+                0
+            }
+        }
+    }
+    fn in_pvs(&mut self, eye: [f32; 3], target: [f32; 3]) -> bool {
+        match self.space.as_ref() {
+            Some(space) => self
+                .server
+                .in_pvs(space, Vec3(eye), Vec3(target), self.facts.no_areas)
+                .map(|glance| glance.seen)
+                .unwrap_or(true),
+            None => true,
+        }
+    }
+    fn in_pvs_ignore_portals(&mut self, eye: [f32; 3], target: [f32; 3]) -> bool {
+        match self.space.as_ref() {
+            Some(space) => self
+                .server
+                .in_pvs_ignore_portals(space, Vec3(eye), Vec3(target))
+                .map(|glance| glance.seen)
+                .unwrap_or(true),
+            None => true,
+        }
+    }
+    fn set_brush_model(
+        &mut self,
+        world: &mut dyn game_api::WorldEntities,
+        number: usize,
+        name: &str,
+    ) {
+        // SV_SetBrushModel (sv_game.c:112) at typed
+        // granularity: modelindex from "*N", bounds from
+        // the submodel, bmodel set, contents -1, then link.
+        let Some(rest) = name.strip_prefix('*') else {
+            self.line(format!("SV_SetBrushModel: {name} isn't a brush model\n").into_bytes());
+            return;
+        };
+        let index: i32 = rest.trim().parse().unwrap_or(0);
+        world.set_modelindex(number, index);
+        if let Some(bounds) = self.space.as_ref().and_then(|space| {
+            space
+                .submodel_handle(index)
+                .ok()
+                .and_then(|handle| space.bounds_of(handle).ok())
+        }) {
+            world.set_bounds(number, bounds.mins.0, bounds.maxs.0);
+        }
+        world.set_bmodel(number, true);
+        world.set_contents(number, -1);
+        self.link_entity(world, number);
+    }
+    fn user_cmd(&mut self, seat: sdk_types::Seat) -> Option<sdk_types::UserCmd> {
+        self.server
+            .seats()
+            .get(seat.index())
+            .map(|slot| slot.last_usercmd)
+    }
+    fn read_file(&mut self, name: &str) -> Option<Vec<u8>> {
+        let (file, len) = self.engine.fs_open_read(name.as_bytes())?;
+        let mut bytes = alloc::vec![0u8; len];
+        let read = self.engine.fs_read(file, &mut bytes);
+        bytes.truncate(read.max(0) as usize);
+        self.engine.fs_close(file);
+        Some(bytes)
+    }
+    fn write_file(&mut self, name: &str, bytes: &[u8]) -> bool {
+        let Some(file) = self
+            .engine
+            .fs_open_write(name.as_bytes(), FsWriteMode::Write)
+        else {
+            return false;
+        };
+        let written = self.engine.fs_write(file, bytes);
+        self.engine.fs_close(file);
+        written == bytes.len()
+    }
+    fn file_list(&mut self, directory: &str, extension: &str) -> Vec<String> {
+        self.engine
+            .fs_file_list(directory.as_bytes(), extension.as_bytes())
+            .iter()
+            .map(|name| String::from_utf8_lossy(name).into_owned())
+            .collect()
+    }
+    fn argv(&mut self) -> Vec<String> {
+        self.command_argv
+            .iter()
+            .map(|arg| String::from_utf8_lossy(arg).into_owned())
+            .collect()
+    }
+    fn real_time(&mut self) -> i32 {
+        self.facts.real_time
+    }
+    fn server_info(&mut self) -> String {
+        String::from_utf8_lossy(&self.facts.serverinfo).into_owned()
+    }
+    fn adjust_area_portal_state(&mut self, entity: usize, open: bool) {
+        let areas = self
+            .server
+            .entities()
+            .get(entity)
+            .map(|data| data.areas)
+            .unwrap_or([-1, -1]);
+        if areas[1] != -1
+            && let Some(space) = self.space.as_mut()
+        {
+            let _ = space.set_area_portal(areas[0], areas[1], open);
+        }
+    }
+    fn areas_connected(&mut self, area1: i32, area2: i32) -> bool {
+        match self.space.as_ref() {
+            Some(space) => space
+                .are_areas_joined(area1, area2, self.facts.no_areas)
+                .unwrap_or(false),
+            None => true,
+        }
+    }
+    fn entity_contact(
+        &mut self,
+        world: &dyn game_api::WorldEntities,
+        mins: [f32; 3],
+        maxs: [f32; 3],
+        entity: usize,
+        capsule: bool,
+    ) -> bool {
+        let Some(space) = self.space.as_mut() else {
+            return false;
+        };
+        let mut collision = Collision {
+            space,
+            scratch: self.scratch,
+            rules: self.facts.rules,
+            trig: &self.facts.trig,
+        };
+        let sweep = Sweep {
+            start: Vec3([0.0; 3]),
+            end: Vec3([0.0; 3]),
+            bounds: ClipBounds {
+                mins: Vec3(mins),
+                maxs: Vec3(maxs),
+            },
+            mask: -1,
+            capsule,
+        };
+        self.server
+            .clip_to_entity(world, &mut collision, sweep, entity as i32)
+            .map(|probe| probe.value.start_solid)
+            .unwrap_or(false)
+    }
+    fn bot_allocate_client(&mut self) -> Option<sdk_types::Seat> {
+        let now = self.server.clocks().server_time;
+        match self.server.allocate_bot(now) {
+            Some(seat) if seat < self.max_clients() => {
+                Some(sdk_types::Seat::new(seat as u32))
+            }
+            _ => None,
+        }
+    }
+    fn bot_free_client(&mut self, seat: sdk_types::Seat) {
+        if seat.index() < self.max_clients() {
+            self.server.free_bot_client(seat.index());
+            self.bot_clears.push(seat.index());
+        }
+    }
+    fn entity_token(&mut self) -> Option<String> {
+        // COM_Parse with line breaks, the entity-token trap
+        // body at typed granularity. None only at the end
+        // with an empty token (sv_game.c:425).
+        let (text, at) = &*self.entity_parse;
+        let mut lines = formats::tokens::Lines::start();
+        let mut out = [0u8; formats::tokens::MAX_TOKEN];
+        let next = formats::tokens::next(text.as_slice(), *at, true, &mut lines, &mut out);
+        let end = out.iter().position(|&b| b == 0).unwrap_or(out.len());
+        let token = out[..end].to_vec();
+        match next {
+            Some(next) => {
+                self.entity_parse.1 = next;
+                Some(String::from_utf8_lossy(&token).into_owned())
+            }
+            None => {
+                self.entity_parse.1 = self.entity_parse.0.len();
+                (!token.is_empty()).then(|| String::from_utf8_lossy(&token).into_owned())
+            }
+        }
+    }
+    fn debug_polygon_create(&mut self, color: i32, points: &[[f32; 3]]) -> Option<i32> {
+        Some(self.engine.bot_debug_polygon_create(color, points))
+    }
+    fn debug_polygon_delete(&mut self, handle: i32) {
+        self.engine.bot_debug_polygon_delete(handle);
+    }
+    fn resume(
+        &mut self,
+        _call: game_api::GameCall,
+        _answer: game_api::GameAnswer,
+    ) -> Result<game_api::GameStep, sdk_types::ModuleFault> {
+        match self.pending.take() {
+            Some(PendingTrap::DropClient { seat, reason }) => {
+                let effects = self.server.finish_drop(seat, &reason);
+                self.perform_typed(effects);
+                self.next_queued_typed()
+            }
+            Some(_) => self.next_queued_typed(),
+            None => Ok(sdk_types::HostStep::Done(())),
+        }
+    }
+}
+
+impl<E: Engine> Dispatch<'_, E> {
+    #[allow(clippy::too_many_arguments)]
+    fn trace_typed(
+        &mut self,
+        world: &dyn game_api::WorldEntities,
+        start: [f32; 3],
+        mins: [f32; 3],
+        maxs: [f32; 3],
+        end: [f32; 3],
+        pass_entity: i32,
+        content_mask: i32,
+        capsule: bool,
+    ) -> sdk_types::Trace {
+        let Some(space) = self.space.as_mut() else {
+            return sdk_types::Trace {
+                end,
+                ..sdk_types::Trace::default()
+            };
+        };
+        let mut collision = Collision {
+            space,
+            scratch: self.scratch,
+            rules: self.facts.rules,
+            trig: &self.facts.trig,
+        };
+        let sweep = Sweep {
+            start: Vec3(start),
+            end: Vec3(end),
+            bounds: ClipBounds {
+                mins: Vec3(mins),
+                maxs: Vec3(maxs),
+            },
+            mask: content_mask,
+            capsule,
+        };
+        let mut found = Found::default();
+        match self
+            .server
+            .trace(world, &mut collision, sweep, pass_entity, &mut found)
+        {
+            Ok(probe) => {
+                for _ in 0..probe.tally.overflows {
+                    self.line(b"SV_AreaEntities: MAXCOUNT\n".to_vec());
+                }
+                let trace = probe.value;
+                sdk_types::Trace {
+                    fraction: trace.fraction,
+                    end: trace.end_pos.0,
+                    plane_normal: trace.plane.normal.0,
+                    plane_dist: trace.plane.dist,
+                    surface_flags: trace.surface_flags,
+                    contents: trace.contents,
+                    entity: trace.entity_num,
+                    all_solid: trace.all_solid,
+                    start_solid: trace.start_solid,
+                }
+            }
+            Err(error) => {
+                self.line(format!("trace: {error:?}\n").into_bytes());
+                sdk_types::Trace {
+                    end,
+                    ..sdk_types::Trace::default()
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2321,6 +2997,9 @@ mod tests {
                 pending: &mut self.pending,
                 record_traps: true,
                 queue: Vec::new(),
+                typed_sv_flags: [0; 64],
+                bot_clears: Vec::new(),
+                deferred: Vec::new(),
                 unobserved: Vec::new(),
             };
             // Queue and unobserved live in the dispatch for
@@ -2348,6 +3027,9 @@ mod tests {
                 pending: &mut self.pending,
                 record_traps: true,
                 queue: Vec::new(),
+                typed_sv_flags: [0; 64],
+                bot_clears: Vec::new(),
+                deferred: Vec::new(),
                 unobserved: Vec::new(),
             };
             let mut step = dispatch.dispatch(&trap, &mut self.guest)?;
@@ -2741,6 +3423,9 @@ mod tests {
             pending: &mut fx.pending,
             record_traps: true,
             queue: Vec::new(),
+            typed_sv_flags: [0; 64],
+            bot_clears: Vec::new(),
+            deferred: Vec::new(),
             unobserved: Vec::new(),
         };
         let step = dispatch

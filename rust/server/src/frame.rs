@@ -49,7 +49,7 @@ use crate::schedule::{self, Clocks as ScheduleClocks, Hold, Pace, Tick};
 use crate::server::{SeatEffect, SeatOccupant, SeatState, Server};
 use crate::sight::{Audience, Entity as SightEntity, Picker, Portal, Refusal, Viewer};
 use crate::wire::Outgoing;
-use crate::world::{GuestEntities, PlayerLayout};
+use game_api::WorldEntities;
 
 /// `SVF_NOCLIENT` (g_public.h:32): never sent to anyone.
 const SVF_NOCLIENT: i32 = 0x0000_0001;
@@ -95,17 +95,16 @@ pub const MAX_SNAPSHOT_ENTITIES: usize = 256;
 /// (`MAX_MAP_AREA_BYTES`); `report` sends at most this many.
 pub const AREA_BYTES: usize = 32;
 
-/// The guest world one snapshot or frame reads: the entity view
-/// and the player-state layout over the same guest slice, plus
-/// the collision world borrowed for the call. The host builds
-/// this per entry from the VM memory and the map world it
-/// borrows (M3.7 wires the product's; the dry run supplies a
-/// synthetic map and a scripted guest slice). One bundle, so
-/// no caller can hand the domain entities from one map and
-/// areas from another.
+/// The world one snapshot or frame reads: the game's
+/// shared entities and player states through the
+/// [`WorldEntities`] split, plus the collision world
+/// borrowed for the call. A QVM game lends a
+/// guest-entities view over its memory; a native SDK
+/// game lends its dense vectors. The host builds this per
+/// entry; one bundle, so no caller can hand the domain
+/// entities from one map and areas from another.
 pub struct SnapshotWorld<'a> {
-    pub guest: GuestEntities<'a>,
-    pub players: PlayerLayout,
+    pub guest: &'a mut dyn WorldEntities,
     pub space: &'a Space,
 }
 
@@ -451,7 +450,7 @@ impl Server {
         let slot = &self.seats()[seat];
         if slot.state == SeatState::Zombie
             || slot.occupant == SeatOccupant::Nobody
-            || seat >= world.players.count
+            || seat >= world.guest.player_count()
         {
             // No guest entity, or a zombie: the empty frame
             // stands, player state and area byte count left
@@ -461,7 +460,7 @@ impl Server {
                 effects: Vec::new(),
             });
         }
-        let player = world.guest.player_state(world.players, seat);
+        let player = world.guest.player_state(seat);
         self.seats_mut()[seat]
             .snapshot
             .ring
@@ -498,16 +497,16 @@ impl Server {
         let mut effects = Vec::new();
         let mut candidates = Vec::new();
         for number in 0..world.guest.count() {
-            if !world.guest.entity(number).linked() {
+            let entity = world.guest.entity(number);
+            if !entity.linked {
                 continue;
             }
-            if world.guest.entity(number).number() != number as i32 {
+            if entity.number() != number as i32 {
                 effects.push(console(true, b"FIXING ENT->S.NUMBER!!!\n".to_vec()));
-                world.guest.entity_mut(number).set_number(number as i32);
+                world.guest.set_number(number, number as i32);
             }
-            let entity = world.guest.entity(number);
-            let flags = entity.sv_flags();
-            let state = entity.state();
+            let flags = entity.sv_flags;
+            let state = entity.state;
             // A portal's surface is `s.origin` (words 23-25),
             // its camera `s.origin2` (words 26-28), its range
             // `s.generic1` (word 51); broadcast entities
@@ -525,7 +524,7 @@ impl Server {
                     only: flags & SVF_SINGLECLIENT != 0,
                     all_but: flags & SVF_NOTSINGLECLIENT != 0,
                     mask: flags & SVF_CLIENTMASK != 0,
-                    value: entity.single_client(),
+                    value: entity.single_client,
                 },
                 footprint: self
                     .entities
@@ -569,7 +568,7 @@ impl Server {
         }
         let mut copied = 0i32;
         for &number in &numbers {
-            let state = world.guest.entity(usize::from(number)).state();
+            let state = world.guest.entity(usize::from(number)).state;
             let len = self.entity_ring.states.len() as i32;
             let at = self.entity_ring.stored.rem_euclid(len) as usize;
             self.entity_ring.states[at] = state;
@@ -850,7 +849,7 @@ impl Server {
             // guest entity shows 999, a bot 0, a person the mean
             // of acknowledged round trips. Only a person's ping
             // is written into the guest player state.
-            let who = if slot.state != SeatState::Active || seat >= world.players.count {
+            let who = if slot.state != SeatState::Active || seat >= world.guest.player_count() {
                 Occupant::Away
             } else if slot.occupant == SeatOccupant::Bot {
                 Occupant::Bot
@@ -870,7 +869,7 @@ impl Server {
             let shown = liveness::ping(who, &rounds);
             self.seats_mut()[seat].timing.ping = shown;
             if who == Occupant::Person {
-                world.guest.write_player_ping(world.players, seat, shown);
+                world.guest.write_player_ping(seat, shown);
             }
         }
     }
@@ -1144,7 +1143,7 @@ mod tests {
     // deleting one is a defect report, not an edit.
     use super::*;
     use crate::server::VoicePacket;
-    use crate::world::{EntityFields, GuestLayout, PlayerLayout};
+    use crate::world::{EntityFields, GuestEntities, GuestLayout, PlayerLayout};
     use alloc::vec;
     use collision::Space;
 
@@ -1239,23 +1238,27 @@ mod tests {
     }
 
     fn world<'a>(memory: &'a mut [u8], space: &'a Space) -> SnapshotWorld<'a> {
-        SnapshotWorld {
-            guest: GuestEntities::new(
-                memory,
-                GuestLayout {
-                    base: 0,
-                    stride: 1024,
-                    count: ENTITIES,
-                    fields: EntityFields::SHARED,
-                },
-            ),
-            players: PlayerLayout {
-                base: PLAYERS_AT,
-                stride: 512,
-                count: 8,
-            },
-            space,
-        }
+        // The guest view is leaked per test world: the
+        // bundle borrows it as a trait object and the test
+        // has no owner slot to keep it in.
+        let guest: &'a mut GuestEntities<'a> =
+            alloc::boxed::Box::leak(alloc::boxed::Box::new(
+                GuestEntities::new(
+                    memory,
+                    GuestLayout {
+                        base: 0,
+                        stride: 1024,
+                        count: ENTITIES,
+                        fields: EntityFields::SHARED,
+                    },
+                )
+                .with_players(PlayerLayout {
+                    base: PLAYERS_AT,
+                    stride: 512,
+                    count: 8,
+                }),
+            ));
+        SnapshotWorld { guest, space }
     }
 
     fn frame_facts() -> FrameFacts<'static> {

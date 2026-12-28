@@ -142,6 +142,9 @@ pub trait WorldEntities {
     fn set_bounds(&mut self, number: usize, mins: Vec3, maxs: Vec3);
     fn set_contents(&mut self, number: usize, contents: i32);
     fn set_bmodel(&mut self, number: usize, bmodel: bool);
+    /// The shared-entity flags write: the host clears
+    /// `SVF_BOT` on a freed bot seat between calls.
+    fn set_sv_flags(&mut self, number: usize, sv_flags: i32);
     fn set_modelindex(&mut self, number: usize, modelindex: i32);
     /// Seats whose player state the game located.
     fn player_count(&self) -> usize;
@@ -231,6 +234,11 @@ impl WorldEntities for NativeWorld {
     fn set_modelindex(&mut self, number: usize, modelindex: i32) {
         if let Some(entity) = self.entities.get_mut(number) {
             sdk_types::entity_state::set_modelindex(&mut entity.state, modelindex);
+        }
+    }
+    fn set_sv_flags(&mut self, number: usize, sv_flags: i32) {
+        if let Some(entity) = self.entities.get_mut(number) {
+            entity.sv_flags = sv_flags;
         }
     }
 

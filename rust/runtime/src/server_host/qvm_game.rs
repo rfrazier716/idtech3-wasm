@@ -27,7 +27,9 @@ use alloc::vec::Vec;
 
 use qvm::{Activation, Exit, GuestMemory, Module, ModuleError};
 
-use super::game::{Game, GameAnswer, GameCall, GuestAccess, Trap, TrapSink, TrapStep};
+use super::game::{
+    Game, GameAnswer, GameCall, GameSink, GuestAccess, Trap, TrapSink, TrapStep,
+};
 use crate::output::Fault;
 
 /// The game QVM, owned by the host from spawn (M3.10) to
@@ -307,11 +309,11 @@ impl QvmGame {
 }
 
 impl Game for QvmGame {
-    fn call(&mut self, sink: &mut dyn TrapSink, call: GameCall) -> Result<GameAnswer, Fault> {
+    fn call(&mut self, sink: &mut dyn GameSink, call: GameCall) -> Result<GameAnswer, Fault> {
         // `vm->programStack = dataMask + 1` (vm.c:683): the
         // outermost activation enters at the memory size.
         let first = self.enter(call, self.module.memory_size())?;
-        self.drive(sink, first)
+        self.drive(sink as &mut dyn TrapSink, first)
     }
 
     fn guest_mut(&mut self) -> Option<&mut dyn GuestAccess> {
@@ -464,11 +466,18 @@ mod tests {
     /// and answers the suspended trap with the scripted value.
     #[derive(Default)]
     struct ScriptSink {
+        host: super::super::game::NullGameHost,
         traps: Vec<Trap>,
         steps: Vec<TrapStep>,
         nested: Vec<(GameCall, Result<GameAnswer, Fault>)>,
         nested_answer: i32,
         exits: Vec<(GameCall, i32)>,
+    }
+
+    impl GameSink for ScriptSink {
+        fn game_host(&mut self) -> &mut dyn game_api::GameHost {
+            &mut self.host
+        }
     }
 
     impl TrapSink for ScriptSink {
@@ -589,7 +598,15 @@ mod tests {
         let mut game = QvmGame::load(&image(&code, lit)).expect("loads");
         // A sink that faults G_ERROR as dispatch does and nests
         // the drop.
-        struct ErrorSink;
+        #[derive(Default)]
+        struct ErrorSink {
+            host: super::super::game::NullGameHost,
+        }
+        impl GameSink for ErrorSink {
+            fn game_host(&mut self) -> &mut dyn game_api::GameHost {
+                &mut self.host
+            }
+        }
         impl TrapSink for ErrorSink {
             fn dispatch(
                 &mut self,
@@ -614,13 +631,13 @@ mod tests {
             }
         }
         let fault = game
-            .call(&mut ErrorSink, GameCall::RunFrame { time: 0 })
+            .call(&mut ErrorSink::default(), GameCall::RunFrame { time: 0 })
             .expect_err("G_ERROR faults");
         assert_eq!(fault, Fault::Drop(String::from("boom")));
         // Guest reusable after the fault: a fresh call enters
         // cleanly (and faults the same way, by construction).
         let fault = game
-            .call(&mut ErrorSink, GameCall::ClientDisconnect { seat: 0 })
+            .call(&mut ErrorSink::default(), GameCall::ClientDisconnect { seat: 0 })
             .expect_err("still faults");
         assert_eq!(fault, Fault::Drop(String::from("boom")));
     }

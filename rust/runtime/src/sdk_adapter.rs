@@ -618,6 +618,12 @@ impl GameBridge<'_> {
     }
 }
 
+impl crate::server_host::GameSink for GameBridge<'_> {
+    fn game_host(&mut self) -> &mut dyn GameHost {
+        self.host
+    }
+}
+
 impl TrapSink for GameBridge<'_> {
     fn dispatch(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<TrapStep, Fault> {
         if let Some(value) = math_mem_trap(trap, guest, true) {

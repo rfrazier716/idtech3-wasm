@@ -9,6 +9,7 @@
 
 mod engine;
 mod game;
+mod native;
 mod lifecycle;
 mod qvm_game;
 mod traps;
@@ -37,8 +38,10 @@ pub use engine::{
     FsWriteMode, HarnessEntity, HarnessNet, HarnessPlayer, HarnessTick, PakChecksums,
 };
 pub use game::{
-    BufferFill, Game, GameAnswer, GameCall, GuestAccess, GuestBytes, Trap, TrapSink, TrapStep,
+    BufferFill, Game, GameAnswer, GameCall, GameSink, GuestAccess, GuestBytes, NullGameHost, Trap, TrapSink,
+    TrapStep,
 };
+pub use native::{GameSlot, NativeGame};
 pub use lifecycle::{
     LifecycleFacts, LifecycleOutcome, PendingSequence, RestartStage, ShutdownStage, SpawnKind,
     SpawnStage, resume_matches, spawn_request,
@@ -669,16 +672,15 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// memory (M3.7); false before that, as the resend then
     /// includes server info.
     fn seat_hides_server_info(&mut self, seat: usize) -> bool {
-        let Some(located) = self.located else {
+        if self.located.is_none() && !self.game.is_native() {
             return false;
-        };
-        let Some(guest) = self.game.guest_mut() else {
-            return false;
-        };
-        let at = located.entities.base as u32
-            + seat as u32 * located.entities.stride as u32
-            + located.entities.fields.sv_flags as u32;
-        guest.word(at) & 0x200 != 0
+        }
+        let located = self.located;
+        let mut hides = false;
+        self.game.with_world(located, &mut |world| {
+            hides = world.entity(seat).sv_flags & 0x200 != 0;
+        });
+        hides
     }
 
     /// The ledger observer after one tick (`Harness_MatchTick`,
@@ -971,6 +973,9 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             pending: pending_trap,
             record_traps: *record_traps,
             queue: Vec::new(),
+            typed_sv_flags: [0; 64],
+            bot_clears: Vec::new(),
+            deferred: Vec::new(),
             unobserved: Vec::new(),
         };
         // The transcript ret is recorded inside the call, at
@@ -978,7 +983,19 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         // VM_Call records it; a fault records no ret. Nothing
         // is synthesized here from the mapped answer.
         let result = game.call(&mut dispatch, call);
+        let bot_clears = core::mem::take(&mut dispatch.bot_clears);
         drop(dispatch);
+        if !bot_clears.is_empty() {
+            // The typed face's `SV_BotFreeClient` guest
+            // half: clear `SVF_BOT` through the module
+            // world between calls.
+            game.with_world(*located, &mut |world| {
+                for seat in &bot_clears {
+                    let flags = world.entity(*seat).sv_flags;
+                    world.set_sv_flags(*seat, flags & !0x8);
+                }
+            });
+        }
         if result.is_err() {
             // A fault unwinds every activation; no pending
             // trap survives it, as C's longjmp left none.
@@ -1148,12 +1165,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         let effects = self.server.enter_world(seat, cmd);
         self.perform_resending(effects, &mut console, hides_server_info)?;
         // The seat entity number is written before the begin call
-        // (sv_client.c:958), a between-call guest write.
-        if let (Some(located), Some(guest)) = (self.located, self.game.guest_mut()) {
-            let at = located.entities.base
-                + seat * located.entities.stride
-                + located.entities.fields.number;
-            guest.set_word(at as u32, seat as i32);
+        // (sv_client.c:958), a between-call world write.
+        if self.located.is_some() || self.game.is_native() {
+            let located = self.located;
+            self.game.with_world(located, &mut |world| {
+                world.set_number(seat, seat as i32);
+            });
         }
         self.call_game(GameCall::ClientBegin { seat })?;
         self.drain_trap_console(&mut console);
@@ -1260,16 +1277,16 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     self.server.note_message_acked(seat, message, now);
                 }
                 SeatEffect::BotFree { seat } => {
-                    // `SV_BotFreeClient`'s guest half: clear
+                    // `SV_BotFreeClient`'s world half: clear
                     // `SVF_BOT` on the seat's entity
                     // (sv_bot.c:86). Inside a trap, dispatch
                     // does the same through its guest borrow.
-                    if let (Some(located), Some(guest)) = (self.located, self.game.guest_mut()) {
-                        let at = located.entities.base
-                            + seat * located.entities.stride
-                            + located.entities.fields.sv_flags;
-                        let flags = guest.word(at as u32);
-                        guest.set_word(at as u32, flags & !0x8);
+                    if self.located.is_some() || self.game.is_native() {
+                        let located = self.located;
+                        self.game.with_world(located, &mut |world| {
+                            let flags = world.entity(seat).sv_flags;
+                            world.set_sv_flags(seat, flags & !0x8);
+                        });
                     }
                 }
                 // `SnapshotNow` is intercepted by
@@ -1893,35 +1910,53 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// located game and a loaded map there is nothing to
     /// compose from; the send is a no-op, as the
     /// final-message path already settles it.
+
+    /// Lends the snapshot world: the module's entities
+    /// and player states through the `WorldEntities`
+    /// split (guest view for QVM, dense vectors for a
+    /// native module) beside the collision space. `None`
+    /// when no map is loaded, or when a QVM game has not
+    /// located its data and has no world to lend.
+    fn with_snapshot_world<R>(
+        &mut self,
+        f: impl FnOnce(&mut Server, &mut SnapshotWorld<'_>) -> R,
+    ) -> Option<R> {
+        if self.located.is_none() && !self.game.is_native() {
+            return None;
+        }
+        let space = self.space.as_ref()?;
+        let located = self.located;
+        let server = &mut self.server;
+        let game = &mut self.game;
+        let mut result = None;
+        let mut f = Some(f);
+        game.with_world(located, &mut |world| {
+            let mut snapshot_world = SnapshotWorld {
+                guest: world,
+                space,
+            };
+            if let Some(f) = f.take() {
+                result = Some(f(server, &mut snapshot_world));
+            }
+        });
+        result
+    }
+
     pub fn send_client_snapshot_internal(
         &mut self,
         seat: usize,
         facts: &SnapshotFacts<'_>,
     ) -> Result<SeatOutcome, Fault> {
-        let (Some(located), Some(space)) = (self.located, self.space.as_ref()) else {
+        let Some(composed) = self.with_snapshot_world(|server, world| {
+            server.compose_snapshot(seat, world, facts)
+        }) else {
             return Ok(SeatOutcome {
                 seat: Some(seat),
                 step: Step::Done,
                 console: Vec::new(),
             });
         };
-        let Some(guest) = self.game.guest_mut() else {
-            return Ok(SeatOutcome {
-                seat: Some(seat),
-                step: Step::Done,
-                console: Vec::new(),
-            });
-        };
-        let composed = {
-            let mut world = SnapshotWorld {
-                guest: server::GuestEntities::new(guest.data_mut(), located.entities),
-                players: located.players,
-                space,
-            };
-            self.server
-                .compose_snapshot(seat, &mut world, facts)
-                .map_err(snapshot_fault)?
-        };
+        let composed = composed.map_err(snapshot_fault)?;
         self.perform_composed(seat, composed)
     }
 
@@ -1930,18 +1965,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// the calculation is skipped (the frame only reaches
     /// here running, which in the product means located).
     fn calc_pings_internal(&mut self) {
-        let (Some(located), Some(space)) = (self.located, self.space.as_ref()) else {
-            return;
-        };
-        let Some(guest) = self.game.guest_mut() else {
-            return;
-        };
-        let mut world = SnapshotWorld {
-            guest: server::GuestEntities::new(guest.data_mut(), located.entities),
-            players: located.players,
-            space,
-        };
-        self.server.calc_pings(&mut world);
+        self.with_snapshot_world(|server, world| server.calc_pings(world));
     }
 
     fn perform_composed(
@@ -3792,19 +3816,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         facts: &LifecycleFacts,
         console: &mut Vec<Vec<u8>>,
     ) -> Result<(), Fault> {
-        let (Some(located), Some(space)) = (self.located, self.space.as_ref()) else {
-            return Ok(());
-        };
-        let Some(guest) = self.game.guest_mut() else {
-            return Ok(());
-        };
-        // Split borrows: guest from the game, space and
-        // server from their fields. The world borrows
-        // the guest slice; the snapshot call borrows
-        // the rest of the host, so compose through the
-        // domain and transmit here rather than calling
-        // `send_client_snapshot` (which would re-borrow
-        // the game field the guest came from).
+        // Compose through the domain and transmit here
+        // rather than calling `send_client_snapshot`,
+        // which would re-borrow the game field the world
+        // came from.
         let snapshot_facts = SnapshotFacts {
             now_ms: facts.milliseconds,
             pad_packets: 0,
@@ -3819,16 +3834,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             },
             lan: &[],
         };
-        let composed = {
-            let mut world = SnapshotWorld {
-                guest: server::GuestEntities::new(guest.data_mut(), located.entities),
-                players: located.players,
-                space,
-            };
-            self.server
-                .compose_snapshot(seat, &mut world, &snapshot_facts)
-                .map_err(snapshot_fault)?
+        let Some(composed) = self.with_snapshot_world(|server, world| {
+            server.compose_snapshot(seat, world, &snapshot_facts)
+        }) else {
+            return Ok(());
         };
+        let composed = composed.map_err(snapshot_fault)?;
         let mut lines = Vec::new();
         self.perform(composed.effects, &mut lines)?;
         Self::merge_lines(console, lines);
@@ -4061,7 +4072,14 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                                 if facts.bot_enable { b"1" } else { b"0" },
                                 &mut console,
                             );
-                            let image = match self.engine.fs_open_read(b"vm/qagame.qvm") {
+                            // A native SDK module is linked
+                            // into the binary and names no
+                            // image; its pack carries assets
+                            // only, so the read is skipped
+                            // rather than failing the spawn.
+                            let image = if !self.game.needs_image() {
+                                Vec::new()
+                            } else { match self.engine.fs_open_read(b"vm/qagame.qvm") {
                                 Some((file, len)) => {
                                     let mut bytes = alloc::vec![0u8; len];
                                     let read = self.engine.fs_read(file, &mut bytes);
@@ -4074,7 +4092,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                                         "VM_Create on game failed",
                                     )));
                                 }
-                            };
+                            } };
                             self.game.load(&image)?;
                             self.game_loaded = true;
                             if let Some(guest) = self.game.guest_mut() {
@@ -4096,13 +4114,15 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                             })?;
                             self.drain_trap_lines(&mut console);
                             self.settle_frames(&mut console, true, 3)?;
-                            // Baselines from the located guest.
-                            if let (Some(located), Some(guest)) =
-                                (self.located, self.game.guest_mut())
-                            {
-                                let mut entities =
-                                    server::GuestEntities::new(guest.data_mut(), located.entities);
-                                self.server.create_baselines(&mut entities);
+                            // Baselines from the module world:
+                            // located guest view for QVM, dense
+                            // vectors for a native module.
+                            if self.located.is_some() || self.game.is_native() {
+                                let located = self.located;
+                                let server = &mut self.server;
+                                self.game.with_world(located, &mut |world| {
+                                    server.create_baselines(world);
+                                });
                             }
                             self.reconnect_seats(&mut console, order.kick_bots, None)?;
                             self.settle_frames(&mut console, true, 1)?;
