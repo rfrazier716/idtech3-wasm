@@ -34,7 +34,7 @@ use runtime::client_host::ui::UiFileLoader;
 use runtime::client_host::{
     FrameArgs, QvmCgame, Request as ClientRequest, UiCall, key_for_name, keynum_to_string,
 };
-use runtime::engine_step::{EngineFault, StepFacts, StepLeg};
+use runtime::engine_step::{EngineFault, StepFacts, StepLeg, TimingConfig};
 use runtime::engine_wiring::Subsystems;
 use runtime::mumble::MumbleLink;
 use runtime::render::gpu::Gpu;
@@ -3490,15 +3490,11 @@ impl<G: Gpu> EngineComposition<G> {
         requests: &mut Vec<HostRequest>,
         second_pass_done: bool,
         server_frame_eligible: bool,
+        msec: i32,
     ) {
         if self.demo_feed.is_some() {
             return;
         }
-        let msec = if self.fixedtime_ms > 0 {
-            self.fixedtime_ms
-        } else {
-            50
-        };
         if self.server_running && server_frame_eligible {
             // SV_Frame once, between the two command
             // passes. EventLoop1 already delivered the
@@ -3576,15 +3572,16 @@ impl<G: Gpu> EngineComposition<G> {
         }
     }
 
-    /// Demo feed + client frame leg. Feeds one chunk per
-    /// step (whole records parse in the domain), runs the
-    /// client frame so cgame time/screen settle, counts
-    /// frames for seeded evidence.
+    /// Demo feed + client frame leg. Feeds at most one
+    /// record per step (whole records parse in the domain),
+    /// runs the client frame so cgame time/screen settle,
+    /// counts frames for seeded evidence.
     fn settle_demo(
         &mut self,
         now_ms: i32,
         requests: &mut Vec<HostRequest>,
         second_pass_done: bool,
+        msec: i32,
     ) {
         if self.demo_feed.is_none() {
             return;
@@ -3595,7 +3592,15 @@ impl<G: Gpu> EngineComposition<G> {
         }
         let paks = runtime::client::PakFacts::default();
         self.refresh_client_net();
-        if let Some((bytes, at)) = self.demo_feed.as_mut() {
+        // On real time, read on only once game time reaches
+        // the newest snapshot (CL_SetCGameTime). timedemo and
+        // fixedtime take a record every step.
+        let core = &self.client_host.core;
+        let due = self.fixedtime_ms > 0
+            || core.settings.timedemo
+            || core.state != runtime::client::SessionState::Active
+            || core.server_time_ms >= core.snap.summary.server_time_ms;
+        if due && let Some((bytes, at)) = self.demo_feed.as_mut() {
             // One demo record per step: feeding faster
             // parses the whole file in a few frames and
             // eof ends playback before cgame draws it.
@@ -3613,11 +3618,6 @@ impl<G: Gpu> EngineComposition<G> {
             self.settle_host_step(step, requests);
             if eof { /* keep feeding empty until domain ends */ }
         }
-        let msec = if self.fixedtime_ms > 0 {
-            self.fixedtime_ms
-        } else {
-            50
-        };
         match self.client_host.frame(msec, now_ms, &paks) {
             Ok(step) => self.settle_host_step(step, requests),
             Err(f) => Self::log_req(requests, alloc::format!("raw demo frame fault: {f:?}")),
@@ -4085,8 +4085,18 @@ impl<G: Gpu> EngineComposition<G> {
             };
             let mut timed = frame.clone();
             timed.now_ms = now_ms as u32;
-            let (outcome, _rest, _req) =
-                settle_frame(&mut self.wiring, &timed, StepFacts::default(), &mut subs);
+            // Com_ModifyMsec facts: the step's game time is
+            // the time since the last one unless fixedtime
+            // says otherwise.
+            let facts = StepFacts {
+                timing: TimingConfig {
+                    server_running: self.server_running,
+                    fixed_time_ms: self.fixedtime_ms,
+                    ..TimingConfig::default()
+                },
+                ..StepFacts::default()
+            };
+            let (outcome, _rest, _req) = settle_frame(&mut self.wiring, &timed, facts, &mut subs);
             outcome
         };
         self.server_msec_total += server_msec;
@@ -4160,8 +4170,15 @@ impl<G: Gpu> EngineComposition<G> {
         if !second_pass_done {
             self.collect_loopback_packets(now_ms, &mut requests);
         }
-        self.settle_demo(now_ms, &mut requests, second_pass_done);
-        self.settle_loopback(now_ms, &mut requests, second_pass_done, !second_pass_done);
+        let msec = outcome.msec;
+        self.settle_demo(now_ms, &mut requests, second_pass_done, msec);
+        self.settle_loopback(
+            now_ms,
+            &mut requests,
+            second_pass_done,
+            !second_pass_done,
+            msec,
+        );
         self.drain_harness(&mut requests);
         // Renderer frame settlement: begin, gamma values,
         // present. Scene submission (cgame traps) is the
