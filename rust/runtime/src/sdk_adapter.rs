@@ -163,6 +163,16 @@ fn parse_ref_def(guest: &dyn GuestAccess, at: u32) -> sdk_types::SceneView {
 /// (matrix, angle vectors, perpendicular, floor, ceil at
 /// 107..=111) over the cgame and UI numbering (floor,
 /// ceil, acos).
+/// SnapVector rounding: nearest integer, halves away
+/// from zero, as the stock trap's rint-style answer.
+fn snap_component(value: f32) -> f32 {
+    if value >= 0.0 {
+        math::floor_f32(value + 0.5)
+    } else {
+        math::ceil_f32(value - 0.5)
+    }
+}
+
 fn math_mem_trap(trap: &Trap, guest: &mut dyn GuestAccess, game: bool) -> Option<i32> {
     let f = |n: usize| trap.float_arg(n);
     let bits = |value: f32| value.to_bits() as i32;
@@ -172,7 +182,7 @@ fn math_mem_trap(trap: &Trap, guest: &mut dyn GuestAccess, game: bool) -> Option
             for i in 0..count as u32 {
                 guest.set_byte(at.wrapping_add(i), value);
             }
-            trap.arg(1)
+            0
         }
         101 => {
             // Forward copy, overlapping included, as the
@@ -182,7 +192,7 @@ fn math_mem_trap(trap: &Trap, guest: &mut dyn GuestAccess, game: bool) -> Option
                 let byte = guest.byte(src.wrapping_add(i));
                 guest.set_byte(dst.wrapping_add(i), byte);
             }
-            trap.arg(1)
+            0
         }
         102 => {
             let value = guest.string(trap.arg(2) as u32);
@@ -192,7 +202,7 @@ fn math_mem_trap(trap: &Trap, guest: &mut dyn GuestAccess, game: bool) -> Option
                 &value,
                 BufferFill::Strncpyz,
             );
-            trap.arg(1)
+            0
         }
         103 => bits(math::sin_f64(f64::from(f(1))) as f32),
         104 => bits(math::cos_f64(f64::from(f(1))) as f32),
@@ -219,16 +229,7 @@ fn math_mem_trap(trap: &Trap, guest: &mut dyn GuestAccess, game: bool) -> Option
         }
         108 if game => {
             let angles = guest.vec3(trap.arg(1) as u32);
-            let turn = |degrees: f32| {
-                let radians = f64::from(degrees) * (core::f64::consts::PI * 2.0 / 360.0);
-                (math::sin_f64(radians) as f32, math::cos_f64(radians) as f32)
-            };
-            let (sy, cy) = turn(angles[1]);
-            let (sp, cp) = turn(angles[0]);
-            let (sr, cr) = turn(angles[2]);
-            let forward = [cp * cy, cp * sy, -sp];
-            let right = [-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp];
-            let up = [cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp];
+            let (forward, right, up) = math::angle_vectors(angles);
             if trap.arg(2) != 0 {
                 guest.set_vec3(trap.arg(2) as u32, forward);
             }
@@ -540,7 +541,14 @@ impl GameModule for QvmGameAdapter {
             cvars,
             pending: None,
         };
+        let client_connect = matches!(call, SdkGameCall::ClientConnect { .. });
         match guest.call(&mut sink, sdk_game_call(call)) {
+            // A guest that does not refuse the seat allows
+            // it; Done here would lose that answer.
+            Ok(GameAnswer::Done) if client_connect => Ok(SdkGameAnswer::ClientConnect {
+                allow: true,
+                deny_reason: String::new(),
+            }),
             Ok(GameAnswer::Done) => Ok(SdkGameAnswer::Done),
             Ok(GameAnswer::Refused(reason)) => Ok(SdkGameAnswer::ClientConnect {
                 allow: false,
@@ -796,10 +804,11 @@ impl TrapSink for GameBridge<'_> {
                 answer(0)
             }
             23 => {
+                // arg(1) is a gentity_t pointer, not a number.
+                let number = self.entity_number(guest, arg(1));
                 let name = text(guest, arg(2));
                 let mut world = self.world(guest);
-                self.host
-                    .set_brush_model(&mut world, arg(1).max(0) as usize, &name);
+                self.host.set_brush_model(&mut world, number, &name);
                 answer(0)
             }
             24 | 43 => {
@@ -834,8 +843,8 @@ impl TrapSink for GameBridge<'_> {
                 guest.vec3(arg(2) as u32),
             ))),
             28 => {
-                self.host
-                    .adjust_area_portal_state(arg(1).max(0) as usize, arg(2) != 0);
+                let number = self.entity_number(guest, arg(1));
+                self.host.adjust_area_portal_state(number, arg(2) != 0);
                 answer(0)
             }
             29 => answer(i32::from(self.host.areas_connected(arg(1), arg(2)))),
@@ -867,12 +876,13 @@ impl TrapSink for GameBridge<'_> {
             }
             33 | 44 => {
                 let (mins, maxs) = (guest.vec3(arg(1) as u32), guest.vec3(arg(2) as u32));
+                let number = self.entity_number(guest, arg(3));
                 let world = self.world(guest);
                 answer(i32::from(self.host.entity_contact(
                     &world,
                     mins,
                     maxs,
-                    arg(3).max(0) as usize,
+                    number,
                     trap.number == 44,
                 )))
             }
@@ -887,9 +897,10 @@ impl TrapSink for GameBridge<'_> {
                 answer(0)
             }
             36 => match self.host.user_cmd(Seat::new(arg(1).max(0) as u32)) {
+                // Stock G_GET_USERCMD answers 0 on success.
                 Some(cmd) => {
                     write_usercmd(guest, arg(2) as u32, &cmd);
-                    answer(1)
+                    answer(0)
                 }
                 None => answer(0),
             },
@@ -945,15 +956,15 @@ impl TrapSink for GameBridge<'_> {
                 guest.set_vec3(
                     at,
                     [
-                        math::floor_f32(value[0] + 0.5),
-                        math::floor_f32(value[1] + 0.5),
-                        math::floor_f32(value[2] + 0.5),
+                        snap_component(value[0]),
+                        snap_component(value[1]),
+                        snap_component(value[2]),
                     ],
                 );
                 answer(0)
             }
             45 => answer(self.files.seek(arg(1), arg(2), arg(3))),
-            200..=581 => {
+            200..=211 | 300..=318 | 400..=423 | 500..=581 => {
                 let legacy = LegacyTrap::new(trap.number, &trap.args);
                 match self
                     .host
@@ -1550,11 +1561,12 @@ impl CgameTrapSink for CgameBridge<'_> {
                     &name,
                 ) {
                     Some((origin, axis)) => {
+                        // orientation_t: origin first, then axis.
                         let at = arg(1) as u32;
+                        guest.set_vec3(at, origin);
                         for (i, row) in axis.iter().enumerate() {
-                            guest.set_vec3(at + 12 * i as u32, *row);
+                            guest.set_vec3(at + 12 + 12 * i as u32, *row);
                         }
-                        guest.set_vec3(at + 36, origin);
                         answer(1)
                     }
                     None => answer(0),
@@ -1570,11 +1582,18 @@ impl CgameTrapSink for CgameBridge<'_> {
                 answer(0)
             }
             50 => {
+                // gameState_t: stringOffsets[1024], then
+                // stringData[16000] with dataCount after it.
+                // Offset 0 means empty, so data starts at 1
+                // with stringData[0] as the empty string.
                 let strings = self.host.game_state();
                 let at = arg(1) as u32;
-                let mut data_count = 0usize;
-                for (i, value) in strings.iter().enumerate().take(1024) {
-                    if value.is_empty() {
+                guest.set_byte(at + 4096, 0);
+                let mut data_count = 1usize;
+                for i in 0..1024 {
+                    let value = strings.get(i).map(String::as_str).unwrap_or("");
+                    if value.is_empty() || data_count + value.len() + 1 > 16000 {
+                        guest.set_word(at + 4 * i as u32, 0);
                         continue;
                     }
                     guest.set_word(at + 4 * i as u32, data_count as i32);
@@ -1668,9 +1687,9 @@ impl CgameTrapSink for CgameBridge<'_> {
                 guest.set_vec3(
                     at,
                     [
-                        math::floor_f32(value[0] + 0.5),
-                        math::floor_f32(value[1] + 0.5),
-                        math::floor_f32(value[2] + 0.5),
+                        snap_component(value[0]),
+                        snap_component(value[1]),
+                        snap_component(value[2]),
                     ],
                 );
                 answer(0)
@@ -1935,10 +1954,10 @@ impl UiTrapSink for UiBridge<'_> {
                 answer(0)
             }
             9 => {
-                let value = self.host.cvar_info_string(arg(3) as u32);
+                let value = self.host.cvar_info_string(arg(1) as u32);
                 guest.write_buffer(
-                    arg(1) as u32,
-                    arg(2),
+                    arg(2) as u32,
+                    arg(3),
                     value.as_bytes(),
                     BufferFill::Strncpyz,
                 );
@@ -2107,11 +2126,12 @@ impl UiTrapSink for UiBridge<'_> {
                     &name,
                 ) {
                     Some((origin, axis)) => {
+                        // orientation_t: origin first, then axis.
                         let at = arg(1) as u32;
+                        guest.set_vec3(at, origin);
                         for (i, row) in axis.iter().enumerate() {
-                            guest.set_vec3(at + 12 * i as u32, *row);
+                            guest.set_vec3(at + 12 + 12 * i as u32, *row);
                         }
-                        guest.set_vec3(at + 36, origin);
                         answer(1)
                     }
                     None => answer(0),
@@ -2180,27 +2200,48 @@ impl UiTrapSink for UiBridge<'_> {
                 answer(0)
             }
             44 => {
+                // uiClientState_t: connState, connectPacketCount,
+                // clientNum, then three MAX_STRING_CHARS buffers.
                 let state = self.host.client_state();
                 let at = arg(1) as u32;
-                guest.set_word(at, state.connect_packet_count);
-                guest.set_word(at + 4, state.client_num);
-                guest.write_buffer(
-                    at + 8,
-                    256,
-                    state.server_name.as_bytes(),
-                    BufferFill::Strncpyz,
-                );
+                guest.set_word(at, state.conn_state);
+                guest.set_word(at + 4, state.connect_packet_count);
+                guest.set_word(at + 8, state.client_num);
+                for (i, text) in [
+                    &state.server_name,
+                    &state.update_info_string,
+                    &state.message_string,
+                ]
+                .iter()
+                .enumerate()
+                {
+                    guest.write_buffer(
+                        at + 12 + 1024 * i as u32,
+                        1024,
+                        text.as_bytes(),
+                        BufferFill::Strncpyz,
+                    );
+                }
                 answer(0)
             }
             45 => {
+                // Unset answers false with one NUL written;
+                // present answers true.
                 let value = self.host.configstring(arg(1).max(0) as usize);
-                guest.write_buffer(
-                    arg(2) as u32,
-                    arg(3),
-                    value.as_bytes(),
-                    BufferFill::Strncpyz,
-                );
-                answer(0)
+                if value.is_empty() {
+                    if arg(3) > 0 {
+                        guest.set_byte(arg(2) as u32, 0);
+                    }
+                    answer(0)
+                } else {
+                    guest.write_buffer(
+                        arg(2) as u32,
+                        arg(3),
+                        value.as_bytes(),
+                        BufferFill::Strncpyz,
+                    );
+                    answer(1)
+                }
             }
             50 => {
                 let name = text(guest, arg(2));
@@ -2281,7 +2322,7 @@ impl UiTrapSink for UiBridge<'_> {
             // Legacy UI: CD key, PunkBuster, server
             // browser, script tokenizer. Adapter-only,
             // routed whole to the legacy sub-trait.
-            46..=49 | 53 | 54 | 57..=61 | 65..=68 | 71..=74 | 81..=85 | 87 => {
+            46..=49 | 53 | 54 | 57..=61 | 65..=74 | 81..=85 | 87 => {
                 let legacy = LegacyTrap::new(trap.number, &trap.args);
                 match self
                     .host

@@ -282,9 +282,10 @@ def _tier_edge_error(name, crate, dep_name, dep):
     if tier == 0:
         if dep_tier != 0:
             return f"Tier 0 contract crate depends on Tier {dep_tier} {dep_name}"
-        if module and dep_module:
-            return (f"module API {name} depends on module API {dep_name}; "
-                    "the three APIs never name each other")
+        if dep_module:
+            return (f"Tier 0 crate {name} depends on module API "
+                    f"{dep_name}; no Tier 0 crate names a module API, "
+                    "or the APIs could reach each other through it")
     elif tier == 1:
         if dep_tier == 0:
             if dep_module and dep_module != module:
@@ -837,12 +838,14 @@ def check_cbot_default_off(repo: Repo):
 
     Dependency direction allows runtime -> cbot regardless of
     features, so the feature graph itself needs this leg: no
-    default feature in host-web, runtime, or binder may enable
-    cbot directly or transitively.
+    default feature in host-web, engine, runtime, or binder
+    may enable cbot directly or transitively. Engine is in
+    the list because host-web reaches runtime/cbot through
+    its forwarding feature.
     """
     errors = []
-    for rel in ("rust/host-web/Cargo.toml", "rust/runtime/Cargo.toml",
-                "binder/Cargo.toml"):
+    for rel in ("rust/host-web/Cargo.toml", "rust/engine/Cargo.toml",
+                "rust/runtime/Cargo.toml", "binder/Cargo.toml"):
         path = repo.root / rel
         if not path.is_file():
             continue

@@ -92,6 +92,7 @@ pub struct GlConfig {
 /// identity, and message counters.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ClientState {
+    pub conn_state: i32,
     pub connect_packet_count: i32,
     pub client_num: i32,
     pub server_name: String,

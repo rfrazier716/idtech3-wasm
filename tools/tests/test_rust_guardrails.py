@@ -258,7 +258,18 @@ class SdkTiers(Fixture):
         self.seed('deps = ["abi", "math", "sdk-types"]\ntier = 0\nmodule = "game"',
                   'deps = ["abi", "math", "sdk-types", "cgame-api"]\n'
                   'tier = 0\nmodule = "game"')
-        self.rejected("game-api -> cgame-api: module API", self.CHECK)
+        self.rejected("Tier 0 crate game-api depends on module API "
+                      "cgame-api", self.CHECK)
+        # A non-module Tier 0 crate naming a module API is the
+        # smuggling path: sdk-types -> game-api would let the
+        # cgame API reach the game API through sdk-types.
+        self.setUp()
+        self.seed('[crate.sdk-types]\npath = "rust/sdk-types"\n'
+                  'deps = ["abi"]',
+                  '[crate.sdk-types]\npath = "rust/sdk-types"\n'
+                  'deps = ["abi", "game-api"]')
+        self.rejected("Tier 0 crate sdk-types depends on module API "
+                      "game-api", self.CHECK)
 
     def test_game_cannot_name_cgame_or_engine(self):
         # A Tier 1 game crate wired to the cgame API, then to an
@@ -1070,6 +1081,16 @@ class CbotDefaultOff(Fixture):
                    PACKAGE.format("idt3-host-web")
                    + '[features]\ndefault = ["cbot"]\ncbot = ["runtime/cbot"]\n')
         self.rejected("default features enable cbot", self.CHECK)
+
+    def test_engine_default_cbot_rejected(self):
+        # host-web reaches runtime/cbot through engine's
+        # forwarding feature, so engine's manifest is judged.
+        self.write("rust/engine/Cargo.toml",
+                   PACKAGE.format("idt3-engine")
+                   + '[features]\ndefault = ["cbot"]\n'
+                   + 'cbot = ["runtime/cbot"]\n')
+        self.rejected("rust/engine/Cargo.toml: default features "
+                      "enable cbot", self.CHECK)
 
     def test_transitive_cbot_rejected(self):
         self.write("rust/runtime/Cargo.toml",

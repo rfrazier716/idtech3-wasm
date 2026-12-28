@@ -139,17 +139,40 @@ pub fn acos_f64(x: f64) -> f64 {
 }
 
 pub fn sqrt_f64(x: f64) -> f64 {
+    if x.is_nan() || x == f64::INFINITY {
+        return x;
+    }
     if x <= 0.0 {
         return 0.0;
     }
-    let mut g = x;
-    for _ in 0..24 {
+    // Half-exponent initial guess, as sqrt_f32: a plain
+    // g = x start needs O(exponent) Newton steps and does
+    // not converge in a fixed count at extreme magnitudes.
+    let mut g = f64::from_bits((x.to_bits() >> 1) + (1023 << 51));
+    for _ in 0..6 {
         g = 0.5 * (g + x / g);
     }
     g
 }
 
 pub fn pow_f64(base: f64, exp: f64) -> f64 {
+    if !base.is_finite() || !exp.is_finite() {
+        // C pow answers; the range reduction below would
+        // loop forever on an infinite base.
+        if exp == 0.0 {
+            return 1.0;
+        }
+        if base == f64::INFINITY {
+            return if exp > 0.0 { f64::INFINITY } else { 0.0 };
+        }
+        if exp == f64::INFINITY {
+            return if base > 1.0 { f64::INFINITY } else { 0.0 };
+        }
+        if exp == f64::NEG_INFINITY {
+            return if base > 1.0 { 0.0 } else { f64::INFINITY };
+        }
+        return f64::NAN;
+    }
     if base <= 0.0 {
         return if exp == 0.0 { 1.0 } else { 0.0 };
     }
@@ -188,12 +211,16 @@ pub fn pow_f64(base: f64, exp: f64) -> f64 {
         t *= r / f64::from(n);
         e += t;
     }
+    // Scale by 2^ki through the exponent field; a shift
+    // cast truncates past ki = 31.
     let ki = kf as i32;
-    if ki >= 0 {
-        e * f64::from(1u64.checked_shl(ki as u32).unwrap_or(1) as u32)
-    } else {
-        e / f64::from(1u64.checked_shl((-ki) as u32).unwrap_or(1) as u32)
+    if ki > 1023 {
+        return f64::INFINITY;
     }
+    if ki < -1022 {
+        return 0.0;
+    }
+    e * f64::from_bits(((ki + 1023) as u64) << 52)
 }
 
 pub fn powf_f32(base: f32, exp: f32) -> f32 {
@@ -201,6 +228,9 @@ pub fn powf_f32(base: f32, exp: f32) -> f32 {
 }
 
 pub fn log2_f64(x: f64) -> f64 {
+    if x == f64::INFINITY {
+        return f64::INFINITY;
+    }
     if x <= 0.0 {
         return f64::NEG_INFINITY;
     }
@@ -230,32 +260,23 @@ pub fn ceil_f64(x: f64) -> f64 {
 /// identity for inf and NaN as C's floor is. The saturating
 /// cast this replaces answered wrong past the i64 range.
 pub fn floor_f32(value: f32) -> f32 {
-    if !value.is_finite() || value == 0.0 {
+    // Past 2^23 every f32 is already an integer; check
+    // that before the cast, which saturates past i64.
+    if !value.is_finite() || value == 0.0 || value.abs() >= 8_388_608.0 {
         return value;
     }
     let truncated = (value as i64) as f32;
     if value < 0.0 && truncated != value {
         truncated - 1.0
-    } else if value.abs() >= 8_388_608.0 {
-        value
     } else {
         truncated
     }
 }
 
-/// Ceiling for f32, as [`floor_f32`].
+/// Ceiling for f32, as [`floor_f32`] with the sign
+/// flipped, so signed zero survives as C ceil keeps it.
 pub fn ceil_f32(value: f32) -> f32 {
-    if !value.is_finite() || value == 0.0 {
-        return value;
-    }
-    let truncated = (value as i64) as f32;
-    if value > 0.0 && truncated != value {
-        truncated + 1.0
-    } else if value.abs() >= 8_388_608.0 {
-        value
-    } else {
-        truncated
-    }
+    -floor_f32(-value)
 }
 
 /// Correctly rounded f32 square root. `core` has none. NaN,
@@ -358,6 +379,11 @@ mod tests {
         assert_eq!(ceil_f32(0.5), 1.0);
         assert_eq!(floor_f32(3.0e38), 3.0e38);
         assert_eq!(ceil_f32(-3.0e38), -3.0e38);
+        assert_eq!(floor_f32(-3.0e38), -3.0e38);
+        assert_eq!(ceil_f32(3.0e38), 3.0e38);
+        assert_eq!(floor_f32(-1.0e20), -1.0e20);
+        assert_eq!(ceil_f32(1.0e20), 1.0e20);
+        assert_eq!(ceil_f32(-0.5).to_bits(), (-0.0f32).to_bits());
         assert_eq!(floor_f32(f32::INFINITY), f32::INFINITY);
         assert!(ceil_f32(f32::NAN).is_nan());
         // Signed zero survives, as C floor and ceil keep it.
@@ -377,6 +403,19 @@ mod tests {
         }
         assert_eq!(sqrt_f32(4.0), 2.0);
         assert!(sqrt_f32(f32::NAN).is_nan());
+    }
+
+    #[test]
+    fn sqrt_pow_log2_hold_at_extremes() {
+        close(sqrt_f64(1.0e20), 1.0e10, 1.0);
+        close(sqrt_f64(1.0e-20), 1.0e-10, 1.0e-18);
+        assert_eq!(sqrt_f64(f64::INFINITY), f64::INFINITY);
+        assert!(sqrt_f64(f64::NAN).is_nan());
+        close(pow_f64(2.0, 40.0), 1.099_511_627_776e12, 1.0);
+        close(pow_f64(2.0, -40.0), 9.094_947_017_729_282e-13, 1.0e-24);
+        assert_eq!(pow_f64(f64::INFINITY, 2.0), f64::INFINITY);
+        assert_eq!(pow_f64(2.0, f64::INFINITY), f64::INFINITY);
+        assert_eq!(log2_f64(f64::INFINITY), f64::INFINITY);
     }
 
     #[test]

@@ -614,7 +614,13 @@ impl GameModule for PushcubeGame {
                 })
             }
             GameCall::ClientBegin { seat } => {
-                if (seat.get() as i32) < private.max_clients {
+                // Before Init the world is empty; indexing it
+                // would panic, and a panic aborts the instance.
+                if (seat.get() as i32) < private.max_clients
+                    && seat.index() < world.players.len()
+                    && seat.index() < world.entities.len()
+                    && seat.index() < private.in_use.len()
+                {
                     private.clients[seat.index()].connected = true;
                     private.spawn_player(world, host, seat.index());
                 }
@@ -624,7 +630,10 @@ impl GameModule for PushcubeGame {
                 Ok(GameAnswer::Done)
             }
             GameCall::ClientDisconnect { seat } => {
-                if seat.index() < MAX_CLIENTS {
+                if seat.index() < MAX_CLIENTS
+                    && seat.index() < world.entities.len()
+                    && seat.index() < private.in_use.len()
+                {
                     let idx = seat.index();
                     host.unlink_entity(world, idx);
                     private.in_use[idx] = false;
