@@ -594,7 +594,6 @@ fn near(a: f32, b: f32) -> bool {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn stacked_targets_list_both_nearest_first() {
     let mut r = Gallery::new();
     r.character(3, [200.0, 0.0, 0.0], &[chest(), head()]);
@@ -622,7 +621,6 @@ fn stacked_targets_list_both_nearest_first() {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn a_wall_right_behind_a_target_sorts_after_it() {
     let mut r = Gallery::new();
     // chest x 66..78, the wall's face at x 56
@@ -650,7 +648,6 @@ fn a_wall_right_behind_a_target_sorts_after_it() {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn a_graze_through_the_hull_missing_every_box_hits_nothing() {
     let mut r = Gallery::new();
     r.character(5, [200.0, 0.0, 0.0], &[chest(), head()]);
@@ -669,7 +666,6 @@ fn a_graze_through_the_hull_missing_every_box_hits_nothing() {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn an_arm_then_the_chest_behind_it_are_both_listed() {
     let mut r = Gallery::new();
     // index 0 chest (x 194..206), index 1 a forearm turned 20
@@ -700,7 +696,6 @@ fn an_arm_then_the_chest_behind_it_are_both_listed() {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn piercing_lists_every_entity_in_order() {
     let mut r = Gallery::new();
     r.character(7, [200.0, 0.0, 0.0], &[chest()]);
@@ -714,7 +709,6 @@ fn piercing_lists_every_entity_in_order() {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn stop_mask_then_max_hits_and_truncated_only_by_max() {
     let mut r = Gallery::new();
     r.character(7, [200.0, 0.0, 0.0], &[chest()]);
@@ -756,7 +750,6 @@ fn stop_mask_then_max_hits_and_truncated_only_by_max() {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn a_box_outside_the_hull_is_found_and_hit() {
     let mut r = Gallery::new();
     r.character(10, [200.0, 0.0, 0.0], &[chest(), head(), leaning_head()]);
@@ -785,7 +778,6 @@ fn a_box_outside_the_hull_is_found_and_hit() {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn hit_boxes_never_block_movement() {
     let mut r = Gallery::new();
     r.character(11, [200.0, 0.0, 0.0], &[chest(), leaning_head()]);
@@ -813,7 +805,6 @@ fn hit_boxes_never_block_movement() {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn s_solid_encodes_the_hull_not_the_union() {
     let mut r = Gallery::new();
     // an arm raised forward and up, past the hull in the axes
@@ -832,7 +823,6 @@ fn s_solid_encodes_the_hull_not_the_union() {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn a_reused_entity_number_never_inherits_boxes() {
     let mut r = Gallery::new();
     let n = 14;
@@ -875,7 +865,6 @@ fn a_reused_entity_number_never_inherits_boxes() {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn a_start_inside_a_box_hits_at_once() {
     let mut r = Gallery::new();
     r.character(15, [200.0, 0.0, 0.0], &[chest()]);
@@ -895,7 +884,6 @@ fn a_start_inside_a_box_hits_at_once() {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn invalid_boxes_are_skipped_and_counted_and_indices_keep() {
     let mut r = Gallery::new();
     let n = 16;
@@ -930,7 +918,6 @@ fn invalid_boxes_are_skipped_and_counted_and_indices_keep() {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn rotation_is_normalized_and_the_origin_added_once() {
     let mut r = Gallery::new();
     // a long thin box along world y after a 90 degree turn,
@@ -969,7 +956,6 @@ fn synthetic(entity: i32, index: Option<u16>, fraction: f32, contents: i32) -> H
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn hit_order_is_fraction_then_world_first_then_hull_first() {
     let mut list = HitList {
         hits: vec![
@@ -999,7 +985,6 @@ fn hit_order_is_fraction_then_world_first_then_hull_first() {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn settle_hits_cuts_at_the_stop_then_at_max() {
     let sorted = || HitList {
         hits: vec![
@@ -1028,7 +1013,6 @@ fn settle_hits_cuts_at_the_stop_then_at_max() {
 // Link-time pieces, alone.
 
 #[test]
-#[ignore = "S2 fill"]
 fn box_axes_are_exact_for_identity_and_none_for_bad_quaternions() {
     use crate::link::box_axes;
     let axes = box_axes(Quat::IDENTITY).unwrap();
@@ -1053,7 +1037,6 @@ fn box_axes_are_exact_for_identity_and_none_for_bad_quaternions() {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn copy_body_replaces_the_record_and_reuses_its_buffer() {
     use crate::link::{LinkedBody, copy_body};
     let mut record = LinkedBody::default();
@@ -1087,7 +1070,6 @@ fn copy_body_replaces_the_record_and_reuses_its_buffer() {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn widen_takes_the_union_one_unit_wider_and_no_boxes_change_nothing() {
     use crate::link::{LinkedBody, copy_body, place, widen};
     let hull = crate::link::Body {

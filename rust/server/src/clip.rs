@@ -25,10 +25,10 @@
 //! single-entity contact test hulls only.
 use core::cmp::Ordering;
 
-use collision::{Effort, HandleError, Pose, Rules, Scratch, Space, Sweep, Trace, Vec3};
+use collision::{Effort, HandleError, Pose, Rules, Scratch, Space, Sweep, Trace, TracePlane, Vec3};
 use game_api::sdk_types::{BoxRef, Hit, HitList, TraceQuery};
 
-use crate::link::LinkedBody;
+use crate::link::{LinkedBody, LinkedBox};
 use crate::sectors::{Bounds, Found, Sectors};
 use crate::server::EntityData;
 
@@ -190,6 +190,32 @@ impl<'a> Scene<'a> {
         })
     }
 
+    /// The entity a pass entity's owner rule skips: `None` when nothing is
+    /// passed; an ownerless pass entity skips entities owned by -1.
+    fn skip_owner(&self, pass: i32) -> Option<i32> {
+        (pass != NO_ENTITY).then(|| {
+            let owner = (self.solid)(pass).owner;
+            if owner == NO_ENTITY { -1 } else { owner }
+        })
+    }
+
+    /// Everything a whole move could touch, one unit wider on each side
+    /// (moves stop an epsilon short of a surface).
+    fn move_reach(sweep: &Sweep) -> Bounds {
+        let (s, e, b) = (sweep.start.0, sweep.end.0, sweep.bounds);
+        let mut reach = Bounds::default();
+        for i in 0..3 {
+            let (low, high) = if e[i] > s[i] {
+                (s[i], e[i])
+            } else {
+                (e[i], s[i])
+            };
+            reach.mins[i] = low + b.mins.0[i] - 1.0;
+            reach.maxs[i] = high + b.maxs.0[i] + 1.0;
+        }
+        reach
+    }
+
     /// Lists the filed entities whose box meets `query`, into `found`.
     fn nearby(&mut self, sectors: &Sectors, query: &Bounds, found: &mut Found) {
         sectors.find(query, MAX_ENTITIES, self.reach, found);
@@ -256,27 +282,12 @@ impl<'a> Scene<'a> {
             });
         }
 
-        // Everything the whole move could touch, one unit wider on each side
-        // (moves stop an epsilon short of a surface).
-        let (s, e, b) = (sweep.start.0, sweep.end.0, sweep.bounds);
-        let mut reach = Bounds::default();
-        for i in 0..3 {
-            let (low, high) = if e[i] > s[i] {
-                (s[i], e[i])
-            } else {
-                (e[i], s[i])
-            };
-            reach.mins[i] = low + b.mins.0[i] - 1.0;
-            reach.maxs[i] = high + b.maxs.0[i] + 1.0;
-        }
+        let reach = Self::move_reach(&sweep);
         self.nearby(sectors, &reach, found);
 
         // Without a pass entity nothing is skipped; an ownerless one skips
         // entities owned by -1 (none in practice, but the rule is the stock one).
-        let skip = (pass != NO_ENTITY).then(|| {
-            let owner = (self.solid)(pass).owner;
-            if owner == NO_ENTITY { -1 } else { owner }
-        });
+        let skip = self.skip_owner(pass);
         for &number in &found.numbers {
             if best.all_solid {
                 break;
@@ -334,8 +345,35 @@ impl<'a> Scene<'a> {
         solid: &Solid,
         body: &LinkedBody,
     ) -> Result<BoxTrace, ClipError> {
-        let _ = (sweep, solid, body);
-        todo!("S2 fill: hull through the stock kernel, then each box through the S1 kernel")
+        let mut best = Trace {
+            fraction: 1.0,
+            ..Trace::default()
+        };
+        let mut best_box = None;
+        if sweep.mask & body.hull_contents != 0 {
+            best = self.sweep_against(sweep, solid)?;
+            if best.fraction < 1.0 || best.start_solid || best.all_solid {
+                best.contents = body.hull_contents;
+            }
+        }
+        for b in &body.boxes {
+            if sweep.mask & b.contents == 0 {
+                continue;
+            }
+            let Some(hit) = box_hit(&sweep, b) else {
+                continue;
+            };
+            if hit.fraction < best.fraction {
+                let started_inside = best.start_solid;
+                best = box_trace(b, &hit);
+                best.start_solid |= started_inside;
+                best_box = Some(b.reference);
+            }
+        }
+        Ok(BoxTrace {
+            trace: best,
+            hit_box: best_box,
+        })
     }
 
     /// Every shape a swept box crosses, sorted, into `out` (cleared first,
@@ -361,8 +399,73 @@ impl<'a> Scene<'a> {
         query: &TraceQuery,
         out: &mut HitList,
     ) -> Result<(), ClipError> {
-        let _ = (sectors, found, query, out);
-        todo!("S2 fill: gather world, hull, brush, and box hits; sort; settle")
+        out.clear();
+        let sweep = Sweep {
+            start: Vec3(query.start),
+            end: Vec3(query.end),
+            bounds: collision::Bounds {
+                mins: Vec3(query.mins),
+                maxs: Vec3(query.maxs),
+            },
+            mask: query.content_mask,
+            capsule: false,
+        };
+        let world = self.space.sweep(0, sweep, self.rules, self.scratch)?;
+        self.space.record_outcome(&world);
+        self.tally.add(world.effort);
+        if world.trace.fraction < 1.0 {
+            out.hits.push(trace_hit(&world.trace, WORLD_ENTITY, None));
+        }
+
+        let reach = Self::move_reach(&sweep);
+        self.nearby(sectors, &reach, found);
+        let skip = self.skip_owner(query.pass_entity);
+        for &number in &found.numbers {
+            let n = i32::from(number);
+            let solid = (self.solid)(n);
+            if let Some(pass_owner) = skip
+                && (n == query.pass_entity
+                    || solid.owner == query.pass_entity
+                    || solid.owner == pass_owner)
+            {
+                continue;
+            }
+            if sweep.mask & solid.contents == 0 {
+                continue;
+            }
+            match self.body(n) {
+                Some(body) => {
+                    if sweep.mask & body.hull_contents != 0 {
+                        let mut hull = self.sweep_against(sweep, &solid)?;
+                        if hull.fraction < 1.0 {
+                            hull.contents = body.hull_contents;
+                            out.hits.push(trace_hit(&hull, solid.number, None));
+                        }
+                    }
+                    for b in &body.boxes {
+                        if sweep.mask & b.contents == 0 {
+                            continue;
+                        }
+                        if let Some(hit) = box_hit(&sweep, b) {
+                            out.hits.push(trace_hit(
+                                &box_trace(b, &hit),
+                                solid.number,
+                                Some(b.reference),
+                            ));
+                        }
+                    }
+                }
+                None => {
+                    let hit = self.sweep_against(sweep, &solid)?;
+                    if hit.fraction < 1.0 {
+                        out.hits.push(trace_hit(&hit, solid.number, None));
+                    }
+                }
+            }
+        }
+        out.hits.sort_unstable_by(hit_order);
+        settle_hits(out, query.stop_mask, query.max_hits);
+        Ok(())
     }
 
     /// The contents at `point`: the world's, joined with those of every
@@ -400,14 +503,77 @@ impl<'a> Scene<'a> {
     }
 }
 
+/// Where a sweep first meets a linked box, through the oriented box kernel.
+fn box_hit(sweep: &Sweep, b: &LinkedBox) -> Option<collision::OrientedHit> {
+    b.shape.trace(sweep.start, sweep.end, sweep.bounds)
+}
+
+/// A kernel hit as a trace: the box's contents, no surface flags, and the
+/// plane through the face entered.
+fn box_trace(b: &LinkedBox, hit: &collision::OrientedHit) -> Trace {
+    let n = hit.normal.0;
+    // the box's reach along the normal, from its center, is the face's offset
+    let reach: f32 = (0..3)
+        .map(|i| {
+            let a = b.shape.axes[i].0;
+            (a[0] * n[0] + a[1] * n[1] + a[2] * n[2]).abs() * b.shape.half[i]
+        })
+        .sum();
+    let c = b.shape.center.0;
+    let dist = c[0] * n[0] + c[1] * n[1] + c[2] * n[2] + reach;
+    let plane_type = (0..3)
+        .find(|&i| n[i] == 1.0 || n[i] == -1.0)
+        .map_or(3, |i| i as u8);
+    let sign_mask = (0..3).fold(0u8, |m, i| m | (u8::from(n[i] < 0.0) << i));
+    Trace {
+        all_solid: false,
+        start_solid: hit.start_solid,
+        fraction: hit.fraction,
+        end_pos: hit.end_pos,
+        plane: TracePlane {
+            normal: hit.normal,
+            dist,
+            plane_type,
+            sign_mask,
+        },
+        surface_flags: 0,
+        contents: b.contents,
+        entity_num: 0,
+    }
+}
+
+/// A trace as a list entry for `entity`.
+fn trace_hit(t: &Trace, entity: i32, hit_box: Option<BoxRef>) -> Hit {
+    Hit {
+        entity,
+        hit_box,
+        fraction: t.fraction,
+        end: t.end_pos.0,
+        normal: t.plane.normal.0,
+        contents: t.contents,
+        surface_flags: t.surface_flags,
+        start_solid: t.start_solid,
+    }
+}
+
 /// The hit-list order: fraction ascending (`f32::total_cmp`), then entity
 /// number with [`WORLD_ENTITY`] before every entity, then box index with
 /// the hull (or the whole entity, `hit_box: None`) before box 0. One query
 /// never lists the same (entity, box) twice, so this is a total order on
 /// its entries and an unstable sort is deterministic, and allocation-free.
 pub fn hit_order(a: &Hit, b: &Hit) -> Ordering {
-    let _ = (a, b);
-    todo!("S2 fill: fraction, then entity with the world first, then box with the hull first")
+    let entity = |h: &Hit| {
+        if h.entity == WORLD_ENTITY {
+            i64::MIN
+        } else {
+            i64::from(h.entity)
+        }
+    };
+    let part = |h: &Hit| h.hit_box.map_or(-1, |b| i32::from(b.index));
+    a.fraction
+        .total_cmp(&b.fraction)
+        .then_with(|| entity(a).cmp(&entity(b)))
+        .then_with(|| part(a).cmp(&part(b)))
 }
 
 /// Apply the stop rules to a list already sorted by [`hit_order`]: cut
@@ -416,8 +582,16 @@ pub fn hit_order(a: &Hit, b: &Hit) -> Ordering {
 /// `truncated` exactly when `max_hits` removed a hit; the `stop_mask` cut
 /// never sets it.
 pub fn settle_hits(list: &mut HitList, stop_mask: i32, max_hits: u16) {
-    let _ = (list, stop_mask, max_hits);
-    todo!("S2 fill: stop_mask cut, then max_hits cut and truncated")
+    if stop_mask != 0
+        && let Some(stop) = list.hits.iter().position(|h| h.contents & stop_mask != 0)
+    {
+        list.hits.truncate(stop + 1);
+    }
+    let keep = usize::from(max_hits);
+    if list.hits.len() > keep {
+        list.hits.truncate(keep);
+        list.truncated = true;
+    }
 }
 
 #[cfg(test)]

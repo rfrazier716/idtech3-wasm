@@ -170,9 +170,14 @@ impl Sectors {
         if self.sectors.is_empty() {
             return;
         }
-        let mut pending: Vec<usize> = Vec::with_capacity(SECTOR_DEPTH as usize + 2);
-        pending.push(0);
-        while let Some(here) = pending.pop() {
+        // The walk is depth first over a tree SECTOR_DEPTH deep, and each
+        // step leaves at most one sibling waiting: a fixed stack never
+        // grows, so a query allocates nothing.
+        let mut pending = [0usize; SECTOR_DEPTH as usize + 2];
+        let mut waiting = 1;
+        while waiting > 0 {
+            waiting -= 1;
+            let here = pending[waiting];
             let sector = &self.sectors[here];
             let mut full = false;
             for &number in sector.residents.iter().rev() {
@@ -193,10 +198,12 @@ impl Sectors {
             if let Some(split) = sector.split {
                 // Pushed in reverse: the upper half is walked first.
                 if query.mins[split.axis] < split.at {
-                    pending.push(split.below);
+                    pending[waiting] = split.below;
+                    waiting += 1;
                 }
                 if query.maxs[split.axis] > split.at {
-                    pending.push(split.above);
+                    pending[waiting] = split.above;
+                    waiting += 1;
                 }
             }
         }

@@ -195,8 +195,44 @@ pub struct BodyCopy {
 /// Deterministic: plain `f32` products in a fixed order and
 /// [`collision::square_root`], so native and wasm link the same boxes.
 pub fn box_axes(rotation: Quat) -> Option<[Vec3; 3]> {
-    let _ = rotation;
-    todo!("S2 fill: normalize the quaternion, build its rotation matrix columns")
+    let q = rotation.0;
+    if !q.iter().all(|c| c.is_finite()) {
+        return None;
+    }
+    // scale by the largest component first, so a huge or tiny quaternion
+    // neither overflows nor underflows when squared
+    let biggest = q
+        .iter()
+        .fold(0.0_f32, |m, c| if c.abs() > m { c.abs() } else { m });
+    if biggest == 0.0 {
+        return None;
+    }
+    let q = q.map(|c| c / biggest);
+    let length = square_root(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if !(length.is_finite() && length > 0.0) {
+        return None;
+    }
+    let [x, y, z, w] = q.map(|c| c / length);
+    let axes = [
+        Vec3([
+            1.0 - 2.0 * (y * y + z * z),
+            2.0 * (x * y + z * w),
+            2.0 * (x * z - y * w),
+        ]),
+        Vec3([
+            2.0 * (x * y - z * w),
+            1.0 - 2.0 * (x * x + z * z),
+            2.0 * (y * z + x * w),
+        ]),
+        Vec3([
+            2.0 * (x * z + y * w),
+            2.0 * (y * z - x * w),
+            1.0 - 2.0 * (x * x + y * y),
+        ]),
+    ];
+    axes.iter()
+        .all(|a| a.0.iter().all(|c| c.is_finite()))
+        .then_some(axes)
 }
 
 /// Replace `out` with the game's `body` placed at `origin`
@@ -211,8 +247,49 @@ pub fn copy_body(
     origin: [f32; 3],
     out: &mut LinkedBody,
 ) -> BodyCopy {
-    let _ = (body, origin, out);
-    todo!("S2 fill: validate, place, and copy each box; count invalid and dropped")
+    out.clear();
+    let mut report = BodyCopy::default();
+    let limit = game_api::sdk_types::MAX_HIT_BOXES;
+    report.dropped = body.boxes.len().saturating_sub(limit) as u32;
+    for (index, hit_box) in body.boxes.iter().take(limit).enumerate() {
+        let positive = |v: f32| v > 0.0 && v.is_finite();
+        let valid = hit_box.center.iter().all(|c| c.is_finite())
+            && hit_box.half.iter().all(|&h| positive(h));
+        let Some(axes) = valid.then(|| box_axes(hit_box.rotation)).flatten() else {
+            report.invalid += 1;
+            continue;
+        };
+        let shape = OrientedBox {
+            center: Vec3(core::array::from_fn(|i| origin[i] + hit_box.center[i])),
+            axes,
+            half: Vec3(hit_box.half),
+        };
+        let bounds = shape.bounds();
+        let finite = shape.center.0.iter().all(|c| c.is_finite())
+            && bounds
+                .mins
+                .0
+                .iter()
+                .chain(&bounds.maxs.0)
+                .all(|c| c.is_finite());
+        if !finite {
+            report.invalid += 1;
+            continue;
+        }
+        out.boxes.push(LinkedBox {
+            shape,
+            bounds,
+            contents: hit_box.contents,
+            reference: BoxRef {
+                part: hit_box.part,
+                index: index as u16,
+            },
+        });
+    }
+    if !out.boxes.is_empty() {
+        out.hull_contents = body.hull_contents;
+    }
+    report
 }
 
 /// Grow `placement`'s abs box to hold every linked box's bounds, one unit
@@ -221,8 +298,18 @@ pub fn copy_body(
 /// box.maxs + 1)`. `solid` is left as the hull encoded it. An empty body
 /// leaves the placement as it was, bit for bit.
 pub fn widen(placement: &mut Placement, body: &LinkedBody) {
-    let _ = (placement, body);
-    todo!("S2 fill: union of hull and hit box bounds, one unit wider")
+    for b in &body.boxes {
+        for i in 0..3 {
+            let low = b.bounds.mins.0[i] - 1.0;
+            let high = b.bounds.maxs.0[i] + 1.0;
+            if low < placement.absmin[i] {
+                placement.absmin[i] = low;
+            }
+            if high > placement.absmax[i] {
+                placement.absmax[i] = high;
+            }
+        }
+    }
 }
 
 /// Areas and clusters under `placement`'s box in the loaded map.

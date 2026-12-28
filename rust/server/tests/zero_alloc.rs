@@ -234,7 +234,6 @@ fn relinking_without_bodies_allocates_nothing() {
 }
 
 #[test]
-#[ignore = "Sectors::find allocates its walk stack per call (sectors.rs), pre-existing; S2 fill"]
 fn tracing_without_bodies_allocates_nothing() {
     let mut a = Arena::new(false);
     (0..8).for_each(|t| {
@@ -251,7 +250,6 @@ fn tracing_without_bodies_allocates_nothing() {
 }
 
 #[test]
-#[ignore = "S2 fill"]
 fn linking_and_tracing_bodies_allocate_nothing_once_grown() {
     let mut a = Arena::new(true);
     (0..8).for_each(|t| {
