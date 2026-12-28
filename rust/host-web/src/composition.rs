@@ -1080,6 +1080,14 @@ impl<G: Gpu> EngineComposition<G> {
         HostRequest::Storage(request)
     }
 
+    /// A pack fetch is still in flight. A failed fetch is
+    /// settled, so a missing pack does not count.
+    fn packs_pending(&self) -> bool {
+        self.pending_storage
+            .values()
+            .any(|r| r.class == StorageClass::PackCache)
+    }
+
     /// Settle storage completions live: bytes land in the
     /// file cache the renderer and VFS read, pack bytes
     /// mount by name, listings feed completion candidates,
@@ -2077,12 +2085,7 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                 }
                 "map" | "devmap" | "spmap" | "spdevmap" => {
-                    if !self.ui_menu_active
-                        || self
-                            .pending_storage
-                            .values()
-                            .any(|r| r.class == StorageClass::PackCache)
-                    {
+                    if !self.ui_menu_active || self.packs_pending() {
                         return false;
                     }
                     let bsp = self
@@ -3644,16 +3647,22 @@ impl<G: Gpu> EngineComposition<G> {
                 requests.push(request);
             }
         }
-        if self.renderer_stale && !self.ui_menu_active {
+        // Late packs carry shader scripts: reopen once, when
+        // the whole set has settled.
+        if self.renderer_stale && !self.ui_menu_active && !self.packs_pending() {
             self.reopen_renderer(requests, true);
         }
-        // Menu leg: once vm/ui.qvm is readable from cache
-        // or a mounted pack and a renderer exists, load
-        // the UI guest, init it, and set the main menu,
-        // the CL_InitUI sequence. Failure logs once and
-        // does not retry every frame.
+        // Menu leg: once every pack fetch has settled,
+        // vm/ui.qvm is readable from cache or a mounted
+        // pack, and a renderer exists, load the UI guest,
+        // init it, and set the main menu, the CL_InitUI
+        // sequence. UI init registers the menu shaders, and
+        // a shader registered before its texture pack mounts
+        // keeps a missing image for the renderer's life.
+        // Failure logs once and does not retry every frame.
         if !self.ui_menu_active
             && !self.ui_menu_failed
+            && !self.packs_pending()
             && self.client_host.services.renderer.is_some()
             && self
                 .client_host
@@ -4761,6 +4770,80 @@ mod tests {
         assert_eq!(engine.pending_storage.len(), BASEOA_PAKS.len());
         assert!(engine.packs_requested);
         assert!(!engine.ui_menu_active);
+    }
+
+    /// Smallest UI guest: `const 6; leave 0`, so every entry
+    /// answers 6, the version `UI_GETAPIVERSION` must report.
+    fn ui_guest_image() -> Vec<u8> {
+        let code: [u8; 10] = [8, 6, 0, 0, 0, 4, 0, 0, 0, 0];
+        let code_len = code.len() as i32;
+        let header = [0x1272_1444, 2, 64, code_len, 64 + code_len, 0, 0, 1 << 16];
+        let mut image: Vec<u8> = header.iter().flat_map(|w: &i32| w.to_le_bytes()).collect();
+        image.resize(64, 0);
+        image.extend_from_slice(&code);
+        image
+    }
+
+    #[test]
+    fn menu_waits_until_every_pack_fetch_settles() {
+        use crate::contract::StorageError;
+        // Menu shaders bind their images when the UI loads, so
+        // a UI loaded before the texture packs stays white.
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        let (_legs, requests) = engine.step(&FrameInput {
+            events: alloc::vec![gl_event()],
+            ..FrameInput::default()
+        });
+        let mut fetches: Vec<u64> = requests
+            .iter()
+            .filter_map(|request| match request {
+                HostRequest::Storage(r) if r.kind == StorageKind::Fetch => Some(r.id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fetches.len(), BASEOA_PAKS.len());
+        let settle = |engine: &mut EngineComposition<StubGpu>, id, result| {
+            engine.step(&FrameInput {
+                storage: alloc::vec![StorageCompletion { id, result }],
+                ..FrameInput::default()
+            });
+        };
+        let last = fetches.pop().unwrap();
+        // The UI pack lands first, then a refused fetch, then
+        // the rest: the UI is readable throughout, and waits.
+        let ui_pack = stored_pack("vm/ui.qvm", &ui_guest_image());
+        settle(
+            &mut engine,
+            fetches.remove(0),
+            Ok(StorageValue::Bytes(ui_pack)),
+        );
+        settle(
+            &mut engine,
+            fetches.remove(0),
+            Err(StorageError::HttpStatus(404)),
+        );
+        for id in fetches {
+            assert!(!engine.ui_menu_active && !engine.ui_menu_failed);
+            let pack = stored_pack("textures/a.tga", &id.to_le_bytes());
+            settle(&mut engine, id, Ok(StorageValue::Bytes(pack)));
+        }
+        assert!(
+            engine
+                .client_host
+                .services
+                .host
+                .read_named("vm/ui.qvm")
+                .is_some()
+        );
+        assert!(engine.client_host.services.renderer.is_some());
+        assert!(!engine.ui_menu_active && !engine.ui_menu_failed);
+        // One reopen for the whole set, not one per pack: a
+        // reopen in between warns of images still to come.
+        assert!(engine.renderer_stale);
+        // A failed fetch settles too: a missing pack must not
+        // hold the menu back for good.
+        settle(&mut engine, last, Err(StorageError::Network));
+        assert!(engine.ui_menu_active && !engine.renderer_stale);
     }
 
     #[test]
