@@ -94,6 +94,9 @@
       "frames": 60
     },
     {
+      "check": "pointer_locked"
+    },
+    {
       "do": "ui_click",
       "at": [
         320,
