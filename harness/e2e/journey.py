@@ -201,20 +201,35 @@ class Journey:
 
     def do_click_canvas(self, step):
         b = self.box()
+        mark = len(self.browser_logs)
         self.page.mouse.click(b["x"] + b["width"] / 2,
                               b["y"] + b["height"] / 2)
         self.frames(step.get("frames", 30))
-        # Under xvfb a new browser's window is sometimes not
-        # yet the active one and Firefox refuses the lock. A
-        # player clicks again; so does the driver, only when
-        # the browser gave that reason.
-        if any("denied because the document is not focused" in line
-               for line in self.browser_logs) and not self.page.evaluate(
-                   "() => !!document.pointerLockElement"):
-            print("    lock refused (window not focused): clicking again")
-            self.page.mouse.click(b["x"] + b["width"] / 2,
-                                  b["y"] + b["height"] / 2)
-            self.frames(step.get("frames", 30))
+        self.reclaim_lock(mark, step.get("frames", 30))
+
+    def reclaim_lock(self, mark: int, frames: int):
+        """Under xvfb Firefox sometimes refuses the lock a click
+        asked for: the window is not the active one yet, or the
+        lock was only just released for aiming. A player presses
+        again; so does the driver, only when the browser gave
+        one of those reasons since `mark`. It presses the middle
+        button over an empty corner of the menu, where it does
+        nothing but make the shell ask again."""
+        reasons = ("denied because the document is not focused",
+                   "denied because the browser failed to lock")
+        for _ in range(2):
+            refused = any(reason in line for reason in reasons
+                          for line in self.browser_logs[mark:])
+            if not refused or self.page.evaluate(
+                    "() => !!document.pointerLockElement"):
+                return
+            print("    lock refused by the browser: pressing again")
+            self.do_ui_point({"at": [20, 20]})
+            mark = len(self.browser_logs)
+            self.page.mouse.down(button="middle")
+            self.frames(2)
+            self.page.mouse.up(button="middle")
+            self.frames(frames)
 
     def do_ui_point(self, step):
         """Point at a spot of the 640x480 menu with real mouse
@@ -251,10 +266,12 @@ class Journey:
     def do_ui_click(self, step):
         """Point (do_ui_point), then a real left click."""
         self.do_ui_point({"at": step["at"]})
+        mark = len(self.browser_logs)
         self.page.mouse.down()
         self.frames(2)
         self.page.mouse.up()
         self.frames(step.get("frames", 30))
+        self.reclaim_lock(mark, step.get("frames", 30))
 
     def side_bar(self) -> float:
         """Width in canvas pixels of the bar beside the 4:3 menu
