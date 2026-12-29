@@ -111,6 +111,8 @@ pub struct InputState {
     pub voip_record: KeyButton,
     pub mlooking: bool,
     pub bindings: Vec<Vec<u8>>,
+    /// Set by a change to `bindings`, for whoever saves them.
+    pub bindings_modified: bool,
     pub keys_down: Vec<bool>,
     pub key_repeats: Vec<i32>,
     pub any_key_down: i32,
@@ -156,6 +158,7 @@ impl Default for InputState {
             command_buttons: [KeyButton::default(); 16],
             voip_record: KeyButton::default(),
             mlooking: false,
+            bindings_modified: false,
             bindings: alloc::vec![Vec::new(); MAX_KEYS],
             keys_down: alloc::vec![false; MAX_KEYS],
             key_repeats: alloc::vec![0; MAX_KEYS],
@@ -364,6 +367,7 @@ impl ClientCore {
     pub fn set_binding(&mut self, key: i32, binding: &[u8]) {
         if (0..MAX_KEYS as i32).contains(&key) {
             self.input.bindings[key as usize] = binding.to_vec();
+            self.input.bindings_modified = true;
         }
     }
     pub fn binding(&self, key: i32) -> &[u8] {
@@ -382,6 +386,7 @@ impl ClientCore {
             .unwrap_or(-1)
     }
     pub fn unbind_all(&mut self) {
+        self.input.bindings_modified = true;
         for b in &mut self.input.bindings {
             b.clear();
         }

@@ -90,6 +90,9 @@ pub const BASEOA_PAKS: [&str; 8] = [
     "baseoa/pak6-patch088.pk3",
 ];
 
+/// Where the player's settings and key bindings are kept.
+const SAVED_CONFIG: &str = "q3config.cfg";
+
 /// Render host services settled against composition state:
 /// files from the storage cache, logs and writes as host
 /// requests, AVI frames into the session, swap as Present
@@ -682,6 +685,8 @@ pub struct EngineComposition<G: Gpu> {
     /// storage fetch, UI guest loaded and main menu active,
     /// or load failed loudly once.
     pub packs_requested: bool,
+    /// The saved config as last read or written.
+    saved_config: Vec<u8>,
     /// default.cfg has had its one run.
     default_config_run: bool,
     pub ui_menu_active: bool,
@@ -989,6 +994,7 @@ impl<G: Gpu> EngineComposition<G> {
             storage_next_id: 0,
             pending_storage: BTreeMap::new(),
             packs_requested: false,
+            saved_config: Vec::new(),
             default_config_run: false,
             ui_menu_active: false,
             ui_menu_failed: false,
@@ -1191,6 +1197,10 @@ impl<G: Gpu> EngineComposition<G> {
                     StorageValue::Names(_) | StorageValue::Quota { .. } | StorageValue::Done => {}
                 }
             } else if let Err(error) = completion.result {
+                // A first visit has no saved config.
+                if request.path == SAVED_CONFIG && request.kind == StorageKind::Read {
+                    continue;
+                }
                 self.client_host
                     .services
                     .host
@@ -1641,18 +1651,29 @@ impl<G: Gpu> EngineComposition<G> {
         Self::log_req(requests, String::from(text));
     }
 
-    /// The `exec default.cfg` of Com_ExecuteCfg: the key bindings
-    /// and settings a game ships with. C runs it before the
-    /// startup +set variables, which win; here those already
-    /// ran, so the config's own `set` of one is skipped.
-    fn exec_default_config(&mut self, requests: &mut Vec<HostRequest>) {
-        let Some(bytes) = self.client_host.services.host.read_named("default.cfg") else {
-            Self::log_req(requests, String::from("Couldn't load default.cfg"));
-            return;
-        };
-        let now_ms = self.client_host.services.host.clock_ms;
+    /// Com_ExecuteCfg: the key bindings and settings a game
+    /// ships with, then the ones the player saved. C runs them
+    /// before the startup +set variables, which win; here those
+    /// already ran, so a config's own `set` of one is skipped.
+    fn exec_configs(&mut self, requests: &mut Vec<HostRequest>) {
         let startup = self.settings.clone();
-        for line in split_commands(&String::from_utf8_lossy(&bytes)) {
+        match self.client_host.services.host.read_named("default.cfg") {
+            Some(bytes) => self.exec_config(&bytes, &startup, requests),
+            None => Self::log_req(requests, String::from("Couldn't load default.cfg")),
+        }
+        if let Some(bytes) = self.client_host.services.host.files.get(SAVED_CONFIG) {
+            let bytes = bytes.clone();
+            self.exec_config(&bytes, &startup, requests);
+        }
+        // Running them is not a change to save.
+        self.client_host.services.cvars.modified_flags &= !runtime::flag::ARCHIVE;
+        self.client_host.core.input.bindings_modified = false;
+        self.saved_config = self.config_text();
+    }
+
+    fn exec_config(&mut self, bytes: &[u8], startup: &Settings, requests: &mut Vec<HostRequest>) {
+        let now_ms = self.client_host.services.host.clock_ms;
+        for line in split_commands(&String::from_utf8_lossy(bytes)) {
             let toks = tokenize(&line);
             let is_set = toks.first().is_some_and(|cmd| {
                 ["set", "seta", "sets", "setu"]
@@ -1664,6 +1685,42 @@ impl<G: Gpu> EngineComposition<G> {
             }
             self.exec_command(&line, now_ms, requests);
         }
+    }
+
+    fn config_text(&mut self) -> Vec<u8> {
+        let mut text = self.client_host.write_bindings();
+        let services = &mut self.client_host.services;
+        text.extend(services.cvars.archive(&mut services.out));
+        services.out.take();
+        text
+    }
+
+    /// Com_WriteConfiguration: save when an archived variable or
+    /// a binding changed.
+    fn save_config(&mut self, requests: &mut Vec<HostRequest>) {
+        let cvars_changed =
+            self.client_host.services.cvars.modified_flags & runtime::flag::ARCHIVE != 0;
+        if !self.default_config_run
+            || !(cvars_changed || self.client_host.core.input.bindings_modified)
+        {
+            return;
+        }
+        self.client_host.services.cvars.modified_flags &= !runtime::flag::ARCHIVE;
+        self.client_host.core.input.bindings_modified = false;
+        let text = self.config_text();
+        if text == self.saved_config {
+            return;
+        }
+        self.saved_config = text.clone();
+        let write = self.storage_request(StorageRequest {
+            id: 0,
+            kind: StorageKind::Write,
+            class: StorageClass::UserState,
+            durability: StorageDurability::Flush,
+            path: String::from(SAVED_CONFIG),
+            bytes: text,
+        });
+        requests.push(write);
     }
 
     /// Con_DrawNotify leg (cl_console.c:577-640) in the
@@ -1986,6 +2043,11 @@ impl<G: Gpu> EngineComposition<G> {
                             &mut services.out,
                         );
                         services.out.take();
+                        if cmd == "seta"
+                            && let Some(handle) = services.cvars.find(name.as_bytes())
+                        {
+                            services.cvars.add_flag(handle, runtime::flag::ARCHIVE);
+                        }
                     }
                     {
                         let console = self.server_host.console_mut();
@@ -3949,6 +4011,16 @@ impl<G: Gpu> EngineComposition<G> {
         // served beside the packs, so fetch resolves.
         if !self.packs_requested {
             self.packs_requested = true;
+            // The player's saved settings, run after default.cfg.
+            let read = self.storage_request(StorageRequest {
+                id: 0,
+                kind: StorageKind::Read,
+                class: StorageClass::UserState,
+                durability: StorageDurability::BestEffort,
+                path: String::from(SAVED_CONFIG),
+                bytes: Vec::new(),
+            });
+            requests.push(read);
             // Device legs: GL context and audio output are
             // requests; grants land as host events and
             // settle into renderer and mixer above. Audio
@@ -3988,9 +4060,13 @@ impl<G: Gpu> EngineComposition<G> {
             self.reopen_renderer(requests, true);
         }
         // Com_Init runs the configs before CL_Init loads the UI.
-        if !self.default_config_run && !self.packs_pending() {
+        let config_pending = self
+            .pending_storage
+            .values()
+            .any(|r| r.kind == StorageKind::Read && r.path == SAVED_CONFIG);
+        if !self.default_config_run && !self.packs_pending() && !config_pending {
             self.default_config_run = true;
-            self.exec_default_config(requests);
+            self.exec_configs(requests);
         }
         // Menu leg: once every pack fetch has settled,
         // vm/ui.qvm is readable from cache or a mounted
@@ -4314,6 +4390,7 @@ impl<G: Gpu> EngineComposition<G> {
             self.collect_loopback_packets(now_ms, &mut requests);
             second_pass_done = true;
         }
+        self.save_config(&mut requests);
         self.drain_harness(&mut requests);
         // Engine legs settle against live subsystems. The
         // closure borrows composition fields disjointly
@@ -5136,7 +5213,8 @@ mod tests {
         );
         // The completed fetch settled; the flip-page pack
         // leg's own fetches are the pending remainder.
-        assert_eq!(engine.pending_storage.len(), BASEOA_PAKS.len());
+        // And the saved config's read.
+        assert_eq!(engine.pending_storage.len(), BASEOA_PAKS.len() + 1);
         assert!(engine.packs_requested);
         assert!(!engine.ui_menu_active);
     }
