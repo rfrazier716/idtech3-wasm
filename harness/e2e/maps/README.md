@@ -62,6 +62,8 @@ at `~/workspace/e2e-maps-tools/`, binaries in
 Each map branch carries two screenshots in `docs/images/`
 (JPG, <=256KB): the in-game spawn view and the Caulk zed view
 (Top preset looking down -Z, Z slice below the ceiling).
+Committed pairs: `e2e-t_hazard-spawn.jpg` and
+`e2e-t_hazard-zed.jpg` for t_hazard.
 
 `t_items`: `docs/images/e2e-t_items-spawn.jpg`,
 `docs/images/e2e-t_items-zed.jpg`.

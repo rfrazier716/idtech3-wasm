@@ -1,0 +1,243 @@
+// caulk .map export (idtech3 format)
+// caulk:document t_hazard
+// caulk:pack openarena ffa
+{
+"classname" "worldspawn"
+// caulk:brush floor_east solid floor_east
+{
+( 448 0 0 ) ( 448 0 64 ) ( 448 -64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:nx
+( 0 -256 0 ) ( 0 -256 64 ) ( 64 -256 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -16 ) ( 64 0 -16 ) ( 0 64 -16 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:nz
+( 512 0 0 ) ( 512 0 64 ) ( 512 64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:px
+( 0 256 0 ) ( 0 256 64 ) ( -64 256 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:py
+( 0 0 0 ) ( 64 0 0 ) ( 0 -64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush floor_north solid floor_north
+{
+( 192 0 0 ) ( 192 0 64 ) ( 192 -64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:nx
+( 0 128 0 ) ( 0 128 64 ) ( 64 128 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -16 ) ( 64 0 -16 ) ( 0 64 -16 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:nz
+( 448 0 0 ) ( 448 0 64 ) ( 448 64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:px
+( 0 256 0 ) ( 0 256 64 ) ( -64 256 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:py
+( 0 0 0 ) ( 64 0 0 ) ( 0 -64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush floor_south solid floor_south
+{
+( 192 0 0 ) ( 192 0 64 ) ( 192 -64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:nx
+( 0 -256 0 ) ( 0 -256 64 ) ( 64 -256 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -16 ) ( 64 0 -16 ) ( 0 64 -16 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:nz
+( 448 0 0 ) ( 448 0 64 ) ( 448 64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:px
+( 0 -128 0 ) ( 0 -128 64 ) ( -64 -128 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:py
+( 0 0 0 ) ( 64 0 0 ) ( 0 -64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush floor_west solid floor_west
+{
+( -256 0 0 ) ( -256 0 64 ) ( -256 -64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:nx
+( 0 -256 0 ) ( 0 -256 64 ) ( 64 -256 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -16 ) ( 64 0 -16 ) ( 0 64 -16 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:nz
+( 192 0 0 ) ( 192 0 64 ) ( 192 64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:px
+( 0 256 0 ) ( 0 256 64 ) ( -64 256 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:py
+( 0 0 0 ) ( 64 0 0 ) ( 0 -64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush lip_east solid lip_east
+{
+( 448 0 0 ) ( 448 0 64 ) ( 448 -64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -144 0 ) ( 0 -144 64 ) ( 64 -144 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:nz
+( 464 0 0 ) ( 464 0 64 ) ( 464 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 144 0 ) ( 0 144 64 ) ( -64 144 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush lip_north solid lip_north
+{
+( 192 0 0 ) ( 192 0 64 ) ( 192 -64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 128 0 ) ( 0 128 64 ) ( 64 128 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:nz
+( 448 0 0 ) ( 448 0 64 ) ( 448 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 144 0 ) ( 0 144 64 ) ( -64 144 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush lip_south solid lip_south
+{
+( 192 0 0 ) ( 192 0 64 ) ( 192 -64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -144 0 ) ( 0 -144 64 ) ( 64 -144 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:nz
+( 448 0 0 ) ( 448 0 64 ) ( 448 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 -128 0 ) ( 0 -128 64 ) ( -64 -128 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush lip_west solid lip_west
+{
+( 176 0 0 ) ( 176 0 64 ) ( 176 -64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -144 0 ) ( 0 -144 64 ) ( 64 -144 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:nz
+( 192 0 0 ) ( 192 0 64 ) ( 192 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 144 0 ) ( 0 144 64 ) ( -64 144 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pit_floor solid pit_floor
+{
+( 192 0 0 ) ( 192 0 64 ) ( 192 -64 0 ) e2e/orange_floor 0 0 0 1 1 0 0 0 // face:nx
+( 0 -128 0 ) ( 0 -128 64 ) ( 64 -128 0 ) e2e/orange_floor 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -272 ) ( 64 0 -272 ) ( 0 64 -272 ) e2e/orange_floor 0 0 0 1 1 0 0 0 // face:nz
+( 448 0 0 ) ( 448 0 64 ) ( 448 64 0 ) e2e/orange_floor 0 0 0 1 1 0 0 0 // face:px
+( 0 128 0 ) ( 0 128 64 ) ( -64 128 0 ) e2e/orange_floor 0 0 0 1 1 0 0 0 // face:py
+( 0 0 -256 ) ( 64 0 -256 ) ( 0 -64 -256 ) e2e/orange_floor 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pit_wall_e solid pit_wall_e
+{
+( 448 0 0 ) ( 448 0 64 ) ( 448 -64 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:nx
+( 0 -128 0 ) ( 0 -128 64 ) ( 64 -128 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -256 ) ( 64 0 -256 ) ( 0 64 -256 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:nz
+( 464 0 0 ) ( 464 0 64 ) ( 464 64 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:px
+( 0 128 0 ) ( 0 128 64 ) ( -64 128 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:py
+( 0 0 0 ) ( 64 0 0 ) ( 0 -64 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pit_wall_n solid pit_wall_n
+{
+( 192 0 0 ) ( 192 0 64 ) ( 192 -64 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:nx
+( 0 128 0 ) ( 0 128 64 ) ( 64 128 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -256 ) ( 64 0 -256 ) ( 0 64 -256 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:nz
+( 448 0 0 ) ( 448 0 64 ) ( 448 64 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:px
+( 0 144 0 ) ( 0 144 64 ) ( -64 144 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:py
+( 0 0 0 ) ( 64 0 0 ) ( 0 -64 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pit_wall_s solid pit_wall_s
+{
+( 192 0 0 ) ( 192 0 64 ) ( 192 -64 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:nx
+( 0 -144 0 ) ( 0 -144 64 ) ( 64 -144 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -256 ) ( 64 0 -256 ) ( 0 64 -256 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:nz
+( 448 0 0 ) ( 448 0 64 ) ( 448 64 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:px
+( 0 -128 0 ) ( 0 -128 64 ) ( -64 -128 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:py
+( 0 0 0 ) ( 64 0 0 ) ( 0 -64 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pit_wall_w solid pit_wall_w
+{
+( 176 0 0 ) ( 176 0 64 ) ( 176 -64 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:nx
+( 0 -128 0 ) ( 0 -128 64 ) ( 64 -128 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -256 ) ( 64 0 -256 ) ( 0 64 -256 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:nz
+( 192 0 0 ) ( 192 0 64 ) ( 192 64 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:px
+( 0 128 0 ) ( 0 128 64 ) ( -64 128 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:py
+( 0 0 0 ) ( 64 0 0 ) ( 0 -64 0 ) e2e/orange_wall 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush room_ceiling solid room_ceiling
+{
+( -256 0 0 ) ( -256 0 64 ) ( -256 -64 0 ) e2e/blue_ceiling 0 0 0 1 1 0 0 0 // face:nx
+( 0 -256 0 ) ( 0 -256 64 ) ( 64 -256 0 ) e2e/blue_ceiling 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 256 ) ( 64 0 256 ) ( 0 64 256 ) e2e/blue_ceiling 0 0 0 1 1 0 0 0 // face:nz
+( 512 0 0 ) ( 512 0 64 ) ( 512 64 0 ) e2e/blue_ceiling 0 0 0 1 1 0 0 0 // face:px
+( 0 256 0 ) ( 0 256 64 ) ( -64 256 0 ) e2e/blue_ceiling 0 0 0 1 1 0 0 0 // face:py
+( 0 0 272 ) ( 64 0 272 ) ( 0 -64 272 ) e2e/blue_ceiling 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush room_wall_e_hi solid room_wall_e_hi
+{
+( 512 0 0 ) ( 512 0 64 ) ( 512 -64 0 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:nx
+( 0 -272 0 ) ( 0 -272 64 ) ( 64 -272 0 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 128 ) ( 64 0 128 ) ( 0 64 128 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:nz
+( 528 0 0 ) ( 528 0 64 ) ( 528 64 0 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:px
+( 0 272 0 ) ( 0 272 64 ) ( -64 272 0 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush room_wall_e_lo solid room_wall_e_lo
+{
+( 512 0 0 ) ( 512 0 64 ) ( 512 -64 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:nx
+( 0 -272 0 ) ( 0 -272 64 ) ( 64 -272 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:nz
+( 528 0 0 ) ( 528 0 64 ) ( 528 64 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:px
+( 0 272 0 ) ( 0 272 64 ) ( -64 272 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:py
+( 0 0 128 ) ( 64 0 128 ) ( 0 -64 128 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush room_wall_n_hi solid room_wall_n_hi
+{
+( -256 0 0 ) ( -256 0 64 ) ( -256 -64 0 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:nx
+( 0 256 0 ) ( 0 256 64 ) ( 64 256 0 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 128 ) ( 64 0 128 ) ( 0 64 128 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:nz
+( 512 0 0 ) ( 512 0 64 ) ( 512 64 0 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:px
+( 0 272 0 ) ( 0 272 64 ) ( -64 272 0 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush room_wall_n_lo solid room_wall_n_lo
+{
+( -256 0 0 ) ( -256 0 64 ) ( -256 -64 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:nx
+( 0 256 0 ) ( 0 256 64 ) ( 64 256 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:nz
+( 512 0 0 ) ( 512 0 64 ) ( 512 64 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:px
+( 0 272 0 ) ( 0 272 64 ) ( -64 272 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:py
+( 0 0 128 ) ( 64 0 128 ) ( 0 -64 128 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush room_wall_s_hi solid room_wall_s_hi
+{
+( -256 0 0 ) ( -256 0 64 ) ( -256 -64 0 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:nx
+( 0 -272 0 ) ( 0 -272 64 ) ( 64 -272 0 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 128 ) ( 64 0 128 ) ( 0 64 128 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:nz
+( 512 0 0 ) ( 512 0 64 ) ( 512 64 0 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:px
+( 0 -256 0 ) ( 0 -256 64 ) ( -64 -256 0 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush room_wall_s_lo solid room_wall_s_lo
+{
+( -256 0 0 ) ( -256 0 64 ) ( -256 -64 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:nx
+( 0 -272 0 ) ( 0 -272 64 ) ( 64 -272 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:nz
+( 512 0 0 ) ( 512 0 64 ) ( 512 64 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:px
+( 0 -256 0 ) ( 0 -256 64 ) ( -64 -256 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:py
+( 0 0 128 ) ( 64 0 128 ) ( 0 -64 128 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush room_wall_w_hi solid room_wall_w_hi
+{
+( -272 0 0 ) ( -272 0 64 ) ( -272 -64 0 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:nx
+( 0 -272 0 ) ( 0 -272 64 ) ( 64 -272 0 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 128 ) ( 64 0 128 ) ( 0 64 128 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:nz
+( -256 0 0 ) ( -256 0 64 ) ( -256 64 0 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:px
+( 0 272 0 ) ( 0 272 64 ) ( -64 272 0 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/blue_upper 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush room_wall_w_lo solid room_wall_w_lo
+{
+( -272 0 0 ) ( -272 0 64 ) ( -272 -64 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:nx
+( 0 -272 0 ) ( 0 -272 64 ) ( 64 -272 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:nz
+( -256 0 0 ) ( -256 0 64 ) ( -256 64 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:px
+( 0 272 0 ) ( 0 272 64 ) ( -64 272 0 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:py
+( 0 0 128 ) ( 64 0 128 ) ( 0 -64 128 ) e2e/blue_wall 0 0 0 1 1 0 0 0 // face:pz
+}
+}
+// caulk:entity light_pit
+{
+"classname" "light"
+"origin" "320 0 224"
+"light" "300"
+}
+// caulk:entity light_spawn
+{
+"classname" "light"
+"origin" "0 0 224"
+"light" "300"
+}
+// caulk:entity light_west
+{
+"classname" "light"
+"origin" "-192 0 224"
+"light" "300"
+}
+// caulk:entity pit_hurt
+{
+"classname" "trigger_hurt"
+"dmg" "1000"
+"spawnflags" "8"
+// caulk:brush pit_hurt_vol trigger pit_hurt volume
+{
+( 192 0 0 ) ( 192 0 64 ) ( 192 -64 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:nx
+( 0 -128 0 ) ( 0 -128 64 ) ( 64 -128 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -256 ) ( 64 0 -256 ) ( 0 64 -256 ) common/trigger 0 0 0 1 1 0 0 0 // face:nz
+( 448 0 0 ) ( 448 0 64 ) ( 448 64 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:px
+( 0 128 0 ) ( 0 128 64 ) ( -64 128 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:py
+( 0 0 -192 ) ( 64 0 -192 ) ( 0 -64 -192 ) common/trigger 0 0 0 1 1 0 0 0 // face:pz
+}
+}
+// caulk:entity spawn
+{
+"classname" "info_player_deathmatch"
+"origin" "0 0 24"
+"angle" "0"
+}
