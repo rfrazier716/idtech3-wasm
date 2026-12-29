@@ -37,9 +37,11 @@ def run_scenario(game, scenario, args) -> list[dict]:
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     map_dir = Path(args.map_dir) if args.map_dir else game.map_dir
-    pk3 = map_dir / scenario.map / f"{scenario.map}.pk3"
-    if not pk3.exists():
-        return [{"check": "map built", "ok": False, "detail": str(pk3)}]
+    packs = [map_dir / name / f"{name}.pk3"
+             for name in (scenario.map, *scenario.also)]
+    for pk3 in packs:
+        if not pk3.exists():
+            return [{"check": "map built", "ok": False, "detail": str(pk3)}]
     results: list[dict] = []
 
     def drive(manual):
@@ -66,7 +68,7 @@ def run_scenario(game, scenario, args) -> list[dict]:
             *game.startup, *scenario.startup]
     console, _ = smoke.run_engine(
         engine_args, cmds, Path(args.dist), drive=drive,
-        extra_files=[(pk3.name, "baseoa", str(pk3))])
+        extra_files=[(pk3.name, "baseoa", str(pk3)) for pk3 in packs])
     (out / "console.log").write_text("\n".join(console))
     for line in console:
         if line.startswith("DRIVE FAILED"):

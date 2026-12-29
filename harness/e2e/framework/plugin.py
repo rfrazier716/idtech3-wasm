@@ -14,6 +14,7 @@ class Scenario:
     run: Callable
     startup: tuple = ()  # after the game's own startup commands
     command: str = "map"  # "devmap" allows cheat commands
+    also: tuple = ()  # further maps to have loaded
 
 
 @dataclass
