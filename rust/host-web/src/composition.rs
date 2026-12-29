@@ -2191,6 +2191,16 @@ impl<G: Gpu> EngineComposition<G> {
                         .set_key_catcher(catcher, now_ms as u32);
                     self.settle_effects(e, requests);
                 }
+                "record" => {
+                    let paks = self.pak_facts();
+                    let name = (!arg.is_empty()).then_some(arg.as_bytes());
+                    let step = self.client_host.start_record(name, &paks);
+                    self.settle_host_step(step, requests);
+                }
+                "stoprecord" => {
+                    let step = self.client_host.stop_record();
+                    self.settle_host_step(step, requests);
+                }
                 "configstrings" => {
                     if self.client_host.core.state != runtime::client::SessionState::Active {
                         Self::log_req(requests, String::from("Not connected to a server."));
