@@ -2190,6 +2190,16 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                 }
                 "disconnect" => {
+                    // ERR_DISCONNECT also runs SV_Shutdown, so
+                    // leaving a local game ends its server.
+                    if self.server_running {
+                        let facts = self.lifecycle_facts(now_ms, false);
+                        let outcome = self.server_host.shutdown(b"Server disconnected\n", &facts);
+                        if let Err(e) = self.settle_lifecycle(outcome, requests) {
+                            Self::log_req(requests, alloc::format!("ERROR: {e}"));
+                        }
+                        self.server_running = false;
+                    }
                     self.demo_feed = None;
                     self.loopback_connected = false;
                     self.snapshot_reseeded = false;
@@ -2254,6 +2264,15 @@ impl<G: Gpu> EngineComposition<G> {
                     match bsp {
                         Some(bytes) => match self.spawn_server(&arg, now_ms, requests) {
                             Ok(()) => {
+                                // SV_SpawnServer clears the pause
+                                // the menu it was started from set.
+                                let mut out = runtime::Output::default();
+                                self.client_host.services.cvars.set(
+                                    b"cl_paused",
+                                    Some(b"0"),
+                                    true,
+                                    &mut out,
+                                );
                                 self.reopen_renderer(requests, false);
                                 let _ = self.client_host.services.load_collision(&bytes);
                                 let world = self
@@ -2739,6 +2758,18 @@ impl<G: Gpu> EngineComposition<G> {
         self.client_host.core.settings.userinfo = info;
     }
 
+    /// SV_CheckPaused's client half: the menu asks for a pause
+    /// (cl_paused), the server grants it to a lone player
+    /// (sv_paused), and only then does the client stop its own
+    /// clock and commands.
+    fn settle_pause(&mut self) {
+        let paused = self.server_running
+            && self.client_host.services.cvars.integer(b"cl_paused") != 0
+            && self.server_host.console_mut().cvars.integer(b"sv_paused") != 0;
+        self.client_host.core.input.paused = paused;
+        self.client_host.core.settings.paused = paused;
+    }
+
     /// Key_SetCatcher: the UI traps read the console's copy of
     /// the catcher and the client core judges input by its own,
     /// so both are written.
@@ -2818,7 +2849,6 @@ impl<G: Gpu> EngineComposition<G> {
     /// the in-game menu, or leaves a session that is not yet
     /// playable. With a menu up it is the menu's.
     fn escape_key(&mut self, time_ms: u32, requests: &mut Vec<HostRequest>) {
-        use runtime::client::SessionState;
         const K_ESCAPE: i32 = 27;
         let catcher = self.client_host.core.input.catcher;
         if catcher & KEYCATCH_MESSAGE != 0 {
@@ -3698,7 +3728,7 @@ impl<G: Gpu> EngineComposition<G> {
             self.server_host.engine_mut().clock_ms = now_ms;
             let ext = FrameExternal {
                 dedicated: 0,
-                cl_paused: false,
+                cl_paused: self.client_host.services.cvars.integer(b"cl_paused") != 0,
                 heartbeat_public: false,
                 masters: Vec::new(),
                 master_names: Vec::new(),
@@ -4244,6 +4274,7 @@ impl<G: Gpu> EngineComposition<G> {
             }
             self.collect_server_packets(now_ms, &mut requests);
         }
+        self.settle_pause();
         // EventLoop1, then first Cbuf_Execute pass.
         self.event_loop(now_ms, &mut requests);
         self.settle_commands_pass(now_ms, &mut requests);
