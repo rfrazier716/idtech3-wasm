@@ -59,9 +59,12 @@ def bsp_stats(path):
     return nodes_len // 36, leafs_len // 48, clusters
 
 
-def run(cmd):
+def run(cmd, cwd=None):
     print("+", " ".join(str(c) for c in cmd))
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    # errors="replace": bspc prints non-UTF8 garbage bytes in its
+    # output-path log line; that must not crash the bake.
+    proc = subprocess.run(cmd, capture_output=True, text=True,
+                          errors="replace", cwd=cwd)
     tail = "\n".join((proc.stdout + proc.stderr).splitlines()[-25:])
     print(tail)
     if proc.returncode != 0:
@@ -103,7 +106,11 @@ def bake(map_arg, q3map2, bspc, want_aas):
         raise RuntimeError(f"{name}: degenerate BSP, leaves={leaves}")
     aas = None
     if want_aas:
-        run([bspc, "-bsp2aas", str(bsp), "-output", str(baseoa / "maps")])
+        # Relative path, no -output: this bspc build corrupts
+        # absolute output paths (writes "baseo<garbage>maps/..."
+        # and fails); run from the stage dir with a relative
+        # path it writes the .aas beside the .bsp.
+        run([bspc, "-bsp2aas", f"baseoa/maps/{name}.bsp"], cwd=stage)
         aas = baseoa / "maps" / f"{name}.aas"
         if not aas.exists():
             raise RuntimeError(f"{name}: bspc produced no {aas}")

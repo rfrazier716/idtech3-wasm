@@ -59,14 +59,23 @@ at `~/workspace/e2e-maps-tools/`, binaries in
 
 ## Screenshots
 
-Each map branch carries two screenshots in `docs/images/`
-(JPG, <=256KB): the in-game spawn view and the Caulk zed view
-(Top preset looking down -Z, Z slice below the ceiling).
-Committed pairs: `e2e-t_hazard-spawn.jpg` and
-`e2e-t_hazard-zed.jpg` for t_hazard.
+Each map carries two screenshots in `docs/images/` (JPG,
+<=256KB): the in-game spawn view and the Caulk zed view (Top
+preset looking down -Z, Z slice below the ceiling). t_gallery
+adds sky-bay and paused-bot viewpoint shots.
 
-`t_items`: `docs/images/e2e-t_items-spawn.jpg`,
-`docs/images/e2e-t_items-zed.jpg`.
+| Map | Spawn view | Zed view |
+|---|---|---|
+| t_move | [e2e-t_move-spawn.jpg](../../../docs/images/e2e-t_move-spawn.jpg) | [e2e-t_move-zed.jpg](../../../docs/images/e2e-t_move-zed.jpg) |
+| t_items | [e2e-t_items-spawn.jpg](../../../docs/images/e2e-t_items-spawn.jpg) | [e2e-t_items-zed.jpg](../../../docs/images/e2e-t_items-zed.jpg) |
+| t_arsenal | [e2e-t_arsenal-spawn.jpg](../../../docs/images/e2e-t_arsenal-spawn.jpg) | [e2e-t_arsenal-zed.jpg](../../../docs/images/e2e-t_arsenal-zed.jpg) |
+| t_hazard | [e2e-t_hazard-spawn.jpg](../../../docs/images/e2e-t_hazard-spawn.jpg) | [e2e-t_hazard-zed.jpg](../../../docs/images/e2e-t_hazard-zed.jpg) |
+| t_duel | [e2e-t_duel-spawn.jpg](../../../docs/images/e2e-t_duel-spawn.jpg) | [e2e-t_duel-zed.jpg](../../../docs/images/e2e-t_duel-zed.jpg) |
+| t_gallery | [e2e-t_gallery-spawn.jpg](../../../docs/images/e2e-t_gallery-spawn.jpg) | [e2e-t_gallery-zed.jpg](../../../docs/images/e2e-t_gallery-zed.jpg) |
+
+t_gallery extras:
+[e2e-t_gallery-sky.jpg](../../../docs/images/e2e-t_gallery-sky.jpg),
+[e2e-t_gallery-bot.jpg](../../../docs/images/e2e-t_gallery-bot.jpg).
 
 ```sh
 xvfb-run -a .venv/bin/python harness/e2e/maps/engine_shot.py \
@@ -76,10 +85,6 @@ xvfb-run -a .venv/bin/python harness/e2e/maps/zed_shot.py \
   harness/e2e/maps/t_move/t_move.caulk.json 128 \
   docs/images/e2e-t_move-zed.jpg
 ```
-
-Example pair for `t_arsenal`:
-[spawn view](../../../docs/images/e2e-t_arsenal-spawn.jpg),
-[zed view](../../../docs/images/e2e-t_arsenal-zed.jpg).
 
 `engine_shot.py` stages the pk3 into baseoa through
 `harness/smoke.py` and captures in-engine `screenshotJPEG`
