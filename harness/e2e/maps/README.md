@@ -63,6 +63,9 @@ Each map branch carries two screenshots in `docs/images/`
 (JPG, <=256KB): the in-game spawn view and the Caulk zed view
 (Top preset looking down -Z, Z slice below the ceiling).
 
+`t_items`: `docs/images/e2e-t_items-spawn.jpg`,
+`docs/images/e2e-t_items-zed.jpg`.
+
 ```sh
 xvfb-run -a .venv/bin/python harness/e2e/maps/engine_shot.py \
   harness/e2e/maps/build/t_move/t_move.pk3 t_move dist-debug \
