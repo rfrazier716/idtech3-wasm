@@ -44,8 +44,8 @@ async function frame(now) {
   const requests = host.takeRequests();
   for (const request of requests) {
     if (request.type === "Log") {
+      // Kept for the status line; executeRequests prints it.
       lastLog = request.text;
-      console.log(request.text);
     }
   }
   await browserHost.executeRequests(requests);

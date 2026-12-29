@@ -187,7 +187,17 @@
       "check": "screen_changed",
       "name": "ingame-menu",
       "since": "before-escape",
-      "min_changed": 0.1
+      "min_changed": 0.1,
+      "region": [
+        [
+          130,
+          40
+        ],
+        [
+          510,
+          330
+        ]
+      ]
     },
     {
       "do": "key",
@@ -221,6 +231,10 @@
       "do": "wait_log",
       "text": "journeychat",
       "timeout_s": 30
+    },
+    {
+      "check": "log_once",
+      "text": "say \"journeychat\""
     }
   ]
 }

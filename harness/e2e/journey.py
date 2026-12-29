@@ -485,6 +485,13 @@ class Journey:
                     f"turned {turned} degrees (match {match:.2f}) "
                     f"in {held * 1000:.0f} ms, want {want:.0f}")
 
+    def check_log_once(self, step):
+        """The console shows the line exactly once."""
+        text = step["text"]
+        count = sum(line.count(text) for line in self.logs)
+        self.record(f"console line {text!r} appears once", count == 1,
+                    f"seen {count} times")
+
     def check_cursor_at(self, step):
         """Repeatable tier: the drawn UI cursor is where the
         driver aimed (probe cursor, canvas pixels)."""
