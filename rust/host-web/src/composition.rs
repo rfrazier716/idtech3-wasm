@@ -1660,9 +1660,6 @@ impl<G: Gpu> EngineComposition<G> {
                         | "screenshot"
                         | "screenshotjpeg"
                         | "vstr"
-                        | "harness_key"
-                        | "harness_mouse"
-                        | "harness_char"
                         | "harness_transcript_flush"
                         | "configstrings"
                         | "toggleconsole"
@@ -1856,49 +1853,6 @@ impl<G: Gpu> EngineComposition<G> {
                 "harness_transcript_flush" if instrument::Instruments::ON => {
                     self.instruments.borrow_mut().flush_transcript();
                     self.drain_harness(requests);
-                }
-                "harness_key" if instrument::Instruments::ON => {
-                    if !self.ui_menu_active {
-                        return false;
-                    }
-                    let key: i32 = arg.parse().unwrap_or(0);
-                    if toks.len() > 2 {
-                        let down = toks[2] != "0";
-                        let _ = self.call_ui_requests(UiCall::KeyEvent { key, down }, requests);
-                        let e = self.client_host.core.key_event(key, down, now_ms as u32);
-                        self.settle_effects(e, requests);
-                    } else {
-                        let _ =
-                            self.call_ui_requests(UiCall::KeyEvent { key, down: true }, requests);
-                        let e = self.client_host.core.key_event(key, true, now_ms as u32);
-                        self.settle_effects(e, requests);
-                        let _ =
-                            self.call_ui_requests(UiCall::KeyEvent { key, down: false }, requests);
-                        let e = self.client_host.core.key_event(key, false, now_ms as u32);
-                        self.settle_effects(e, requests);
-                    }
-                }
-                "harness_mouse" if instrument::Instruments::ON => {
-                    if !self.ui_menu_active {
-                        return false;
-                    }
-                    let dx: i32 = arg.parse().unwrap_or(0);
-                    let dy: i32 = toks.get(2).and_then(|v| v.parse().ok()).unwrap_or(0);
-                    let _ = self.call_ui_requests(UiCall::MouseEvent { dx, dy }, requests);
-                    self.client_host.core.mouse_event(dx, dy);
-                }
-                "harness_char" if instrument::Instruments::ON => {
-                    if !self.ui_menu_active {
-                        return false;
-                    }
-                    let code: i32 = arg.parse().unwrap_or(0);
-                    // UI char delivery rides KeyEvent in the
-                    // guest export set; synthetic checks use
-                    // key/mouse, char is completeness.
-                    let _ = self.call_ui(UiCall::KeyEvent {
-                        key: code,
-                        down: true,
-                    });
                 }
                 "toggleconsole" => {
                     let catcher = self.client_host.core.input.catcher ^ 1;

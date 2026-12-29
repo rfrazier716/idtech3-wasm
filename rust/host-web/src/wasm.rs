@@ -158,6 +158,10 @@ pub struct HostState {
     last_rest: u32,
     pending_requests: alloc::vec::Vec<HostRequest>,
     request_bytes: alloc::vec::Vec<u8>,
+    #[cfg(feature = "harness")]
+    steps: u32,
+    #[cfg(feature = "harness")]
+    probe_bytes: alloc::vec::Vec<u8>,
 }
 
 /// Borrow the state behind a handle, if any.
@@ -258,6 +262,10 @@ pub extern "C" fn idt3_create() -> *mut HostState {
         last_rest: 0,
         pending_requests: alloc::vec::Vec::new(),
         request_bytes: alloc::vec::Vec::new(),
+        #[cfg(feature = "harness")]
+        steps: 0,
+        #[cfg(feature = "harness")]
+        probe_bytes: alloc::vec::Vec::new(),
     }))
 }
 
@@ -345,6 +353,10 @@ pub extern "C" fn idt3_engine_step(handle: *mut HostState, now_ms: u32) -> u32 {
     let frame = state.events.drain_frame(now_ms);
     state.last_rest = 0; // composition settles every event leg
     let (settled, requests) = state.composition.step(&frame);
+    #[cfg(feature = "harness")]
+    {
+        state.steps += 1;
+    }
     state.last_settled = settled as u32;
     state.last_requests = requests.len() as u32;
     state.pending_requests.extend(requests);
@@ -373,6 +385,10 @@ pub extern "C" fn idt3_queue_frame(handle: *mut HostState, ptr: *const u8, len: 
     };
     state.last_rest = 0; // composition settles every event leg
     let (settled, requests) = state.composition.step(&frame);
+    #[cfg(feature = "harness")]
+    {
+        state.steps += 1;
+    }
     state.last_settled = settled as u32;
     state.last_requests = requests.len() as u32;
     state.pending_requests.extend(requests);
@@ -448,4 +464,29 @@ pub extern "C" fn idt3_queue_command(handle: *mut HostState, ptr: *const u8, len
     state
         .composition
         .queue_command(&alloc::string::String::from_utf8_lossy(bytes));
+}
+
+/// Debug build only: encode the read-only state probe
+/// (`crate::probe`) as JSON into the handle's probe buffer
+/// and return its length; `idt3_probe_ptr` points at it.
+/// Probing reads composition state and changes nothing.
+#[cfg(feature = "harness")]
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_probe(handle: *mut HostState) -> u32 {
+    let Some(state) = (unsafe { state_mut(handle) }) else {
+        return 0;
+    };
+    let heap = (core::arch::wasm32::memory_size(0) * PAGE_SIZE) as u64;
+    state.probe_bytes = crate::probe::probe(&state.composition, state.steps, heap).into_bytes();
+    state.probe_bytes.len() as u32
+}
+
+/// Debug build only: the buffer from the last `idt3_probe`.
+#[cfg(feature = "harness")]
+#[unsafe(no_mangle)]
+pub extern "C" fn idt3_probe_ptr(handle: *mut HostState) -> *const u8 {
+    match unsafe { state_mut(handle) } {
+        Some(state) => state.probe_bytes.as_ptr(),
+        None => core::ptr::null(),
+    }
 }

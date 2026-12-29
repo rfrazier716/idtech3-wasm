@@ -196,6 +196,19 @@ export async function loadHost(source, imports = {}) {
       return decodeHostRequests(bytes);
     },
 
+    /// Debug build only: read-only composition state as a
+    /// parsed object (steps, menu, client state, map, snapshot,
+    /// player). The product module has no probe export; this
+    /// returns null there.
+    probe() {
+      if (!exports.idt3_probe) return null;
+      const len = exports.idt3_probe(handle);
+      const ptr = exports.idt3_probe_ptr(handle);
+      if (!len || !ptr) return null;
+      const bytes = new Uint8Array(exports.memory.buffer, ptr, len).slice();
+      return JSON.parse(new TextDecoder().decode(bytes));
+    },
+
     /// Queue one console command line for the next step.
     queueCommand(text) {
       const bytes = new TextEncoder().encode(text);
@@ -1337,10 +1350,13 @@ export function attachBrowserHost(canvas, options = {}) {
   const nav = options.navigator ?? win.navigator ?? globalThis.navigator;
   const nowMs = () =>
     Math.floor(options.now ? options.now() : performance.now()) >>> 0;
-  const eventTime = (event) =>
+  // options.eventTime overrides the DOM event stamp (the
+  // debug page's manual stepping stamps input with its
+  // synthetic clock so a run does not depend on wall time).
+  const eventTime = options.eventTime ?? ((event) =>
     Number.isFinite(event?.timeStamp)
       ? Math.floor(event.timeStamp) >>> 0
-      : nowMs();
+      : nowMs());
   const capacity = Math.max(1, options.capacity ?? 1024);
   const applePlatform = /Mac|iPhone|iPad|iPod/.test(
     nav?.userAgentData?.platform ?? nav?.platform ?? "",

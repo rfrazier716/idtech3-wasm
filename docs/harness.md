@@ -195,6 +195,52 @@ Implemented now: seeded deterministic playback (below), plus
 `harness/smoke.py` menu/map/timedemo smoke with in-engine
 screenshots read out of MEMFS.
 
+## Manual stepping and the probe (debug build)
+
+The debug page (`web/raw-debug.html`, installed as
+`dist-debug/raw.html`) has a manual stepping mode for driven
+sessions with real browser input. The product page has none of it.
+
+- `raw.html?step=manual` boots through the pack gate, runs the first
+  booted step, and then stops: a frame runs only when the driver
+  calls `__rawHost.step(n)`. Frame k runs at a synthetic time of
+  k * `step_ms` (default 16), and DOM input is stamped with that
+  clock. Input the driver dispatches between steps lands in exactly
+  the next frame, so a driven run repeats exactly whatever the
+  machine speed.
+- `__rawHost.probe()` (and the return value of `step`) is a
+  read-only JSON view of composition state: steps run, heap bytes,
+  packs mounted, menu active, key catcher, the UI cursor as drawn
+  (centre of the last stretch-pic with the UI's cursor shader, in
+  canvas pixels), client session state, map, snapshot (valid,
+  server time, number, entity count), the player (client number,
+  pm_type, health, origin, view angles), and from the page, pointer
+  lock and canvas size. Probing changes nothing. Drivers wait on probe facts, never on wall time.
+- `harness/smoke.py` exposes it to checks as
+  `run_engine(..., drive=fn)`: `fn` gets a `ManualPage` with
+  `step`, `step_until`, `press` (real keydown and keyup on the
+  canvas), `exec`, and `probe`. `step_until` fails after a frame
+  limit instead of waiting out a timeout. The qvm-traps `ui`
+  scenario drives the menu this way.
+
+## End-to-end journeys
+
+`harness/e2e/journey.py` runs player journeys from
+`harness/e2e/scenarios/` with real browser input only. There are
+two tiers:
+
+- **Shipped:** the product build as served, with real time, the
+  full pack set and a fresh profile. It judges only what is visible
+  from outside the page.
+- **Repeatable:** the debug build under manual stepping. It adds
+  probe assertions and a heap ceiling, and loads the map through the
+  console hook, so a broken click path cannot hide a load failure.
+
+Every check reports and the journey goes on. A page error or a wait
+that times out ends it, and the later checks report as skipped. How
+to run the journeys and write new ones: `AGENTS.md`, "End-to-end
+tests".
+
 ## Seeded deterministic playback
 
 `harness/playback.py` record/compare/compare-ledgers, and

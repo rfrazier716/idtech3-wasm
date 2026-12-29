@@ -1192,6 +1192,25 @@ pub struct Harness {
     pub demo_server_time: i32,
     pub match_file_written: usize,
     pub transcript_file_written: usize,
+    /// UI cursor as drawn, for the probe: the handle the UI
+    /// registered for its cursor shader, and the screen
+    /// pixel centre of the last stretch-pic drawn with it.
+    pub ui_cursor_shader: Option<i32>,
+    pub ui_cursor: Option<(f32, f32)>,
+}
+
+/// q3_ui cursor shader (ui_qmenu.c Menu_Cache), drawn
+/// every UI refresh at uis.cursorx/y (ui_atoms.c).
+const UI_CURSOR_SHADER: &[u8] = b"menu/art/3_cursor2";
+/// UI traps (ui_public.h): R_REGISTERSHADERNOMIP, R_DRAWSTRETCHPIC.
+const UI_REGISTER_SHADER_NOMIP: i32 = 20;
+const UI_DRAW_STRETCH_PIC: i32 = 27;
+
+/// NUL-terminated string at a QVM data address.
+fn guest_str(memory: &[u8], address: i32) -> &[u8] {
+    let start = (address as u32 as usize).min(memory.len());
+    let rest = &memory[start..];
+    &rest[..rest.iter().position(|&b| b == 0).unwrap_or(rest.len())]
 }
 
 fn vm_kind(guest: Guest) -> VmKind {
@@ -1553,11 +1572,24 @@ impl Instrument for Harness {
     }
 
     fn trap(&mut self, guest: Guest, trap: &Trap, memory: &[u8]) {
+        if guest == Guest::Ui
+            && trap.number == UI_DRAW_STRETCH_PIC
+            && self.ui_cursor_shader == Some(trap.arg(9))
+        {
+            let f = |i| f32::from_bits(trap.arg(i) as u32);
+            self.ui_cursor = Some((f(1) + f(3) / 2.0, f(2) + f(4) / 2.0));
+        }
         self.transcript
             .before_trap(vm_kind(guest), trap.number, &trap_args(trap), memory);
     }
 
-    fn trap_answered(&mut self, guest: Guest, _trap: &Trap, memory: &[u8], value: i32) {
+    fn trap_answered(&mut self, guest: Guest, trap: &Trap, memory: &[u8], value: i32) {
+        if guest == Guest::Ui
+            && trap.number == UI_REGISTER_SHADER_NOMIP
+            && guest_str(memory, trap.arg(1)) == UI_CURSOR_SHADER
+        {
+            self.ui_cursor_shader = Some(value);
+        }
         self.transcript.after_trap(vm_kind(guest), value, memory);
     }
 
