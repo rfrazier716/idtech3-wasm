@@ -1,0 +1,11 @@
+# Files q3map2 needs staged at bake time for the misc_model
+# player figure, extracted from the harness asset pack by
+# build_maps.py (see README.md). The .skin files matter: without
+# them q3map2 bakes the MD3s' raw surface shader names, which do
+# not exist at runtime; with them it bakes the skin texture.
+models/players/sarge/lower.md3
+models/players/sarge/upper.md3
+models/players/sarge/head.md3
+models/players/sarge/lower_default.skin
+models/players/sarge/upper_default.skin
+models/players/sarge/head_default.skin

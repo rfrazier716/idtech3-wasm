@@ -243,3 +243,17 @@ textures/e2e/gray_ceiling
 		rgbGen const ( 0.16 0.16 0.16 )
 	}
 }
+
+textures/e2e/sky
+{
+	surfaceparm sky
+	surfaceparm noimpact
+	surfaceparm nolightmap
+	q3map_sun 1 0.95 0.85 150 45 60
+	q3map_surfacelight 120
+	skyparms - 512 -
+	{
+		map $whiteimage
+		rgbGen const ( 0.35 0.6 1.0 )
+	}
+}
