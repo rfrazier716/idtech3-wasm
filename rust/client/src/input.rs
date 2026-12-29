@@ -3,8 +3,9 @@
 //! packet pacing/duplication inputs, and prediction timing inputs.
 //! C reference: cl_input.c, cl_keys.c binding parse, cl_cgame.c time
 //! delta. Console editing/UI/cgame key delivery remain 8.1/M6.4; this
-//! module returns bound non-button commands as ordered effects for
-//! the host console boundary instead of executing them.
+//! module returns bound non-button commands as ordered
+//! `Effect::Command`s for the host command buffer instead of
+//! executing them.
 
 use super::{ClientCore, Effect, Effects, SessionState, Step, UserCmd};
 use alloc::{format, string::String, vec::Vec};
@@ -15,6 +16,7 @@ use alloc::{format, string::String, vec::Vec};
 /// misc/paddle/touchpad keys to `K_CONSOLE` 371, and `MAX_KEYS`
 /// is the next enumerator, 372. Keys are `0..MAX_KEYS`.
 pub const MAX_KEYS: usize = 372;
+const K_ESCAPE: i32 = 27;
 const CMD_BACKUP: usize = 64;
 const PACKET_BACKUP: usize = 32;
 const MAX_PACKET_USERCMDS: i32 = 32;
@@ -109,6 +111,8 @@ pub struct InputState {
     pub voip_record: KeyButton,
     pub mlooking: bool,
     pub bindings: Vec<Vec<u8>>,
+    /// Set by a change to `bindings`, for whoever saves them.
+    pub bindings_modified: bool,
     pub keys_down: Vec<bool>,
     pub key_repeats: Vec<i32>,
     pub any_key_down: i32,
@@ -154,6 +158,7 @@ impl Default for InputState {
             command_buttons: [KeyButton::default(); 16],
             voip_record: KeyButton::default(),
             mlooking: false,
+            bindings_modified: false,
             bindings: alloc::vec![Vec::new(); MAX_KEYS],
             keys_down: alloc::vec![false; MAX_KEYS],
             key_repeats: alloc::vec![0; MAX_KEYS],
@@ -362,6 +367,7 @@ impl ClientCore {
     pub fn set_binding(&mut self, key: i32, binding: &[u8]) {
         if (0..MAX_KEYS as i32).contains(&key) {
             self.input.bindings[key as usize] = binding.to_vec();
+            self.input.bindings_modified = true;
         }
     }
     pub fn binding(&self, key: i32) -> &[u8] {
@@ -380,6 +386,7 @@ impl ClientCore {
             .unwrap_or(-1)
     }
     pub fn unbind_all(&mut self) {
+        self.input.bindings_modified = true;
         for b in &mut self.input.bindings {
             b.clear();
         }
@@ -402,7 +409,7 @@ impl ClientCore {
 
     /// CL_ParseBinding (cl_keys.c:1192): `+` commands drive input
     /// actions with key/time discrimination; other commands return as
-    /// console effects on press when catcher rules allow.
+    /// `Effect::Command` on press when catcher rules allow.
     pub fn parse_binding(&mut self, key: i32, down: bool, time_ms: u32) -> Effects {
         let mut effects = Vec::new();
         if self.state == SessionState::Disconnected && self.input.catcher == 0 {
@@ -437,24 +444,21 @@ impl ClientCore {
                         // Unknown +command stays a host console command
                         // with C's key/time parameters appended.
                         let sign = if down { '+' } else { '-' };
-                        Self::console(
-                            &mut effects,
-                            format!(
-                                "{}{} {} {}\n",
-                                sign,
-                                String::from_utf8_lossy(name),
-                                key,
-                                time_ms
-                            )
-                            .into_bytes(),
-                            false,
-                        );
+                        let line = format!(
+                            "{}{} {} {}\n",
+                            sign,
+                            String::from_utf8_lossy(name),
+                            key,
+                            time_ms
+                        )
+                        .into_bytes();
+                        effects.push(Effect::Command { line });
                     }
                 }
             } else if down && (all || self.bind_ui_command(part)) {
                 let mut line = part.to_vec();
                 line.push(b'\n');
-                Self::console(&mut effects, line, false);
+                effects.push(Effect::Command { line });
             }
         }
         Self::done(effects)
@@ -487,7 +491,11 @@ impl ClientCore {
             self.input.keys_down[k] = false;
             self.input.any_key_down = (self.input.any_key_down - 1).max(0);
         }
-        effects.extend(self.parse_binding(key, down, time_ms).effects);
+        // Escape down never runs its binding: CL_KeyDownEvent
+        // handles the key itself and returns before the parse.
+        if !(down && key == K_ESCAPE) {
+            effects.extend(self.parse_binding(key, down, time_ms).effects);
+        }
         Self::done(effects)
     }
 
@@ -1299,6 +1307,22 @@ mod tests {
     }
 
     #[test]
+    fn a_local_pause_holds_the_client_clock() {
+        let mut core = active_core();
+        core.snap.summary.server_time_ms = 10_000;
+        core.first_snapshot_timing(9_900);
+        core.set_cgame_time(9_950);
+        let held = core.server_time_ms;
+        core.settings.local_server = true;
+        core.input.paused = true;
+        core.set_cgame_time(19_000);
+        core.input.paused = false;
+        core.set_cgame_time(19_016);
+        // One frame later than before the pause, not nine seconds.
+        assert_eq!(core.server_time_ms, held + 16);
+    }
+
+    #[test]
     fn binding_catcher_and_talk_any() {
         let mut core = active_core();
         core.set_binding(b'w' as i32, b"+forward; say hi");
@@ -1307,8 +1331,28 @@ mod tests {
         assert!(
             e.effects
                 .iter()
-                .any(|x| matches!(x, Effect::Console{line,..} if line==b"say hi\n"))
+                .any(|x| matches!(x, Effect::Command{line} if line==b"say hi\n"))
         );
+        // A button the engine does not own runs as a command
+        // too, with the key and time appended, on both edges.
+        core.set_binding(180, b"+zoom");
+        for (down, line) in [(true, &b"+zoom 180 120\n"[..]), (false, b"-zoom 180 120\n")] {
+            assert_eq!(
+                core.key_event(180, down, 120).effects,
+                [Effect::Command {
+                    line: line.to_vec()
+                }]
+            );
+        }
+        // default.cfg binds ESCAPE to togglemenu; the engine
+        // handles the key itself, so the binding never runs.
+        core.set_binding(27, b"togglemenu");
+        for catcher in [0, KEYCATCH_UI] {
+            core.input.catcher = catcher;
+            assert!(core.key_event(27, true, 130).effects.is_empty());
+            assert!(core.key_event(27, false, 130).effects.is_empty());
+        }
+        core.input.catcher = 0;
         core.set_key_catcher(KEYCATCH_UI, 200);
         assert!(!core.action_active(InputAction::Forward));
         let cmd = core.make_usercmd(250).unwrap();

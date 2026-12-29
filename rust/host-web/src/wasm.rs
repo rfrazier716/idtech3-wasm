@@ -201,13 +201,52 @@ unsafe impl GlobalAlloc for HeapAllocator {
 #[global_allocator]
 static ALLOCATOR: HeapAllocator = HeapAllocator;
 
-/// Panics trap. There is no unwinding across the shell
-/// boundary and no stderr to print to; the shell sees a
-/// `WebAssembly.RuntimeError` and reports the module dead.
-/// Formatting the panic payload would allocate, which is
-/// exactly what may have just failed.
+#[link(wasm_import_module = "log")]
+unsafe extern "C" {
+    /// One UTF-8 line to the shell's console.
+    #[link_name = "write"]
+    fn log_write(ptr: *const u8, len: usize);
+}
+
+/// Fixed-size text buffer for the panic line: formatting into
+/// it never allocates, and text past the end is dropped at a
+/// character boundary.
+struct PanicLine {
+    bytes: [u8; 512],
+    len: usize,
+}
+
+impl core::fmt::Write for PanicLine {
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        let mut take = text.len().min(self.bytes.len() - self.len);
+        while !text.is_char_boundary(take) {
+            take -= 1;
+        }
+        self.bytes[self.len..self.len + take].copy_from_slice(&text.as_bytes()[..take]);
+        self.len += take;
+        if take < text.len() {
+            return Err(core::fmt::Error);
+        }
+        Ok(())
+    }
+}
+
+/// Panics write their location and message to the shell's log,
+/// then trap. There is no unwinding across the shell boundary;
+/// the shell sees a `WebAssembly.RuntimeError` and reports the
+/// module dead. The line is formatted on the stack, because the
+/// allocator may be exactly what just failed.
 #[panic_handler]
-fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    let mut line = PanicLine {
+        bytes: [0; 512],
+        len: 0,
+    };
+    // A message longer than the buffer is cut short, not lost.
+    let _ = core::fmt::Write::write_fmt(&mut line, format_args!("host-web: {info}"));
+    // SAFETY: the pointer and length describe the live local
+    // buffer, and the import only reads it.
+    unsafe { log_write(line.bytes.as_ptr(), line.len) };
     core::arch::wasm32::unreachable()
 }
 
@@ -352,7 +391,7 @@ pub extern "C" fn idt3_engine_step(handle: *mut HostState, now_ms: u32) -> u32 {
     };
     let frame = state.events.drain_frame(now_ms);
     state.last_rest = 0; // composition settles every event leg
-    let (settled, requests) = state.composition.step(&frame);
+    let (settled, requests) = state.composition.step_owned(frame);
     #[cfg(feature = "harness")]
     {
         state.steps += 1;
@@ -384,7 +423,7 @@ pub extern "C" fn idt3_queue_frame(handle: *mut HostState, ptr: *const u8, len: 
         return u32::MAX;
     };
     state.last_rest = 0; // composition settles every event leg
-    let (settled, requests) = state.composition.step(&frame);
+    let (settled, requests) = state.composition.step_owned(frame);
     #[cfg(feature = "harness")]
     {
         state.steps += 1;

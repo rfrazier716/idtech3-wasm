@@ -10,13 +10,21 @@
 #[cfg(feature = "harness")]
 use alloc::vec::Vec;
 
-/// An append-only record of observed events.
+/// Events a [`Record`] keeps before the older half is dropped.
+/// Guests trap thousands of times a frame, and a session may run
+/// for hours without anyone reading the record, so it is bounded.
+#[cfg(feature = "harness")]
+pub const RECORD_LIMIT: usize = 1 << 16;
+
+/// The most recent observed events, oldest first. Holds every
+/// event until [`RECORD_LIMIT`]; past that, always at least the
+/// newest half of it.
 #[cfg(feature = "harness")]
 #[derive(Clone, Debug)]
 pub struct Record<T>(Vec<T>);
 
-/// An append-only record of observed events (absent in this
-/// build: no `harness` feature).
+/// A record of observed events (absent in this build: no
+/// `harness` feature).
 #[cfg(not(feature = "harness"))]
 #[derive(Clone, Debug)]
 pub struct Record<T>(core::marker::PhantomData<T>);
@@ -43,7 +51,12 @@ impl<T> Record<T> {
     #[inline(always)]
     pub fn record(&mut self, event: impl FnOnce() -> T) {
         #[cfg(feature = "harness")]
-        self.0.push(event());
+        {
+            if self.0.len() == RECORD_LIMIT {
+                self.0.drain(..RECORD_LIMIT / 2);
+            }
+            self.0.push(event());
+        }
         #[cfg(not(feature = "harness"))]
         let _ = event;
     }
@@ -51,7 +64,7 @@ impl<T> Record<T> {
 
 #[cfg(feature = "harness")]
 impl<T> Record<T> {
-    /// Removes and returns everything recorded so far.
+    /// Removes and returns the events still kept.
     pub fn take(&mut self) -> Vec<T> {
         core::mem::take(&mut self.0)
     }
@@ -89,5 +102,19 @@ mod tests {
             assert!(!built, "product record must not build the event");
             assert_eq!(core::mem::size_of::<Record<[u8; 64]>>(), 0);
         }
+    }
+
+    #[cfg(feature = "harness")]
+    #[test]
+    fn record_is_bounded() {
+        let mut record = Record::new();
+        for event in 0..RECORD_LIMIT * 3 + 1 {
+            record.record(|| event);
+            assert!(record.len() <= RECORD_LIMIT);
+        }
+        // The newest events stay, in order, with no gap.
+        assert!(record.len() >= RECORD_LIMIT / 2);
+        assert_eq!(record.last(), Some(&(RECORD_LIMIT * 3)));
+        assert!(record.windows(2).all(|pair| pair[1] == pair[0] + 1));
     }
 }

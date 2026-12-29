@@ -30,7 +30,7 @@ pub use cgame::{
 use netcode::transport::{EndpointFacts, EndpointId, Inbound, SendOutcome, Transport};
 pub use ui::{
     QvmUi, UiCall, UiDispatch, UiEvent, UiFileLoader, UiGuest, UiTrapGroup, UiTrapRoute,
-    UiTrapSink, classify as classify_ui_trap, keynum_to_string, ui_trap_name,
+    UiTrapSink, classify as classify_ui_trap, key_for_name, keynum_to_string, ui_trap_name,
 };
 
 /// Operations that may raise or re-enter at the top level. The shim
@@ -153,6 +153,12 @@ pub trait RetainedServices {
             "Bad UI system trap: {}",
             trap.number
         )))
+    }
+    /// The packs in use at this moment, for the pure report
+    /// that follows cgame init. Default: the caller's facts
+    /// from the last packet stand.
+    fn pak_facts(&mut self) -> Option<PakFacts> {
+        None
     }
     /// Transcript recorder hooks (qvm-traps): before/after
     /// each UI guest entry and trap, with guest memory, so
@@ -282,7 +288,8 @@ pub struct ClientHost<T, G, S, I> {
     /// buffer in netchan_t).
     pub fragment_pieces: Vec<u8>,
     pub pending_screen: Vec<(Vec<client::ScreenCall>, Option<crate::server_host::Trap>)>,
-    /// Last host pak facts, for cp after cgame init.
+    /// Pak facts given with the last packet, for cp after cgame
+    /// init when the services have no fresher ones.
     pub last_paks: Option<PakFacts>,
     pub defer_host_actions: bool,
     pub pending_actions: Vec<HostAction>,
@@ -971,7 +978,7 @@ where
 
     /// Platform input intake (Phase 9 SDL shape): key/mouse/joystick
     /// events enter domain state; bound non-button commands return
-    /// as console effects for the 8.1 console boundary.
+    /// as `Effect::Command` for the host command buffer.
     pub fn key_event(&mut self, key: i32, down: bool, time_ms: u32) -> HostStep {
         let effects = self.core.key_event(key, down, time_ms);
         self.perform(effects)

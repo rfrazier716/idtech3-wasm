@@ -54,8 +54,11 @@ pub fn probe<G: Gpu>(engine: &EngineComposition<G>, steps: u32, heap_bytes: u64)
         Some((x, y)) => format!("[{x},{y}]"),
         None => String::from("null"),
     };
-    // playerState_t words: origin 5..8, viewangles 38..41,
-    // pm_type 1, stats[STAT_HEALTH] 46 (q_shared.h).
+    // playerState_t words: origin 5..8, weapon 36,
+    // viewangles 38..41, pm_type 1, stats[STAT_HEALTH] 46,
+    // ammo[MAX_WEAPONS] 94..110 (q_shared.h).
+    let weapon = p[36].as_i32();
+    let ammo = p[94 + weapon.clamp(0, 15) as usize].as_i32();
     format!(
         concat!(
             "{{\"steps\":{},\"heap_bytes\":{},\"packs\":{},",
@@ -64,6 +67,7 @@ pub fn probe<G: Gpu>(engine: &EngineComposition<G>, steps: u32, heap_bytes: u64)
             "\"state\":\"{}\",\"map\":{},\"snap\":{{\"valid\":{},",
             "\"time\":{},\"num\":{},\"entities\":{}}},",
             "\"player\":{{\"client\":{},\"pm_type\":{},\"health\":{},",
+            "\"weapon\":{},\"ammo\":{},",
             "\"origin\":[{},{},{}],\"angles\":[{},{},{}]}}}}"
         ),
         steps,
@@ -83,6 +87,8 @@ pub fn probe<G: Gpu>(engine: &EngineComposition<G>, steps: u32, heap_bytes: u64)
         core.client_num,
         p[1].as_i32(),
         p[46].as_i32(),
+        weapon,
+        ammo,
         f(5),
         f(6),
         f(7),

@@ -584,6 +584,40 @@ test("pointer lock outcomes: granted, revoked, requested exit", async () => {
   host.detach();
 });
 
+test("pointer lock wanted outside a gesture is claimed on the next press", async () => {
+  const canvas = new FakeCanvas();
+  let requests = 0;
+  canvas.requestPointerLock = () => { requests++; return Promise.resolve(); };
+  const activation = { isActive: false };
+  const { host, doc } = makeHost({
+    canvas,
+    navigator: { platform: "Linux x86_64", getGamepads: () => [], userActivation: activation },
+  });
+  host.drainFrame(1000);
+  // Engine grabs from a frame, not a gesture: held, not refused.
+  assert.equal(await host.execute({ type: "SetPointerLock", locked: true }), true);
+  assert.equal(requests, 0);
+  assert.deepEqual(host.drainFrame(1016).events, []);
+  // The next press on the canvas claims it.
+  canvas.dispatch("mousedown", { button: 0, timeStamp: 1020 });
+  assert.equal(requests, 1);
+  doc.pointerLockElement = canvas;
+  doc.dispatch("pointerlockchange", {});
+  // A press while locked requests nothing more.
+  canvas.dispatch("mousedown", { button: 0, timeStamp: 1030 });
+  assert.equal(requests, 1);
+  // User Esc, then a press: the want still holds, claim again.
+  doc.pointerLockElement = null;
+  doc.dispatch("pointerlockchange", {});
+  canvas.dispatch("mousedown", { button: 0, timeStamp: 1040 });
+  assert.equal(requests, 2);
+  // Once the engine releases the grab a press claims nothing.
+  await host.execute({ type: "SetPointerLock", locked: false });
+  canvas.dispatch("mousedown", { button: 0, timeStamp: 1050 });
+  assert.equal(requests, 2);
+  host.detach();
+});
+
 test("pointer lock denied once and unsupported", async () => {
   const canvas = new FakeCanvas();
   canvas.requestPointerLock = () => Promise.reject(new Error("no gesture"));
@@ -1589,4 +1623,52 @@ test("audio, capture, random, and endpoint requests settle", async () => {
   assert.ok(closing.includes("AudioCaptureEnded"), closing.join(","));
   assert.ok(closing.includes("AudioOutputClosed"), closing.join(","));
   host.detach();
+});
+
+test("a panic logs its message and location, even out of memory", async () => {
+  const lines = [];
+  const host = await loadHost(await readFile(wasmPath), {
+    log: {
+      write(ptr, len) {
+        const bytes = new Uint8Array(host.memory.buffer, ptr, len);
+        lines.push(new TextDecoder().decode(bytes));
+      },
+    },
+  });
+  // Use up the heap, down to blocks smaller than a step needs.
+  for (let size = 2 ** 30; size >= 16; size /= 2) {
+    try {
+      for (;;) host.alloc(size);
+    } catch {
+      // Refused: try the next smaller size.
+    }
+  }
+  assert.throws(() => host.stepEngine(0), WebAssembly.RuntimeError);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^host-web: panicked at \S+:\d+:\d+:\nmemory allocation of \d+ bytes failed$/);
+});
+
+test("texture uploads read only the pixels their format holds", () => {
+  const memory = new WebAssembly.Memory({ initial: 1 });
+  const end = memory.buffer.byteLength;
+  const sent = [];
+  const gl = createGlImportModule({
+    memory,
+    gl: {
+      pixelStorei() {},
+      texImage2D: (...args) => sent.push(args.at(-1).length),
+      texSubImage2D: (...args) => sent.push(args.at(-1).length),
+    },
+  });
+  const [RGB, RGBA, BYTE, UNPACK_ALIGNMENT] = [0x1907, 0x1908, 0x1401, 0x0cf5];
+  // An RGB image in the last bytes of memory: three per pixel.
+  gl.glPixelStorei(UNPACK_ALIGNMENT, 1);
+  gl.glTexImage2D(0, 0, RGB, 4, 2, 0, RGB, BYTE, end - 24);
+  gl.glTexSubImage2D(0, 0, 0, 0, 4, 2, RGB, BYTE, end - 24);
+  gl.glTexImage2D(0, 0, RGBA, 4, 2, 0, RGBA, BYTE, end - 32);
+  // Rows of six bytes pad to eight under the default alignment,
+  // except the last.
+  gl.glPixelStorei(UNPACK_ALIGNMENT, 4);
+  gl.glTexImage2D(0, 0, RGB, 2, 2, 0, RGB, BYTE, end - 14);
+  assert.deepEqual(sent, [24, 24, 32, 14]);
 });

@@ -25,7 +25,7 @@ mod parse;
 pub use cgame::{CgameState, ScreenCall, ScreenFacts, ScreenState, StereoFrame};
 pub use input::{
     InjectedCmd, InputAction, InputState, KEYCATCH_CGAME, KEYCATCH_CONSOLE, KEYCATCH_MESSAGE,
-    KEYCATCH_UI, KeyButton, OutPacket, PredictionTiming,
+    KEYCATCH_UI, KeyButton, MAX_KEYS, OutPacket, PredictionTiming,
 };
 pub use lifecycle::{Lifecycle, LifecycleCall};
 
@@ -426,6 +426,11 @@ pub enum Effect {
     Console {
         line: Vec<u8>,
         developer: bool,
+    },
+    /// Command text to run, not to print (`Cbuf_AddText`): a key
+    /// bound to anything but a button.
+    Command {
+        line: Vec<u8>,
     },
     /// Captured command output routed to a seat, packet, or console.
     RedirectOutput {

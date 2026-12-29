@@ -29,10 +29,14 @@ use core::cell::RefCell;
 use runtime::audio::voip::{CaptureOutcome, VoipCapture, VoipPacket, VoipReceive, VoipSettings};
 use runtime::audio::{MixSettings, Mixer, MixerConfig, OutputSpec, SampleFormat};
 use runtime::cinematics::{CinRequest, CinStatus, Cinematics};
-use runtime::client::{ClientSettings, Effect, Effects};
+use runtime::client::{
+    ClientSettings, Effect, Effects, KEYCATCH_CGAME, KEYCATCH_MESSAGE, KEYCATCH_UI,
+};
 use runtime::client_host::ui::UiFileLoader;
-use runtime::client_host::{FrameArgs, QvmCgame, Request as ClientRequest, UiCall};
-use runtime::engine_step::{EngineFault, StepFacts, StepLeg};
+use runtime::client_host::{
+    FrameArgs, QvmCgame, Request as ClientRequest, UiCall, key_for_name, keynum_to_string,
+};
+use runtime::engine_step::{EngineFault, StepFacts, StepLeg, TimingConfig};
 use runtime::engine_wiring::Subsystems;
 use runtime::mumble::MumbleLink;
 use runtime::render::gpu::Gpu;
@@ -52,9 +56,9 @@ use crate::instrument::{self, Drained, Instrument, NS_CLIENT, NS_SERVER};
 use crate::settings::Settings;
 
 use crate::contract::{
-    AudioOutputConfig, CanvasSize, FrameInput, GlCapabilities, GlContextAttributes,
-    GlPowerPreference, HostEvent, HostRequest, StorageClass, StorageCompletion, StorageDurability,
-    StorageKind, StorageRequest, StorageValue, controller_key_events,
+    AudioOutputConfig, CanvasSize, CursorShape, FrameInput, GlCapabilities, GlContextAttributes,
+    GlPowerPreference, HostEvent, HostRequest, StorageClass, StorageDurability, StorageKind,
+    StorageRequest, StorageValue, controller_key_events,
 };
 use crate::engine_adapter::{settle_frame, wiring_requests};
 
@@ -86,6 +90,9 @@ pub const BASEOA_PAKS: [&str; 8] = [
     "baseoa/pak6-patch088.pk3",
 ];
 
+/// Where the player's settings and key bindings are kept.
+const SAVED_CONFIG: &str = "q3config.cfg";
+
 /// Render host services settled against composition state:
 /// files from the storage cache, logs and writes as host
 /// requests, AVI frames into the session, swap as Present
@@ -101,7 +108,14 @@ pub struct CompositionHost {
     pub avi: AviSession,
     pub avi_handle: Option<AviHandle>,
     pub mounts: Mounts,
-    pub pack_bytes: BTreeMap<u32, Vec<u8>>,
+    /// Pack bytes by mount id, for PackedFile supply. Shared
+    /// with `pack_files`: one buffer per pack, however many
+    /// mount tables (client, UI snapshot, server) use it.
+    pub pack_bytes: BTreeMap<u32, Rc<Vec<u8>>>,
+    /// Pack bytes by path, the source every remount reads.
+    /// Packs are not in `files`: the loose cache is cloned
+    /// for guest snapshots and must stay small.
+    pub pack_files: BTreeMap<String, Rc<Vec<u8>>>,
     pub cinematics: Cinematics,
     pub cin_frames: BTreeMap<i32, (u32, u32, Vec<u8>)>,
     pub cin_audio: Vec<(i32, Vec<i16>, u32, u32)>,
@@ -121,6 +135,7 @@ impl Default for CompositionHost {
             avi_handle: None,
             mounts: Mounts::default(),
             pack_bytes: BTreeMap::new(),
+            pack_files: BTreeMap::new(),
             cinematics: Cinematics::new(),
             cin_frames: BTreeMap::new(),
             cin_audio: Vec::new(),
@@ -265,6 +280,12 @@ impl CompositionHost {
     /// are not a pack; the caller keeps the loose cache
     /// entry either way.
     pub fn mount_pack_bytes(&mut self, path: &str, bytes: &[u8]) -> Option<MountId> {
+        self.mount_pack(path, Rc::new(bytes.to_vec()))
+    }
+
+    /// mount_pack_bytes over shared bytes: the mount keeps a
+    /// reference, never a copy.
+    pub fn mount_pack(&mut self, path: &str, bytes: Rc<Vec<u8>>) -> Option<MountId> {
         let tail_len = bytes.len().min(runtime::vfs::TAIL + 22);
         let tail = &bytes[bytes.len() - tail_len..];
         let directory = Directory::locate(tail, bytes.len() as u32)?;
@@ -280,7 +301,8 @@ impl CompositionHost {
         };
         self.mounts
             .mount_pack(id, game.as_bytes(), file.as_bytes(), pack);
-        self.pack_bytes.insert(id.0, bytes.to_vec());
+        self.pack_bytes.insert(id.0, bytes.clone());
+        self.pack_files.insert(String::from(path), bytes);
         Some(id)
     }
 
@@ -289,17 +311,28 @@ impl CompositionHost {
     /// ones this server generation expects. References
     /// clear with the mounts, as FS_ClearPakReferences.
     pub fn restart_packs(&mut self, feed: i32) {
-        let packs: Vec<(String, Vec<u8>)> = self
-            .files
-            .iter()
-            .filter(|(name, _)| name.ends_with(".pk3"))
-            .map(|(name, bytes)| (name.clone(), bytes.clone()))
-            .collect();
+        let packs = core::mem::take(&mut self.pack_files);
         self.mounts.clear(feed as u32);
         self.pack_bytes.clear();
-        for (name, bytes) in &packs {
-            self.mount_pack_bytes(name, bytes);
+        for (name, bytes) in packs {
+            self.mount_pack(&name, bytes);
         }
+    }
+
+    /// A fresh host with this host's loose files and every
+    /// pack mounted again over the same shared bytes, for a
+    /// guest that reads files while the composition holds
+    /// this host mutably (UI calls, the server).
+    pub fn pack_snapshot(&self, feed: u32) -> CompositionHost {
+        let mut snapshot = CompositionHost {
+            files: self.files.clone(),
+            ..CompositionHost::default()
+        };
+        snapshot.mounts.clear(feed);
+        for (name, bytes) in &self.pack_files {
+            snapshot.mount_pack(name, bytes.clone());
+        }
+        snapshot
     }
 
     /// PakChecksums from the mount table: loaded and
@@ -311,6 +344,55 @@ impl CompositionHost {
             loaded_names: self.mounts.loaded_names(),
             referenced_names: self.mounts.needed_names(b"baseoa"),
             loaded_pure: self.mounts.loaded_pure_checksums(),
+        }
+    }
+
+    /// Referenced-pack pure report from the mount table: cgame
+    /// and ui pure checksums, general referenced pure
+    /// checksums, and the proof text, all under the feed the
+    /// packs were mounted with. The server id is the client
+    /// core's to add.
+    pub fn pak_facts(&self) -> runtime::client::PakFacts {
+        let checksums = self.pak_checksums();
+        let pure_checksum_of = |name: &[u8]| self.mounts.pure_checksum_of(name).map(|n| n as i32);
+        runtime::client::PakFacts {
+            checksum_feed: self.mounts.feed() as i32,
+            cgame_pure_checksum: pure_checksum_of(b"vm/cgame.qvm"),
+            ui_pure_checksum: pure_checksum_of(b"vm/ui.qvm"),
+            general_pure_checksums: self
+                .mounts
+                .referenced_pure_checksums()
+                .into_iter()
+                .map(|sum| sum as i32)
+                .collect(),
+            referenced_names: checksums
+                .referenced_names
+                .split(|b| *b == b' ')
+                .filter(|name| !name.is_empty())
+                .map(|name| name.to_vec())
+                .collect(),
+            referenced_checksums: checksums.referenced,
+            referenced_pure_report: self.mounts.proof(),
+            base_dir: b"baseoa".to_vec(),
+            base_paks: 1,
+            current_game_dir: b"baseoa".to_vec(),
+            ..runtime::client::PakFacts::default()
+        }
+    }
+
+    /// Mark the pack that `name` comes from as used, without
+    /// reading the file: C's SV_TouchFile.
+    pub fn touch_packed(&mut self, name: &str) {
+        let query = Query {
+            name: name.as_bytes(),
+            restricted: false,
+            packs: true,
+            directories: false,
+            demo: false,
+        };
+        let found = self.mounts.candidates(query).next();
+        if let Some((_, Candidate::Packed(id, extent))) = found {
+            self.mounts.open(id, extent, name.as_bytes());
         }
     }
 
@@ -560,6 +642,14 @@ impl RenderHost for CompositionHost {
     }
 }
 
+/// What the open chat field is given: an engine key number or a
+/// typed character.
+#[derive(Clone, Copy)]
+enum ChatInput {
+    Key(i32),
+    Char(char),
+}
+
 /// The composed raw engine. `G` is the GPU leg: imported
 /// `gl.*` functions in the wasm module, a recording stub
 /// in native tests.
@@ -591,11 +681,14 @@ pub struct EngineComposition<G: Gpu> {
     pub client_msec_total: i64,
     pub storage_next_id: u64,
     pub pending_storage: BTreeMap<u64, StorageRequest>,
-    pub last_storage: Vec<StorageCompletion>,
     /// Flip-page menu leg state: packs requested through
     /// storage fetch, UI guest loaded and main menu active,
     /// or load failed loudly once.
     pub packs_requested: bool,
+    /// The saved config as last read or written.
+    saved_config: Vec<u8>,
+    /// default.cfg has had its one run.
+    default_config_run: bool,
     pub ui_menu_active: bool,
     pub ui_menu_failed: bool,
     renderer_stale: bool,
@@ -646,6 +739,11 @@ pub struct EngineComposition<G: Gpu> {
     pub loopback_snapshots: u64,
     pub instruments: instrument::Shared,
     pub vclock_started: bool,
+    /// Mouse grab last asked of the host (IN_Frame's
+    /// activate/deactivate), None before the first decision.
+    pub mouse_grabbed: Option<bool>,
+    /// Storage completions handed over by `step_owned`.
+    incoming_storage: Vec<crate::contract::StorageCompletion>,
     pub demo_first_snapshot: bool,
     pub console_partial: String,
     pub server_console_partial: String,
@@ -895,8 +993,9 @@ impl<G: Gpu> EngineComposition<G> {
             client_msec_total: 0,
             storage_next_id: 0,
             pending_storage: BTreeMap::new(),
-            last_storage: Vec::new(),
             packs_requested: false,
+            saved_config: Vec::new(),
+            default_config_run: false,
             ui_menu_active: false,
             ui_menu_failed: false,
             renderer_stale: false,
@@ -927,6 +1026,8 @@ impl<G: Gpu> EngineComposition<G> {
             loopback_snapshots: 0,
             instruments,
             vclock_started: false,
+            mouse_grabbed: None,
+            incoming_storage: Vec::new(),
             demo_first_snapshot: false,
             console_partial: String::new(),
             server_console_partial: String::new(),
@@ -1000,37 +1101,51 @@ impl<G: Gpu> EngineComposition<G> {
         HostRequest::Storage(request)
     }
 
+    /// A pack fetch is still in flight. A failed fetch is
+    /// settled, so a missing pack does not count.
+    fn packs_pending(&self) -> bool {
+        self.pending_storage
+            .values()
+            .any(|r| r.class == StorageClass::PackCache)
+    }
+
     /// Settle storage completions live: bytes land in the
     /// file cache the renderer and VFS read, pack bytes
     /// mount by name, listings feed completion candidates,
     /// writes update the cache optimistically only on
     /// completion so a quota refusal cannot fake a config.
     fn settle_storage(&mut self, frame: &FrameInput) {
-        self.last_storage = frame.storage.clone();
-        for completion in &frame.storage {
+        // Completions handed over by step_owned are consumed,
+        // so pack bytes move into their mount uncopied; a
+        // borrowed frame (step) clones.
+        let owned = core::mem::take(&mut self.incoming_storage);
+        let completions = owned.into_iter().chain(frame.storage.iter().cloned());
+        for completion in completions {
             let Some(request) = self.pending_storage.remove(&completion.id) else {
                 continue;
             };
-            if let Ok(value) = &completion.result {
+            if let Ok(value) = completion.result {
                 match value {
                     StorageValue::Bytes(bytes) => {
-                        self.client_host
-                            .services
-                            .host
-                            .files
-                            .insert(request.path.clone(), bytes.clone());
                         if request.class == StorageClass::PackCache
                             && request.path.ends_with(".pk3")
                         {
                             // Real pack: central directory
                             // parsed, mounted in search
-                            // order, bytes cache-resident
-                            // for PackedFile supply.
-                            let mounted = self
-                                .client_host
-                                .services
-                                .host
-                                .mount_pack_bytes(&request.path, bytes);
+                            // order, bytes resident once
+                            // (shared) for PackedFile supply.
+                            // Bytes that are not a pack stay
+                            // a loose cache entry.
+                            let host = &mut self.client_host.services.host;
+                            let length = bytes.len();
+                            let shared = Rc::new(bytes);
+                            let mounted = host.mount_pack(&request.path, shared.clone());
+                            if mounted.is_none() {
+                                // The mount kept nothing: the
+                                // bytes come back uncopied.
+                                host.files
+                                    .insert(request.path.clone(), Rc::unwrap_or_clone(shared));
+                            }
                             if mounted.is_some() {
                                 // Shader scripts load at
                                 // renderer open; a pack
@@ -1052,9 +1167,15 @@ impl<G: Gpu> EngineComposition<G> {
                                         } else {
                                             "not a pack"
                                         },
-                                        bytes.len()
+                                        length
                                     ),
                                 });
+                        } else {
+                            self.client_host
+                                .services
+                                .host
+                                .files
+                                .insert(request.path.clone(), bytes);
                         }
                     }
                     StorageValue::Written { .. } => {
@@ -1075,7 +1196,11 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                     StorageValue::Names(_) | StorageValue::Quota { .. } | StorageValue::Done => {}
                 }
-            } else if let Err(error) = &completion.result {
+            } else if let Err(error) = completion.result {
+                // A first visit has no saved config.
+                if request.path == SAVED_CONFIG && request.kind == StorageKind::Read {
+                    continue;
+                }
                 self.client_host
                     .services
                     .host
@@ -1114,6 +1239,7 @@ impl<G: Gpu> EngineComposition<G> {
                         });
                     }
                 }
+                Effect::Command { line } => self.queue_command(&String::from_utf8_lossy(&line)),
                 Effect::FileCreate { path } => {
                     let r = self.storage_request(StorageRequest {
                         id: 0,
@@ -1518,6 +1644,85 @@ impl<G: Gpu> EngineComposition<G> {
         self.client_host.console.print(text, now_ms, width);
     }
 
+    /// One line a console command prints: the in-game console
+    /// and the host log.
+    fn console_reply(&mut self, text: &str, requests: &mut Vec<HostRequest>) {
+        self.console_print(&alloc::format!("{text}\n"));
+        Self::log_req(requests, String::from(text));
+    }
+
+    /// Com_ExecuteCfg: the key bindings and settings a game
+    /// ships with, then the ones the player saved. C runs them
+    /// before the startup +set variables, which win; here those
+    /// already ran, so a config's own `set` of one is skipped.
+    fn exec_configs(&mut self, requests: &mut Vec<HostRequest>) {
+        let startup = self.settings.clone();
+        match self.client_host.services.host.read_named("default.cfg") {
+            Some(bytes) => self.exec_config(&bytes, &startup, requests),
+            None => Self::log_req(requests, String::from("Couldn't load default.cfg")),
+        }
+        if let Some(bytes) = self.client_host.services.host.files.get(SAVED_CONFIG) {
+            let bytes = bytes.clone();
+            self.exec_config(&bytes, &startup, requests);
+        }
+        // Running them is not a change to save.
+        self.client_host.services.cvars.modified_flags &= !runtime::flag::ARCHIVE;
+        self.client_host.core.input.bindings_modified = false;
+        self.saved_config = self.config_text();
+    }
+
+    fn exec_config(&mut self, bytes: &[u8], startup: &Settings, requests: &mut Vec<HostRequest>) {
+        let now_ms = self.client_host.services.host.clock_ms;
+        for line in split_commands(&String::from_utf8_lossy(bytes)) {
+            let toks = tokenize(&line);
+            let is_set = toks.first().is_some_and(|cmd| {
+                ["set", "seta", "sets", "setu"]
+                    .iter()
+                    .any(|set| cmd.eq_ignore_ascii_case(set))
+            });
+            if is_set && toks.len() > 1 && startup.contains(&toks[1]) {
+                continue;
+            }
+            self.exec_command(&line, now_ms, requests);
+        }
+    }
+
+    fn config_text(&mut self) -> Vec<u8> {
+        let mut text = self.client_host.write_bindings();
+        let services = &mut self.client_host.services;
+        text.extend(services.cvars.archive(&mut services.out));
+        services.out.take();
+        text
+    }
+
+    /// Com_WriteConfiguration: save when an archived variable or
+    /// a binding changed.
+    fn save_config(&mut self, requests: &mut Vec<HostRequest>) {
+        let cvars_changed =
+            self.client_host.services.cvars.modified_flags & runtime::flag::ARCHIVE != 0;
+        if !self.default_config_run
+            || !(cvars_changed || self.client_host.core.input.bindings_modified)
+        {
+            return;
+        }
+        self.client_host.services.cvars.modified_flags &= !runtime::flag::ARCHIVE;
+        self.client_host.core.input.bindings_modified = false;
+        let text = self.config_text();
+        if text == self.saved_config {
+            return;
+        }
+        self.saved_config = text.clone();
+        let write = self.storage_request(StorageRequest {
+            id: 0,
+            kind: StorageKind::Write,
+            class: StorageClass::UserState,
+            durability: StorageDurability::Flush,
+            path: String::from(SAVED_CONFIG),
+            bytes: text,
+        });
+        requests.push(write);
+    }
+
     /// Con_DrawNotify leg (cl_console.c:577-640) in the
     /// present settlement, after cgame/UI/harness scene
     /// and before end_frame, where CL_DrawScreen settles
@@ -1552,7 +1757,9 @@ impl<G: Gpu> EngineComposition<G> {
                 notify_lines,
             });
         let lines = self.client_host.console.notify_lines(now_ms);
-        if lines.is_empty() || self.client_host.services.renderer.is_none() {
+        let chat = (self.client_host.core.input.catcher & KEYCATCH_MESSAGE != 0)
+            .then(|| self.client_host.console.draw(0, now_ms));
+        if (lines.is_empty() && chat.is_none()) || self.client_host.services.renderer.is_none() {
             return;
         }
         if self.console_charset.is_none() {
@@ -1620,6 +1827,50 @@ impl<G: Gpu> EngineComposition<G> {
                 v += 16.0;
             }
         }
+        // The chat field below the notify lines, in the big
+        // characters of the 640x480 screen (Con_DrawNotify,
+        // Field_BigDraw).
+        if let Some(chat) = chat {
+            let xscale = self.render_config.vid_width as f32 / 640.0;
+            let yscale = self.render_config.vid_height as f32 / 480.0;
+            let (prompt, width) = if chat.chat_team {
+                ("say_team:", 25)
+            } else {
+                ("say:", 30)
+            };
+            let skip = prompt.len() + 1;
+            // The window follows the cursor.
+            let first = chat.chat_cursor.saturating_sub(width - 1);
+            let visible = chat.chat.chars().skip(first).take(width);
+            let blink = (now_ms >> 8) & 1 != 0;
+            let cursor = blink.then(|| (skip + chat.chat_cursor - first, '\u{b}'));
+            let glyphs = prompt
+                .chars()
+                .enumerate()
+                .chain((skip..).zip(visible))
+                .chain(cursor);
+            renderer.set_color(Some(COLORS[7]));
+            for (column, c) in glyphs {
+                if c == ' ' {
+                    continue;
+                }
+                let ch = c as u32 & 255;
+                let row = (ch >> 4) as f32;
+                let col = (ch & 15) as f32;
+                renderer.draw_stretch_pic(
+                    (8.0 + column as f32 * 16.0) * xscale,
+                    v * yscale,
+                    16.0 * xscale,
+                    16.0 * yscale,
+                    col * 0.0625,
+                    row * 0.0625,
+                    col * 0.0625 + 0.0625,
+                    row * 0.0625 + 0.0625,
+                    charset,
+                    &mut services.host,
+                );
+            }
+        }
         renderer.set_color(None);
     }
 
@@ -1663,6 +1914,14 @@ impl<G: Gpu> EngineComposition<G> {
                         | "harness_transcript_flush"
                         | "configstrings"
                         | "toggleconsole"
+                        | "messagemode"
+                        | "messagemode2"
+                        | "messagemode3"
+                        | "messagemode4"
+                        | "bind"
+                        | "unbind"
+                        | "unbindall"
+                        | "bindlist"
                         | "map_restart"
                         | "status"
                         | "addbot"
@@ -1784,6 +2043,11 @@ impl<G: Gpu> EngineComposition<G> {
                             &mut services.out,
                         );
                         services.out.take();
+                        if cmd == "seta"
+                            && let Some(handle) = services.cvars.find(name.as_bytes())
+                        {
+                            services.cvars.add_flag(handle, runtime::flag::ARCHIVE);
+                        }
                     }
                     {
                         let console = self.server_host.console_mut();
@@ -1853,6 +2117,55 @@ impl<G: Gpu> EngineComposition<G> {
                 "harness_transcript_flush" if instrument::Instruments::ON => {
                     self.instruments.borrow_mut().flush_transcript();
                     self.drain_harness(requests);
+                }
+                // Key bindings (cl_keys.c Key_Bind_f and friends)
+                // are the client's own, never the server's.
+                "bind" => {
+                    let text = match toks.get(1).map(|name| key_for_name(name.as_bytes())) {
+                        None => String::from("bind <key> [command] : attach a command to a key"),
+                        Some(None) => alloc::format!("\"{arg}\" isn't a valid key"),
+                        Some(Some(key)) if toks.len() > 2 => {
+                            self.client_host
+                                .set_binding(key, toks[2..].join(" ").as_bytes());
+                            continue;
+                        }
+                        Some(Some(key)) => {
+                            let name = String::from_utf8_lossy(&keynum_to_string(key)).into_owned();
+                            match self.client_host.binding(key) {
+                                b"" => alloc::format!("\"{name}\" is not bound"),
+                                bound => alloc::format!(
+                                    "\"{name}\" = \"{}\"",
+                                    String::from_utf8_lossy(bound)
+                                ),
+                            }
+                        }
+                    };
+                    self.console_reply(&text, requests);
+                }
+                "unbind" => {
+                    let text = match key_for_name(arg.as_bytes()) {
+                        _ if toks.len() != 2 => {
+                            String::from("unbind <key> : remove commands from a key")
+                        }
+                        None => alloc::format!("\"{arg}\" isn't a valid key"),
+                        Some(key) => {
+                            self.client_host.set_binding(key, b"");
+                            continue;
+                        }
+                    };
+                    self.console_reply(&text, requests);
+                }
+                "unbindall" => self.client_host.unbind_all(),
+                "bindlist" => {
+                    let list = self.client_host.bind_list();
+                    for line in String::from_utf8_lossy(&list).lines() {
+                        self.console_reply(line, requests);
+                    }
+                }
+                mode @ ("messagemode" | "messagemode2" | "messagemode3" | "messagemode4") => {
+                    if let Err(fault) = self.message_mode(mode, now_ms, requests) {
+                        Self::log_req(requests, alloc::format!("{mode}: {fault:?}"));
+                    }
                 }
                 "toggleconsole" => {
                     let catcher = self.client_host.core.input.catcher ^ 1;
@@ -1939,12 +2252,35 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                 }
                 "disconnect" => {
+                    // ERR_DISCONNECT also runs SV_Shutdown, so
+                    // leaving a local game ends its server.
+                    if self.server_running {
+                        let facts = self.lifecycle_facts(now_ms, false);
+                        let outcome = self.server_host.shutdown(b"Server disconnected\n", &facts);
+                        if let Err(e) = self.settle_lifecycle(outcome, requests) {
+                            Self::log_req(requests, alloc::format!("ERROR: {e}"));
+                        }
+                        self.server_running = false;
+                    }
+                    let in_session =
+                        self.client_host.core.state != runtime::client::SessionState::Disconnected;
                     self.demo_feed = None;
                     self.loopback_connected = false;
                     self.snapshot_reseeded = false;
                     let step = self.client_host.disconnect(b"");
                     self.settle_effects_performed(step.effects, requests, true, false);
                     Self::log_req(requests, String::from("raw exec: disconnected"));
+                    // CL_Disconnect closes the session's menus
+                    // (Leave Arena leaves its own open), then
+                    // SCR_DrawScreenField shows the main one,
+                    // as it does whenever no menu is up.
+                    let menu_up = self.client_host.core.input.catcher & KEYCATCH_UI != 0;
+                    if self.ui_menu_active && (in_session || !menu_up) {
+                        // UIMENU_NONE is 0, UIMENU_MAIN 1
+                        // (ui_public.h).
+                        let _ = self.call_ui(UiCall::SetActiveMenu { menu: 0 });
+                        let _ = self.call_ui(UiCall::SetActiveMenu { menu: 1 });
+                    }
                 }
                 "connect" => {
                     if !self.ui_menu_active {
@@ -1985,12 +2321,7 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                 }
                 "map" | "devmap" | "spmap" | "spdevmap" => {
-                    if !self.ui_menu_active
-                        || self
-                            .pending_storage
-                            .values()
-                            .any(|r| r.class == StorageClass::PackCache)
-                    {
+                    if !self.ui_menu_active || self.packs_pending() {
                         return false;
                     }
                     let bsp = self
@@ -1999,8 +2330,20 @@ impl<G: Gpu> EngineComposition<G> {
                         .host
                         .read_named(&alloc::format!("maps/{arg}.bsp"));
                     match bsp {
-                        Some(bytes) => match self.spawn_server(&arg, now_ms, requests) {
+                        Some(bytes) => match self.spawn_server(&cmd, &arg, now_ms, requests) {
                             Ok(()) => {
+                                // cgame reads it as it starts,
+                                // which may be in this step.
+                                self.settle_local_server();
+                                // SV_SpawnServer clears the pause
+                                // the menu it was started from set.
+                                let mut out = runtime::Output::default();
+                                self.client_host.services.cvars.set(
+                                    b"cl_paused",
+                                    Some(b"0"),
+                                    true,
+                                    &mut out,
+                                );
                                 self.reopen_renderer(requests, false);
                                 let _ = self.client_host.services.load_collision(&bytes);
                                 let world = self
@@ -2136,10 +2479,10 @@ impl<G: Gpu> EngineComposition<G> {
             }
             return true;
         }
-        // Input buttons and cgame scores.
+        // Input buttons; the rest (+scores, +zoom) are cgame's.
         if cmd.starts_with('+') || cmd.starts_with('-') {
             let bare = &cmd[1..];
-            if bare == "scores" {
+            if bare == "scores" || self.client_host.core.is_cgame_command(cmd.as_bytes()) {
                 let argv: Vec<Vec<u8>> = toks.iter().map(|t| t.clone().into_bytes()).collect();
                 match self.client_host.cgame_console_command(argv) {
                     Ok((_, step)) => self.settle_host_step(step, requests),
@@ -2486,6 +2829,174 @@ impl<G: Gpu> EngineComposition<G> {
         self.client_host.core.settings.userinfo = info;
     }
 
+    /// What the client and cgame know of a server of their own
+    /// (com_sv_running): the client stops its clock for its
+    /// pause, and cgame draws no network lag graph.
+    fn settle_local_server(&mut self) {
+        let local = self.server_running;
+        self.client_host.core.settings.local_server = local;
+        let mut out = runtime::Output::default();
+        self.client_host.services.cvars.set(
+            b"sv_running",
+            Some(if local { b"1" } else { b"0" }),
+            true,
+            &mut out,
+        );
+    }
+
+    /// SV_CheckPaused's client half: the menu asks for a pause
+    /// (cl_paused), the server grants it to a lone player
+    /// (sv_paused), and only then does the client stop its own
+    /// clock and commands.
+    fn settle_pause(&mut self) {
+        let paused = self.server_running
+            && self.client_host.services.cvars.integer(b"cl_paused") != 0
+            && self.server_host.console_mut().cvars.integer(b"sv_paused") != 0;
+        self.client_host.core.input.paused = paused;
+        self.client_host.core.settings.paused = paused;
+    }
+
+    /// Key_SetCatcher: the UI traps read the console's copy of
+    /// the catcher and the client core judges input by its own,
+    /// so both are written.
+    fn set_catcher(&mut self, catcher: i32, time_ms: u32, requests: &mut Vec<HostRequest>) {
+        self.client_host.console.set_catcher(catcher);
+        let effects = self.client_host.core.set_key_catcher(catcher, time_ms);
+        self.settle_effects(effects, requests);
+    }
+
+    /// Con_MessageMode*_f (cl_console.c): open or close the
+    /// chat field, for all, the team, or one client.
+    fn message_mode(
+        &mut self,
+        mode: &str,
+        now_ms: i32,
+        requests: &mut Vec<HostRequest>,
+    ) -> Result<(), Fault> {
+        let asked = match mode {
+            "messagemode3" => Some(self.client_host.cgame_crosshair_player()?),
+            "messagemode4" => Some(self.client_host.cgame_last_attacker()?),
+            _ => None,
+        };
+        let target = match asked {
+            Some((client, step)) => {
+                self.settle_host_step(step, requests);
+                client
+            }
+            None => None,
+        };
+        let catcher = self.client_host.core.input.catcher;
+        self.client_host.console.set_catcher(catcher);
+        self.client_host
+            .console
+            .toggle_chat(mode == "messagemode2", target);
+        let catcher = self.client_host.console.catcher();
+        self.set_catcher(catcher, now_ms as u32, requests);
+        Ok(())
+    }
+
+    /// Message_Key (cl_keys.c): a key or a typed character for
+    /// the open chat field. Enter sends the line to the server.
+    fn chat_input(&mut self, input: ChatInput, time_ms: u32, requests: &mut Vec<HostRequest>) {
+        use runtime::console_ui::{ConsoleEffect, ConsoleFacts};
+        let facts = ConsoleFacts {
+            active: self.client_host.core.state == runtime::client::SessionState::Active,
+            ..ConsoleFacts::default()
+        };
+        let catcher = self.client_host.core.input.catcher;
+        let console = &mut self.client_host.console;
+        console.set_catcher(catcher);
+        let effects = match input {
+            ChatInput::Key(key) => console.key_facts(key, None, true, &facts),
+            ChatInput::Char(ch) => console.char_event(ch, &facts),
+        };
+        let after = console.catcher();
+        for effect in effects {
+            if let ConsoleEffect::Chat { team, target, text } = effect {
+                let line = match target {
+                    Some(client) => alloc::format!("tell {client} \"{text}\""),
+                    None if team => alloc::format!("say_team \"{text}\""),
+                    None => alloc::format!("say \"{text}\""),
+                };
+                let sent = self
+                    .client_host
+                    .core
+                    .add_reliable_command(line.as_bytes(), false);
+                self.settle_effects(sent, requests);
+            }
+        }
+        if after != catcher {
+            self.set_catcher(after, time_ms, requests);
+        }
+    }
+
+    /// Escape is the engine's own key (CL_KeyDownEvent): it
+    /// closes the chat field or cgame's event handling, opens
+    /// the in-game menu, or leaves a session that is not yet
+    /// playable. With a menu up it is the menu's.
+    fn escape_key(&mut self, time_ms: u32, requests: &mut Vec<HostRequest>) {
+        const K_ESCAPE: i32 = 27;
+        let catcher = self.client_host.core.input.catcher;
+        if catcher & KEYCATCH_MESSAGE != 0 {
+            self.chat_input(ChatInput::Key(K_ESCAPE), time_ms, requests);
+        } else if catcher & KEYCATCH_CGAME != 0 {
+            self.set_catcher(catcher & !KEYCATCH_CGAME, time_ms, requests);
+            match self.client_host.cgame_event_handling(0) {
+                Ok(step) => self.settle_host_step(step, requests),
+                Err(fault) => Self::log_req(requests, alloc::format!("cgame: {fault:?}")),
+            }
+        } else if self.ui_menu_active {
+            self.escape_with_ui(catcher);
+        }
+    }
+
+    /// The legs of Escape that need the UI guest.
+    fn escape_with_ui(&mut self, catcher: i32) {
+        use runtime::client::SessionState;
+        const K_ESCAPE: i32 = 27;
+        if catcher & KEYCATCH_UI != 0 {
+            let _ = self.call_ui(UiCall::KeyEvent {
+                key: K_ESCAPE,
+                down: true,
+            });
+        } else if self.client_host.core.state == SessionState::Active && self.demo_feed.is_none() {
+            // UIMENU_INGAME is 2 in ui_public.h.
+            let _ = self.call_ui(UiCall::SetActiveMenu { menu: 2 });
+        } else if self.client_host.core.state != SessionState::Disconnected {
+            self.queue_command("disconnect");
+        }
+    }
+
+    /// One key transition (keyboard key, mouse button or wheel
+    /// notch: all are keys in cl_keys.c). As in CL_KeyDownEvent
+    /// and CL_KeyUpEvent the client core judges bindings first,
+    /// under the catcher the key arrived with, so a click that
+    /// closes the menu does not also fire. The UI guest then
+    /// gets the key as UI_KEY_EVENT.
+    fn key_transition(
+        &mut self,
+        key: i32,
+        down: bool,
+        time_ms: u32,
+        requests: &mut Vec<HostRequest>,
+    ) {
+        const K_ESCAPE: i32 = 27;
+        const K_BACKSPACE: i32 = 127;
+        let catcher = self.client_host.core.input.catcher;
+        let effects = self.client_host.core.key_event(key, down, time_ms);
+        self.settle_effects(effects, requests);
+        if down && key == K_ESCAPE {
+            self.escape_key(time_ms, requests);
+        } else if down && catcher & (KEYCATCH_MESSAGE | KEYCATCH_UI) == KEYCATCH_MESSAGE {
+            // Backspace edits through its character, as in C.
+            if key != K_BACKSPACE {
+                self.chat_input(ChatInput::Key(key), time_ms, requests);
+            }
+        } else if self.ui_menu_active {
+            let _ = self.call_ui(UiCall::KeyEvent { key, down });
+        }
+    }
+
     fn lifecycle_facts(&mut self, now_ms: i32, spawn: bool) -> LifecycleFacts {
         // SV_SpawnServer checksum feed draws two rand()
         // values (sv_init.c:589); they come from the host
@@ -2680,6 +3191,7 @@ impl<G: Gpu> EngineComposition<G> {
     /// SV_Init once, then SV_SpawnServer for the map leg.
     fn spawn_server(
         &mut self,
+        command: &str,
         map: &str,
         now_ms: i32,
         requests: &mut Vec<HostRequest>,
@@ -2712,12 +3224,11 @@ impl<G: Gpu> EngineComposition<G> {
             // table (pak_facts, pak_checksums).
         }
         let facts = self.lifecycle_facts(now_ms, true);
-        let order = runtime::server::MapOrder {
-            single_player: false,
-            cheats: false,
-            kick_bots: false,
-            gametype: None,
-        };
+        // spmap makes the level single player, which is what
+        // brings in the arena's bots; a plain map after it goes
+        // back to free-for-all.
+        let gametype = self.server_host.console_mut().cvars.integer(b"g_gametype");
+        let order = runtime::server::map_order(command.as_bytes(), gametype);
         let outcome = self
             .server_host
             .spawn(map.as_bytes(), order, SpawnKind::Ordered, &facts);
@@ -2756,43 +3267,10 @@ impl<G: Gpu> EngineComposition<G> {
     /// settle between rounds, bounded per step. The seat
     /// snapshot arriving here is what activates play.
     fn pak_facts(&self) -> runtime::client::PakFacts {
-        // Referenced-pack pure report from the mount table:
-        // cgame and ui pure checksums, general referenced
-        // pure checksums, and the proof text, all under the
-        // gamestate checksum feed the packs remounted with
-        // at FS_Restart. The raw local server runs sv_pure
-        // and judges this report at the moves gate.
-        let host = &self.client_host.services.host;
-        let checksums = host.pak_checksums();
         runtime::client::PakFacts {
             server_id: self.client_host.core.server_id,
             checksum_feed: self.client_host.core.checksum_feed,
-            cgame_pure_checksum: host
-                .mounts
-                .pure_checksum_of(b"vm/cgame.qvm")
-                .map(|sum| sum as i32),
-            ui_pure_checksum: host
-                .mounts
-                .pure_checksum_of(b"vm/ui.qvm")
-                .map(|sum| sum as i32),
-            general_pure_checksums: host
-                .mounts
-                .referenced_pure_checksums()
-                .into_iter()
-                .map(|sum| sum as i32)
-                .collect(),
-            referenced_names: checksums
-                .referenced_names
-                .split(|b| *b == b' ')
-                .filter(|name| !name.is_empty())
-                .map(|name| name.to_vec())
-                .collect(),
-            referenced_checksums: checksums.referenced,
-            referenced_pure_report: host.mounts.proof(),
-            base_dir: b"baseoa".to_vec(),
-            base_paks: 1,
-            current_game_dir: b"baseoa".to_vec(),
-            ..runtime::client::PakFacts::default()
+            ..self.client_host.services.host.pak_facts()
         }
     }
 
@@ -3322,15 +3800,11 @@ impl<G: Gpu> EngineComposition<G> {
         requests: &mut Vec<HostRequest>,
         second_pass_done: bool,
         server_frame_eligible: bool,
+        msec: i32,
     ) {
         if self.demo_feed.is_some() {
             return;
         }
-        let msec = if self.fixedtime_ms > 0 {
-            self.fixedtime_ms
-        } else {
-            50
-        };
         if self.server_running && server_frame_eligible {
             // SV_Frame once, between the two command
             // passes. EventLoop1 already delivered the
@@ -3340,7 +3814,7 @@ impl<G: Gpu> EngineComposition<G> {
             self.server_host.engine_mut().clock_ms = now_ms;
             let ext = FrameExternal {
                 dedicated: 0,
-                cl_paused: false,
+                cl_paused: self.client_host.services.cvars.integer(b"cl_paused") != 0,
                 heartbeat_public: false,
                 masters: Vec::new(),
                 master_names: Vec::new(),
@@ -3408,15 +3882,16 @@ impl<G: Gpu> EngineComposition<G> {
         }
     }
 
-    /// Demo feed + client frame leg. Feeds one chunk per
-    /// step (whole records parse in the domain), runs the
-    /// client frame so cgame time/screen settle, counts
-    /// frames for seeded evidence.
+    /// Demo feed + client frame leg. Feeds at most one
+    /// record per step (whole records parse in the domain),
+    /// runs the client frame so cgame time/screen settle,
+    /// counts frames for seeded evidence.
     fn settle_demo(
         &mut self,
         now_ms: i32,
         requests: &mut Vec<HostRequest>,
         second_pass_done: bool,
+        msec: i32,
     ) {
         if self.demo_feed.is_none() {
             return;
@@ -3427,7 +3902,15 @@ impl<G: Gpu> EngineComposition<G> {
         }
         let paks = runtime::client::PakFacts::default();
         self.refresh_client_net();
-        if let Some((bytes, at)) = self.demo_feed.as_mut() {
+        // On real time, read on only once game time reaches
+        // the newest snapshot (CL_SetCGameTime). timedemo and
+        // fixedtime take a record every step.
+        let core = &self.client_host.core;
+        let due = self.fixedtime_ms > 0
+            || core.settings.timedemo
+            || core.state != runtime::client::SessionState::Active
+            || core.server_time_ms >= core.snap.summary.server_time_ms;
+        if due && let Some((bytes, at)) = self.demo_feed.as_mut() {
             // One demo record per step: feeding faster
             // parses the whole file in a few frames and
             // eof ends playback before cgame draws it.
@@ -3445,11 +3928,6 @@ impl<G: Gpu> EngineComposition<G> {
             self.settle_host_step(step, requests);
             if eof { /* keep feeding empty until domain ends */ }
         }
-        let msec = if self.fixedtime_ms > 0 {
-            self.fixedtime_ms
-        } else {
-            50
-        };
         match self.client_host.frame(msec, now_ms, &paks) {
             Ok(step) => self.settle_host_step(step, requests),
             Err(f) => Self::log_req(requests, alloc::format!("raw demo frame fault: {f:?}")),
@@ -3533,6 +4011,16 @@ impl<G: Gpu> EngineComposition<G> {
         // served beside the packs, so fetch resolves.
         if !self.packs_requested {
             self.packs_requested = true;
+            // The player's saved settings, run after default.cfg.
+            let read = self.storage_request(StorageRequest {
+                id: 0,
+                kind: StorageKind::Read,
+                class: StorageClass::UserState,
+                durability: StorageDurability::BestEffort,
+                path: String::from(SAVED_CONFIG),
+                bytes: Vec::new(),
+            });
+            requests.push(read);
             // Device legs: GL context and audio output are
             // requests; grants land as host events and
             // settle into renderer and mixer above. Audio
@@ -3566,16 +4054,31 @@ impl<G: Gpu> EngineComposition<G> {
                 requests.push(request);
             }
         }
-        if self.renderer_stale && !self.ui_menu_active {
+        // Late packs carry shader scripts: reopen once, when
+        // the whole set has settled.
+        if self.renderer_stale && !self.ui_menu_active && !self.packs_pending() {
             self.reopen_renderer(requests, true);
         }
-        // Menu leg: once vm/ui.qvm is readable from cache
-        // or a mounted pack and a renderer exists, load
-        // the UI guest, init it, and set the main menu,
-        // the CL_InitUI sequence. Failure logs once and
-        // does not retry every frame.
+        // Com_Init runs the configs before CL_Init loads the UI.
+        let config_pending = self
+            .pending_storage
+            .values()
+            .any(|r| r.kind == StorageKind::Read && r.path == SAVED_CONFIG);
+        if !self.default_config_run && !self.packs_pending() && !config_pending {
+            self.default_config_run = true;
+            self.exec_configs(requests);
+        }
+        // Menu leg: once every pack fetch has settled,
+        // vm/ui.qvm is readable from cache or a mounted
+        // pack, and a renderer exists, load the UI guest,
+        // init it, and set the main menu, the CL_InitUI
+        // sequence. UI init registers the menu shaders, and
+        // a shader registered before its texture pack mounts
+        // keeps a missing image for the renderer's life.
+        // Failure logs once and does not retry every frame.
         if !self.ui_menu_active
             && !self.ui_menu_failed
+            && !self.packs_pending()
             && self.client_host.services.renderer.is_some()
             && self
                 .client_host
@@ -3606,6 +4109,17 @@ impl<G: Gpu> EngineComposition<G> {
                 }
             }
         }
+    }
+
+    /// `step` over an owned frame: storage completions are
+    /// consumed instead of cloned, so a pack's bytes move from
+    /// the decoded frame into its mount with no copy. The wasm
+    /// entry points use this; at boot the whole pack set can
+    /// arrive in one frame, and a copy then doubles the heap's
+    /// high-water mark.
+    pub fn step_owned(&mut self, mut frame: FrameInput) -> (usize, Vec<HostRequest>) {
+        self.incoming_storage = core::mem::take(&mut frame.storage);
+        self.step(&frame)
     }
 
     /// One composed step. Returns host requests in settle
@@ -3747,17 +4261,16 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                 }
                 HostEvent::Key(key) => {
-                    if self.ui_menu_active {
-                        let _ = self.call_ui(UiCall::KeyEvent {
-                            key: i32::from(key.key),
-                            down: key.down,
-                        });
+                    self.key_transition(i32::from(key.key), key.down, key.time_ms, &mut requests);
+                }
+                // Typed characters. Only the chat field takes
+                // them so far; the console's are #130.
+                HostEvent::Text { text, time_ms } => {
+                    for ch in text.chars() {
+                        if self.client_host.core.input.catcher & KEYCATCH_MESSAGE != 0 {
+                            self.chat_input(ChatInput::Char(ch), *time_ms, &mut requests);
+                        }
                     }
-                    let effects =
-                        self.client_host
-                            .core
-                            .key_event(i32::from(key.key), key.down, key.time_ms);
-                    self.settle_effects(effects, &mut requests);
                 }
                 HostEvent::MouseMotion { dx, dy, .. } => {
                     if self.ui_menu_active {
@@ -3770,22 +4283,23 @@ impl<G: Gpu> EngineComposition<G> {
                     down,
                     time_ms,
                 } => {
+                    // K_MOUSE1..K_MOUSE5 (keycodes.h).
                     if *button < 5 {
-                        let effects = self.client_host.core.key_event(
+                        self.key_transition(
                             178 + i32::from(*button),
                             *down,
                             *time_ms,
+                            &mut requests,
                         );
-                        self.settle_effects(effects, &mut requests);
                     }
                 }
                 HostEvent::Wheel { dy, time_ms, .. } => {
+                    // K_MWHEELUP 184 / K_MWHEELDOWN 183: a press and
+                    // a release per notch, as the SDL input leg.
                     if *dy != 0 {
                         let key = if *dy > 0 { 184 } else { 183 };
-                        let down = self.client_host.core.key_event(key, true, *time_ms);
-                        self.settle_effects(down, &mut requests);
-                        let up = self.client_host.core.key_event(key, false, *time_ms);
-                        self.settle_effects(up, &mut requests);
+                        self.key_transition(key, true, *time_ms, &mut requests);
+                        self.key_transition(key, false, *time_ms, &mut requests);
                     }
                 }
                 HostEvent::DropFile { name, bytes } => {
@@ -3860,6 +4374,8 @@ impl<G: Gpu> EngineComposition<G> {
             }
             self.collect_server_packets(now_ms, &mut requests);
         }
+        self.settle_local_server();
+        self.settle_pause();
         // EventLoop1, then first Cbuf_Execute pass.
         self.event_loop(now_ms, &mut requests);
         self.settle_commands_pass(now_ms, &mut requests);
@@ -3874,6 +4390,7 @@ impl<G: Gpu> EngineComposition<G> {
             self.collect_loopback_packets(now_ms, &mut requests);
             second_pass_done = true;
         }
+        self.save_config(&mut requests);
         self.drain_harness(&mut requests);
         // Engine legs settle against live subsystems. The
         // closure borrows composition fields disjointly
@@ -3904,8 +4421,18 @@ impl<G: Gpu> EngineComposition<G> {
             };
             let mut timed = frame.clone();
             timed.now_ms = now_ms as u32;
-            let (outcome, _rest, _req) =
-                settle_frame(&mut self.wiring, &timed, StepFacts::default(), &mut subs);
+            // Com_ModifyMsec facts: the step's game time is
+            // the time since the last one unless fixedtime
+            // says otherwise.
+            let facts = StepFacts {
+                timing: TimingConfig {
+                    server_running: self.server_running,
+                    fixed_time_ms: self.fixedtime_ms,
+                    ..TimingConfig::default()
+                },
+                ..StepFacts::default()
+            };
+            let (outcome, _rest, _req) = settle_frame(&mut self.wiring, &timed, facts, &mut subs);
             outcome
         };
         self.server_msec_total += server_msec;
@@ -3979,8 +4506,15 @@ impl<G: Gpu> EngineComposition<G> {
         if !second_pass_done {
             self.collect_loopback_packets(now_ms, &mut requests);
         }
-        self.settle_demo(now_ms, &mut requests, second_pass_done);
-        self.settle_loopback(now_ms, &mut requests, second_pass_done, !second_pass_done);
+        let msec = outcome.msec;
+        self.settle_demo(now_ms, &mut requests, second_pass_done, msec);
+        self.settle_loopback(
+            now_ms,
+            &mut requests,
+            second_pass_done,
+            !second_pass_done,
+            msec,
+        );
         self.drain_harness(&mut requests);
         // Renderer frame settlement: begin, gamma values,
         // present. Scene submission (cgame traps) is the
@@ -4001,10 +4535,12 @@ impl<G: Gpu> EngineComposition<G> {
             let scene_drawn = self.draw_harness_scene_leg(&mut requests);
             #[cfg(not(feature = "harness"))]
             let scene_drawn = false;
+            // A menu the player opened in a session draws over
+            // the game (SCR_DrawScreenField).
+            let menu_over_game = self.client_host.core.input.catcher & KEYCATCH_UI != 0;
             if !scene_drawn
                 && self.ui_menu_active
-                && self.demo_feed.is_none()
-                && !self.loopback_connected
+                && (menu_over_game || (self.demo_feed.is_none() && !self.loopback_connected))
             {
                 let _ = self.call_ui(UiCall::Refresh { time_ms: now_ms });
             }
@@ -4053,7 +4589,41 @@ impl<G: Gpu> EngineComposition<G> {
                 other => requests.push(other),
             }
         }
+        self.settle_mouse_grab(&mut requests);
         (outcome.settled.len(), requests)
+    }
+
+    /// IN_Frame (sdl_input.c) in windowed mode: the mouse is
+    /// grabbed (relative motion, cursor hidden) unless the
+    /// console is down or a map is loading (neither
+    /// disconnected nor active). Before the UI loads nothing
+    /// takes input, so nothing is grabbed. A change asks the
+    /// host for pointer lock and the cursor shape; the browser
+    /// grants the lock only inside a user gesture, so the
+    /// shell holds the request until the next press on the
+    /// canvas.
+    fn settle_mouse_grab(&mut self, requests: &mut Vec<HostRequest>) {
+        use runtime::client::SessionState;
+        const KEYCATCH_CONSOLE: i32 = 1;
+        let core = &self.client_host.core;
+        let loading = !matches!(
+            core.state,
+            SessionState::Disconnected | SessionState::Active | SessionState::Demo
+        );
+        let started = self.ui_menu_active || core.state != SessionState::Disconnected;
+        let grab = started && core.input.catcher & KEYCATCH_CONSOLE == 0 && !loading;
+        if self.mouse_grabbed == Some(grab) {
+            return;
+        }
+        self.mouse_grabbed = Some(grab);
+        requests.push(HostRequest::SetCursor {
+            cursor: if grab {
+                CursorShape::None
+            } else {
+                CursorShape::Default
+            },
+        });
+        requests.push(HostRequest::SetPointerLock { locked: grab });
     }
 
     /// Host DMA position report (played frames folded by
@@ -4084,6 +4654,10 @@ impl<G: Gpu> EngineComposition<G> {
                 }
             };
             mix(&host.mounts.feed().to_le_bytes());
+            for (name, bytes) in &host.pack_files {
+                mix(name.as_bytes());
+                mix(&bytes.len().to_le_bytes());
+            }
             for (name, bytes) in &host.files {
                 if name.ends_with(".jsonl") || name.starts_with("screenshots/") {
                     continue;
@@ -4101,21 +4675,14 @@ impl<G: Gpu> EngineComposition<G> {
             return;
         }
         self.server_files_stamp = stamp;
-        let files = self.client_host.services.host.files.clone();
-        // Pack-only server reads: rebuild the server pack
-        // mounts from the pk3 cache entries, the UI
-        // snapshot shape, so game reads of files that
-        // exist only inside a pack resolve.
-        let mut packs = CompositionHost::default();
-        // Server packs mount under the same checksum feed
-        // as the client mounts, or pure checksums differ
-        // across the loopback seat.
-        packs
-            .mounts
-            .clear(self.client_host.services.host.mounts.feed());
-        for (name, bytes) in files.iter().filter(|(n, _)| n.ends_with(".pk3")) {
-            packs.mount_pack_bytes(name, bytes);
-        }
+        let host = &self.client_host.services.host;
+        let files = host.files.clone();
+        // Pack-only server reads: the server mounts the same
+        // packs over the shared bytes, so game reads of files
+        // that exist only inside a pack resolve. Server packs
+        // mount under the client's checksum feed, or pure
+        // checksums differ across the loopback seat.
+        let packs = host.pack_snapshot(host.mounts.feed());
         let checksums = packs.pak_checksums();
         let engine = self.server_host.engine_mut();
         engine.c_backend.files = files
@@ -4148,6 +4715,11 @@ impl<G: Gpu> EngineComposition<G> {
     }
 
     fn init_cgame_requests(&mut self, requests: &mut Vec<HostRequest>) -> Result<usize, Fault> {
+        // The UI guest stays loaded across the filesystem
+        // restart that forgot which pack it came from. C loads
+        // it again here (CL_FlushMemory); the pure report after
+        // cgame init has to name its pack.
+        self.client_host.services.host.touch_packed("vm/ui.qvm");
         let image = self.client_host.services.host.read_named("vm/cgame.qvm");
         let step = self.client_host.init_cgame(image.as_deref())?;
         let count = step.effects.effects.len();
@@ -4156,8 +4728,7 @@ impl<G: Gpu> EngineComposition<G> {
         // catcher so usercmds do not carry BUTTON_TALK
         // and freeze local movement.
         let now_ms = self.client_host.services.host.clock_ms;
-        let effects = self.client_host.core.set_key_catcher(0, now_ms as u32);
-        self.settle_effects(effects, requests);
+        self.set_catcher(0, now_ms as u32, requests);
         Ok(count)
     }
 
@@ -4207,25 +4778,13 @@ impl<G: Gpu> EngineComposition<G> {
         let host = &self.client_host.services.host;
         let stamp = (
             host.files.len(),
-            host.pack_bytes.len(),
+            host.pack_files.len(),
             host.files.values().map(Vec::len).sum::<usize>(),
         );
         if self.ui_snapshot.is_none() || self.ui_snapshot_stamp != stamp {
-            let mut snapshot = CompositionHost {
-                files: host.files.clone(),
-                mounts: Mounts::default(),
-                pack_bytes: host.pack_bytes.clone(),
-                ..CompositionHost::default()
-            };
-            let packs: Vec<(String, Vec<u8>)> = host
-                .files
-                .iter()
-                .filter(|(name, _)| name.ends_with(".pk3"))
-                .map(|(name, bytes)| (name.clone(), bytes.clone()))
-                .collect();
-            for (name, bytes) in &packs {
-                snapshot.mount_pack_bytes(name, bytes);
-            }
+            // Packs mount over the shared bytes: the snapshot
+            // copies the loose files only.
+            let snapshot = host.pack_snapshot(Mounts::default().feed());
             self.ui_snapshot = Some(Box::new(snapshot));
             self.ui_snapshot_stamp = stamp;
         }
@@ -4552,10 +5111,11 @@ mod tests {
         );
     }
 
-    /// Stored (method 0) zip with one entry, CRC zero:
-    /// PackedFile checks header fields, not CRC, on the
-    /// stored path.
+    /// Stored (method 0) zip with one entry. PackedFile checks
+    /// that the two headers agree, not the CRC itself, so any
+    /// number that differs between packs will do.
     fn stored_pack(name: &str, data: &[u8]) -> Vec<u8> {
+        let crc = runtime::vfs::block_checksum(data.iter().copied());
         let mut out = Vec::new();
         // Local header.
         out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
@@ -4564,7 +5124,7 @@ mod tests {
         out.extend_from_slice(&0u16.to_le_bytes()); // method stored
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes()); // crc
+        out.extend_from_slice(&crc.to_le_bytes());
         out.extend_from_slice(&(data.len() as u32).to_le_bytes());
         out.extend_from_slice(&(data.len() as u32).to_le_bytes());
         out.extend_from_slice(&(name.len() as u16).to_le_bytes());
@@ -4580,7 +5140,7 @@ mod tests {
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
         out.extend_from_slice(&(data.len() as u32).to_le_bytes());
         out.extend_from_slice(&(data.len() as u32).to_le_bytes());
         out.extend_from_slice(&(name.len() as u16).to_le_bytes());
@@ -4629,10 +5189,14 @@ mod tests {
             ..FrameInput::default()
         };
         engine.step(&frame);
-        assert_eq!(
-            engine.client_host.services.host.files["baseoa/pak0.pk3"],
-            pack
-        );
+        // Held once, shared by the mounts; not a loose entry.
+        let host = &engine.client_host.services.host;
+        assert_eq!(&*host.pack_files["baseoa/pak0.pk3"], &pack[..]);
+        assert!(!host.files.contains_key("baseoa/pak0.pk3"));
+        assert!(Rc::ptr_eq(
+            &host.pack_files["baseoa/pak0.pk3"],
+            host.pack_bytes.values().next().unwrap()
+        ));
         assert_eq!(
             engine.client_host.services.host.mounts.summaries().count(),
             1
@@ -4649,9 +5213,106 @@ mod tests {
         );
         // The completed fetch settled; the flip-page pack
         // leg's own fetches are the pending remainder.
-        assert_eq!(engine.pending_storage.len(), BASEOA_PAKS.len());
+        // And the saved config's read.
+        assert_eq!(engine.pending_storage.len(), BASEOA_PAKS.len() + 1);
         assert!(engine.packs_requested);
         assert!(!engine.ui_menu_active);
+    }
+
+    /// Smallest UI guest: `const 6; leave 0`, so every entry
+    /// answers 6, the version `UI_GETAPIVERSION` must report.
+    fn ui_guest_image() -> Vec<u8> {
+        let code: [u8; 10] = [8, 6, 0, 0, 0, 4, 0, 0, 0, 0];
+        let code_len = code.len() as i32;
+        let header = [0x1272_1444, 2, 64, code_len, 64 + code_len, 0, 0, 1 << 16];
+        let mut image: Vec<u8> = header.iter().flat_map(|w: &i32| w.to_le_bytes()).collect();
+        image.resize(64, 0);
+        image.extend_from_slice(&code);
+        image
+    }
+
+    #[test]
+    fn menu_waits_until_every_pack_fetch_settles() {
+        use crate::contract::StorageError;
+        // Menu shaders bind their images when the UI loads, so
+        // a UI loaded before the texture packs stays white.
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        let (_legs, requests) = engine.step(&FrameInput {
+            events: alloc::vec![gl_event()],
+            ..FrameInput::default()
+        });
+        let mut fetches: Vec<u64> = requests
+            .iter()
+            .filter_map(|request| match request {
+                HostRequest::Storage(r) if r.kind == StorageKind::Fetch => Some(r.id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fetches.len(), BASEOA_PAKS.len());
+        let settle = |engine: &mut EngineComposition<StubGpu>, id, result| {
+            engine.step(&FrameInput {
+                storage: alloc::vec![StorageCompletion { id, result }],
+                ..FrameInput::default()
+            });
+        };
+        let last = fetches.pop().unwrap();
+        // The UI pack lands first, then a refused fetch, then
+        // the rest: the UI is readable throughout, and waits.
+        let ui_pack = stored_pack("vm/ui.qvm", &ui_guest_image());
+        settle(
+            &mut engine,
+            fetches.remove(0),
+            Ok(StorageValue::Bytes(ui_pack)),
+        );
+        settle(
+            &mut engine,
+            fetches.remove(0),
+            Err(StorageError::HttpStatus(404)),
+        );
+        for id in fetches {
+            assert!(!engine.ui_menu_active && !engine.ui_menu_failed);
+            let pack = stored_pack("textures/a.tga", &id.to_le_bytes());
+            settle(&mut engine, id, Ok(StorageValue::Bytes(pack)));
+        }
+        assert!(
+            engine
+                .client_host
+                .services
+                .host
+                .read_named("vm/ui.qvm")
+                .is_some()
+        );
+        assert!(engine.client_host.services.renderer.is_some());
+        assert!(!engine.ui_menu_active && !engine.ui_menu_failed);
+        // One reopen for the whole set, not one per pack: a
+        // reopen in between warns of images still to come.
+        assert!(engine.renderer_stale);
+        // A failed fetch settles too: a missing pack must not
+        // hold the menu back for good.
+        settle(&mut engine, last, Err(StorageError::Network));
+        assert!(engine.ui_menu_active && !engine.renderer_stale);
+    }
+
+    #[test]
+    fn pack_snapshots_share_bytes() {
+        // UI and server snapshots mount the same packs: one
+        // buffer per pack, never a copy per mount table.
+        let mut host = CompositionHost::default();
+        let pack = stored_pack("vm/ui.qvm", b"ui-bytes");
+        host.mount_pack_bytes("baseoa/pak0.pk3", &pack);
+        host.restart_packs(7);
+        let snapshot = host.pack_snapshot(host.mounts.feed());
+        let mut snapshot = snapshot;
+        assert_eq!(
+            snapshot.read_named("vm/ui.qvm").as_deref(),
+            Some(&b"ui-bytes"[..])
+        );
+        assert!(Rc::ptr_eq(
+            &host.pack_files["baseoa/pak0.pk3"],
+            &snapshot.pack_files["baseoa/pak0.pk3"]
+        ));
+        // Host, its pack_bytes entry, the snapshot's two.
+        assert_eq!(Rc::strong_count(&host.pack_files["baseoa/pak0.pk3"]), 4);
     }
 
     #[test]
@@ -4674,8 +5335,7 @@ mod tests {
         // across server generations.
         let mut host = CompositionHost::default();
         let pack = stored_pack("vm/cgame.qvm", b"guest-bytes");
-        host.files
-            .insert(String::from("baseoa/pak0.pk3"), pack.clone());
+        host.mount_pack_bytes("baseoa/pak0.pk3", &pack);
         host.restart_packs(111);
         assert!(host.read_named("vm/cgame.qvm").is_some());
         let first = host.mounts.proof();
@@ -4694,6 +5354,44 @@ mod tests {
         // Unreferenced after restart until read again.
         host.restart_packs(222);
         assert!(host.mounts.referenced_pure_checksums().is_empty());
+    }
+
+    #[test]
+    fn pure_report_after_a_restart_needs_both_modules_named() {
+        use runtime::server::{Expectation, Purity, judge_purity};
+        let mut host = CompositionHost::default();
+        for (path, name) in [
+            ("baseoa/pak0.pk3", "vm/cgame.qvm"),
+            ("baseoa/pak1.pk3", "vm/ui.qvm"),
+        ] {
+            host.mount_pack_bytes(path, &stored_pack(name, name.as_bytes()));
+        }
+        // The menu ran before the server restarted the packs.
+        assert!(host.read_named("vm/ui.qvm").is_some());
+        host.restart_packs(111);
+        let judged = |host: &CompositionHost| {
+            let facts = host.pak_facts();
+            let report = [&b"500 "[..], &facts.referenced_pure_report].concat();
+            let words: Vec<&[u8]> = report
+                .split(|b| *b == b' ')
+                .filter(|word| !word.is_empty())
+                .collect();
+            judge_purity(
+                &words,
+                &Expectation {
+                    game: facts.cgame_pure_checksum.zip(facts.ui_pure_checksum),
+                    loaded: &host.pak_checksums().loaded_pure,
+                    feed: 111,
+                    feed_server_id: 500,
+                },
+            )
+        };
+        assert_eq!(judged(&host), Purity::Unpure);
+        host.touch_packed("vm/ui.qvm");
+        // Without the cgame checksum: still dropped.
+        assert_eq!(judged(&host), Purity::Unpure);
+        assert!(host.read_named("vm/cgame.qvm").is_some());
+        assert_eq!(judged(&host), Purity::Authentic);
     }
 
     #[test]
@@ -5031,6 +5729,122 @@ mod tests {
             logs.iter().any(|l| l.contains("no local server running")),
             "{logs:?}"
         );
+    }
+
+    #[test]
+    fn chat_field_takes_typed_text_and_sends_it() {
+        use runtime::client::SessionState;
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        engine.client_host.core.state = SessionState::Active;
+        let key = |key, down| {
+            HostEvent::Key(KeyEvent {
+                key,
+                down,
+                repeat: false,
+                time_ms: 1,
+            })
+        };
+        let text = |text: &str| HostEvent::Text {
+            text: String::from(text),
+            time_ms: 1,
+        };
+        let send = |engine: &mut EngineComposition<StubGpu>, events: Vec<HostEvent>| {
+            engine.step(&FrameInput {
+                events,
+                ..FrameInput::default()
+            });
+        };
+        let last = |engine: &EngineComposition<StubGpu>| {
+            engine
+                .client_host
+                .core
+                .reliable_out
+                .last()
+                .map(|(_, line)| String::from_utf8_lossy(line).into_owned())
+        };
+        engine.queue_command("messagemode2");
+        send(&mut engine, Vec::new());
+        assert_eq!(engine.client_host.core.input.catcher, KEYCATCH_MESSAGE);
+        // Backspace arrives as a key and a character and
+        // erases one; a character numbered as the keypad's
+        // Enter does not send.
+        send(
+            &mut engine,
+            alloc::vec![
+                key(u16::from(b'h'), true),
+                text("hix\u{a9}"),
+                key(127, true),
+                text("\u{8}"),
+                key(127, true),
+                text("\u{8}"),
+                key(13, true),
+            ],
+        );
+        assert_eq!(last(&engine).as_deref(), Some("say_team \"hi\""));
+        assert_eq!(engine.client_host.core.input.catcher, 0);
+        // Escape drops the line and closes the field.
+        engine.queue_command("messagemode");
+        send(&mut engine, Vec::new());
+        send(&mut engine, alloc::vec![text("no"), key(27, true)]);
+        assert_eq!(engine.client_host.core.input.catcher, 0);
+        assert_eq!(engine.client_host.console.catcher(), 0);
+        assert_eq!(last(&engine).as_deref(), Some("say_team \"hi\""));
+    }
+
+    #[test]
+    fn default_config_binds_reach_the_client_and_its_commands_run() {
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        engine.client_host.services.host.files.insert(
+            String::from("default.cfg"),
+            b"unbindall\nbind w +forward\nbind MOUSE1 \"+attack\"\n\
+              bind\tmwheelup\tset  marker 7\nset r_fastsky 0\nset r_gamma 2\nset r_gamma 3\n"
+                .to_vec(),
+        );
+        engine.queue_command("set r_fastsky 1");
+        let step = |engine: &mut EngineComposition<StubGpu>| -> Vec<String> {
+            let (_l, requests) = engine.step(&FrameInput::default());
+            requests
+                .iter()
+                .filter_map(|r| match r {
+                    HostRequest::Log { text } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Not before every pack has settled: a later pack may
+        // carry the config that wins.
+        step(&mut engine);
+        assert_eq!(engine.client_host.binding(119), b"");
+        engine.pending_storage.clear();
+        step(&mut engine);
+        assert_eq!(engine.client_host.binding(119), b"+forward");
+        assert_eq!(engine.client_host.binding(178), b"+attack");
+        assert_eq!(engine.client_host.binding(184), b"set marker 7");
+        // A startup set wins over the config's, as in C.
+        assert_eq!(engine.settings.get("r_fastsky"), Some("1"));
+        assert_eq!(engine.settings.get("r_gamma"), Some("3"));
+
+        // A bound command runs; it is not printed.
+        engine.client_host.core.state = runtime::client::SessionState::Active;
+        engine.key_transition(184, true, 10, &mut Vec::new());
+        assert_eq!(engine.pending_commands, ["set marker 7"]);
+        engine.pending_commands.clear();
+        engine.client_host.core.state = runtime::client::SessionState::Disconnected;
+
+        // The config runs once: a player's own bind stays.
+        engine.queue_command("bind W \"say hi\"; bind w; bind nokey x; unbind mouse1; bind mouse1");
+        let logs = step(&mut engine);
+        assert_eq!(engine.client_host.binding(119), b"say hi");
+        for line in [
+            "\"w\" = \"say hi\"",
+            "\"nokey\" isn't a valid key",
+            "\"MOUSE1\" is not bound",
+        ] {
+            assert!(logs.iter().any(|l| l == line), "{line}: {logs:?}");
+        }
+        engine.queue_command("unbindall; bindlist");
+        step(&mut engine);
+        assert!(engine.client_host.write_bindings() == b"unbindall\n");
     }
 
     #[test]

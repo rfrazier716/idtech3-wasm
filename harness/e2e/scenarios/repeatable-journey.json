@@ -142,6 +142,242 @@
     {
       "check": "heap",
       "max_mb": 1024
+    },
+    {
+      "do": "phase",
+      "name": "play"
+    },
+    {
+      "do": "note_probe",
+      "name": "spawned"
+    },
+    {
+      "do": "hold_key",
+      "key": "w",
+      "frames": 60
+    },
+    {
+      "check": "player_moved",
+      "since": "spawned",
+      "min_units": 50
+    },
+    {
+      "do": "note_probe",
+      "name": "before-fire"
+    },
+    {
+      "do": "hold_key",
+      "key": "Control",
+      "frames": 60
+    },
+    {
+      "check": "player_fired",
+      "since": "before-fire"
+    },
+    {
+      "do": "screenshot",
+      "name": "after-play"
+    },
+    {
+      "do": "phase",
+      "name": "ingame-menu"
+    },
+    {
+      "do": "screenshot",
+      "name": "before-escape"
+    },
+    {
+      "do": "key",
+      "key": "Escape",
+      "frames": 30
+    },
+    {
+      "check": "probe",
+      "expect": {
+        "catcher": 2
+      }
+    },
+    {
+      "check": "screen_changed",
+      "name": "ingame-menu",
+      "since": "before-escape",
+      "min_changed": 0.1,
+      "region": [
+        [
+          130,
+          40
+        ],
+        [
+          510,
+          330
+        ]
+      ]
+    },
+    {
+      "do": "wait_frames",
+      "frames": 10
+    },
+    {
+      "do": "note_probe",
+      "name": "menu-open"
+    },
+    {
+      "do": "wait_frames",
+      "frames": 60
+    },
+    {
+      "check": "game_time",
+      "since": "menu-open",
+      "runs": false
+    },
+    {
+      "do": "key",
+      "key": "Escape",
+      "frames": 30
+    },
+    {
+      "check": "probe",
+      "expect": {
+        "catcher": 0
+      }
+    },
+    {
+      "do": "note_probe",
+      "name": "menu-closed"
+    },
+    {
+      "do": "wait_frames",
+      "frames": 60
+    },
+    {
+      "check": "game_time",
+      "since": "menu-closed",
+      "runs": true
+    },
+    {
+      "do": "phase",
+      "name": "chat"
+    },
+    {
+      "do": "key",
+      "key": "t",
+      "frames": 10
+    },
+    {
+      "check": "probe",
+      "expect": {
+        "catcher": 4
+      }
+    },
+    {
+      "do": "type",
+      "text": "journeychat",
+      "frames": 10
+    },
+    {
+      "do": "screenshot",
+      "name": "chat-field"
+    },
+    {
+      "do": "key",
+      "key": "Enter",
+      "frames": 30
+    },
+    {
+      "do": "wait_log",
+      "text": "journeychat",
+      "timeout_s": 30
+    },
+    {
+      "check": "log_once",
+      "text": "say \"journeychat\""
+    },
+    {
+      "check": "probe",
+      "expect": {
+        "catcher": 0
+      }
+    },
+    {
+      "do": "phase",
+      "name": "leave"
+    },
+    {
+      "do": "key",
+      "key": "Escape",
+      "frames": 30
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        320,
+        351
+      ],
+      "frames": 90
+    },
+    {
+      "check": "screen_matches",
+      "name": "left",
+      "to": "boot-menu",
+      "max_changed": 0.15,
+      "region": [
+        [
+          130,
+          0
+        ],
+        [
+          510,
+          330
+        ]
+      ]
+    },
+    {
+      "check": "probe",
+      "expect": {
+        "state": "disconnected",
+        "catcher": 2,
+        "server": false
+      }
+    },
+    {
+      "do": "exec",
+      "line": "map oa_dm1"
+    },
+    {
+      "do": "wait_probe",
+      "expect": {
+        "state": "active",
+        "snap.valid": true
+      },
+      "timeout_s": 300
+    },
+    {
+      "do": "wait_frames",
+      "frames": 120
+    },
+    {
+      "do": "screenshot",
+      "name": "rejoined"
+    },
+    {
+      "check": "probe",
+      "expect": {
+        "catcher": 0,
+        "server": true
+      }
+    },
+    {
+      "do": "note_probe",
+      "name": "rejoined"
+    },
+    {
+      "do": "wait_frames",
+      "frames": 60
+    },
+    {
+      "check": "game_time",
+      "since": "rejoined",
+      "runs": true
     }
   ]
 }

@@ -1465,6 +1465,9 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
     fn avi_frame(&mut self, _args: FrameArgs) -> Step {
         Step::Done
     }
+    fn pak_facts(&mut self) -> Option<runtime::client::PakFacts> {
+        Some(self.host.pak_facts())
+    }
 
     fn ui_call_hook(
         &mut self,

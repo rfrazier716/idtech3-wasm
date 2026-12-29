@@ -1111,10 +1111,11 @@ where
         self.core.finish_cgame_init();
         // CL_DownloadsComplete host leg (cl_main.c:2159-2164):
         // cp with fresh facts, then three writes.
-        if let Some(mut paks) = self.last_paks.clone() {
-            // Fresh generation facts: last_paks was stamped
-            // before the gamestate parse set server_id, so
-            // cp would name generation 0 and read outdated.
+        if let Some(last) = self.last_paks.clone() {
+            // The packet's facts predate this load: they miss
+            // the packs the cgame came from and read during
+            // init, and the gamestate's server id and feed.
+            let mut paks = self.services.pak_facts().unwrap_or(last);
             paks.server_id = self.core.server_id;
             paks.checksum_feed = self.core.checksum_feed;
             effects.extend(self.core.send_pure_checksums(&paks).effects);
@@ -1168,6 +1169,30 @@ where
         self.core.set_command_argv(argv);
         let (value, effects) = self.call_cgame(CgameCall::ConsoleCommand)?;
         Ok((value != 0, self.host_step(effects)))
+    }
+
+    /// CG_CROSSHAIR_PLAYER: the client under the crosshair.
+    pub fn cgame_crosshair_player(&mut self) -> Result<(Option<i32>, super::HostStep), Fault> {
+        self.cgame_client_query(CgameCall::CrosshairPlayer)
+    }
+
+    /// CG_LAST_ATTACKER: the client that last hurt the player.
+    pub fn cgame_last_attacker(&mut self) -> Result<(Option<i32>, super::HostStep), Fault> {
+        self.cgame_client_query(CgameCall::LastAttacker)
+    }
+
+    fn cgame_client_query(
+        &mut self,
+        call: CgameCall,
+    ) -> Result<(Option<i32>, super::HostStep), Fault> {
+        // MAX_CLIENTS is 64 (q_shared.h).
+        const MAX_CLIENTS: i32 = 64;
+        if !self.cgame.loaded() {
+            return Ok((None, self.host_step(Vec::new())));
+        }
+        let (client, effects) = self.call_cgame(call)?;
+        let client = (0..MAX_CLIENTS).contains(&client).then_some(client);
+        Ok((client, self.host_step(effects)))
     }
 
     pub fn cgame_key_event(&mut self, key: i32, down: bool) -> Result<super::HostStep, Fault> {

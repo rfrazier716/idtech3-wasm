@@ -34,6 +34,7 @@ import argparse
 import functools
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -114,6 +115,47 @@ class Pixels:
         return part
 
 
+def left_turn_degrees(before, after) -> tuple[int, float]:
+    """How far the view turned left between two pictures of a
+    standing player, and how well that angle explains them
+    (correlation, 1 is exact). A pure yaw moves every pixel by
+    a known perspective mapping, so each whole angle is tried.
+    Only the band above the weapon and HUD is compared. The
+    focal length is half the width (cg_fov 90), or two thirds
+    of the height where a wide screen keeps the vertical view."""
+    w = 200
+    h = round(w * before.height / before.width)
+    old = before.convert("L").resize((w, h)).tobytes()
+    new = after.convert("L").resize((w, h)).tobytes()
+    cx, cy = (w - 1) / 2, (h - 1) / 2
+    best = (0, -1.0)
+    for f in {w / 2, max(w / 2, h * 2 / 3)}:
+        for deg in range(0, 76):
+            sin, cos = math.sin(math.radians(deg)), math.cos(math.radians(deg))
+            columns = []
+            for x in range(w):
+                u = x - cx
+                ahead = u * sin + f * cos
+                if ahead > 0:
+                    ox = f * (u * cos - f * sin) / ahead + cx
+                    if -0.5 < ox < w - 0.5:
+                        columns.append((x, round(ox), f / ahead))
+            pairs = [(new[y * w + x], old[round((y - cy) * k + cy) * w + ox])
+                     for x, ox, k in columns
+                     for y in range(int(h * 0.15), int(h * 0.55))
+                     if -0.5 < (y - cy) * k + cy < h - 0.5]
+            if len(pairs) < w * h * 0.08:
+                continue
+            a, b = zip(*pairs)
+            ma, mb = sum(a) / len(a), sum(b) / len(b)
+            cov = sum((p - ma) * (q - mb) for p, q in pairs)
+            var = sum((p - ma) ** 2 for p in a) * sum((q - mb) ** 2 for q in b)
+            match = cov / math.sqrt(var) if var else 0.0
+            if match > best[1]:
+                best = (deg, match)
+    return best
+
+
 class Journey:
     def __init__(self, page, out: Path, scenario: dict, manual=None):
         self.page = page
@@ -127,6 +169,8 @@ class Journey:
         page.on("console", lambda m: self.browser_logs.append(m.text))
         self.errors: list[str] = []
         self.shots: dict[str, Pixels] = {}
+        self.respawned = 0  # deaths already answered
+        self.probes: dict[str, dict] = {}
         self.results: list[dict] = []
         self.phase = "start"
         self.ui_cursor = None  # virtual point the driver last homed to
@@ -207,14 +251,17 @@ class Journey:
         self.frames(step.get("frames", 30))
         self.reclaim_lock(mark, step.get("frames", 30))
 
-    def reclaim_lock(self, mark: int, frames: int):
+    def reclaim_lock(self, mark: int, frames: int, aim: bool = True):
         """Under xvfb Firefox sometimes refuses the lock a click
         asked for: the window is not the active one yet, or the
         lock was only just released for aiming. A player presses
         again; so does the driver, only when the browser gave
         one of those reasons since `mark`. It presses the middle
         button over an empty corner of the menu, where it does
-        nothing but make the shell ask again."""
+        nothing but make the shell ask again. After a click that
+        left the menu, mouse movement would turn the player's
+        view, so it presses where it is (in a match the middle
+        button only zooms while held)."""
         reasons = ("denied because the document is not focused",
                    "denied because the browser failed to lock")
         for _ in range(2):
@@ -224,7 +271,8 @@ class Journey:
                     "() => !!document.pointerLockElement"):
                 return
             print("    lock refused by the browser: pressing again")
-            self.do_ui_point({"at": [20, 20]})
+            if aim:
+                self.do_ui_point({"at": [20, 20]})
             mark = len(self.browser_logs)
             self.page.mouse.down(button="middle")
             self.frames(2)
@@ -271,7 +319,28 @@ class Journey:
         self.frames(2)
         self.page.mouse.up()
         self.frames(step.get("frames", 30))
-        self.reclaim_lock(mark, step.get("frames", 30))
+        self.reclaim_lock(mark, step.get("frames", 30),
+                          aim=not step.get("leaves_menu"))
+
+    def deaths(self) -> int:
+        """Times the console has said the player died: a line
+        about them other than their arrival or their chat."""
+        line = re.compile(r"^UnnamedPlayer\^7 (?!entered)")
+        return sum(1 for text in self.logs if line.search(text))
+
+    def do_respawn_if_dead(self, step):
+        """A bot can kill the player at any time. A player then
+        presses fire; so does the driver, before it measures what
+        only a living player can show."""
+        if self.deaths() == self.respawned:
+            return
+        print("    the player was killed: respawning")
+        self.frames(150)  # the game holds a corpse for a moment
+        self.respawned = self.deaths()
+        self.page.mouse.down()
+        self.frames(2)
+        self.page.mouse.up()
+        self.frames(60)
 
     def side_bar(self) -> float:
         """Width in canvas pixels of the bar beside the 4:3 menu
@@ -287,6 +356,25 @@ class Journey:
     def do_key(self, step):
         self.page.keyboard.press(step["key"])
         self.frames(step.get("frames", 3))
+
+    def do_hold_key(self, step):
+        """Hold a real key down for `frames`, then release it."""
+        self.page.keyboard.down(step["key"])
+        self.frames(step["frames"])
+        self.page.keyboard.up(step["key"])
+        self.frames(step.get("after_frames", 10))
+
+    def do_type(self, step):
+        """Type text with real keystrokes."""
+        self.page.keyboard.type(step["text"], delay=20)
+        self.frames(step.get("frames", 5))
+
+    def do_note_probe(self, step):
+        """Repeatable tier only: remember the probe under a name
+        for a later player_moved or player_fired check."""
+        if self.manual is None:
+            raise Fatal("note_probe needs the repeatable tier")
+        self.probes[step["name"]] = self.manual.probe()
 
     def do_console(self, step):
         """Open the console with the console key, type a line,
@@ -353,6 +441,20 @@ class Journey:
                     changed >= step.get("min_changed", 0.2),
                     f"changed {changed:.3f}")
 
+    def check_screen_matches(self, step):
+        """The screen is back to an earlier one. A change since
+        the last picture can be anything behind a menu; this
+        says which menu is up."""
+        shot = self.screenshot(step["name"])
+        before = self.shots[step["to"]]
+        if "region" in step:
+            shot, before = (s.menu_area(step["region"])
+                            for s in (shot, before))
+        changed = shot.changed(before)
+        self.record(f"screen matches {step['to']}",
+                    changed <= step["max_changed"],
+                    f"changed {changed:.3f}")
+
     def check_console_clean(self, step):
         allowed = set(self.scenario.get("absent_from_packs", []))
         missing = sorted({m.group(1) for l in self.logs
@@ -378,6 +480,73 @@ class Journey:
         for key, (ok, got) in self.probe_matches(step["expect"]).items():
             self.record(f"probe {key} == {step['expect'][key]!r}", ok,
                         f"got {got!r}")
+
+    def check_player_moved(self, step):
+        """Repeatable tier: the player walked at least min_units
+        over the ground since the named probe."""
+        if self.manual is None:
+            return
+        then = self.probes[step["since"]]["player"]["origin"]
+        now = self.manual.probe()["player"]["origin"]
+        units = math.dist(then[:2], now[:2])
+        self.record(f"player moved since {step['since']}",
+                    units >= step["min_units"], f"{units:.1f} units")
+
+    def check_player_fired(self, step):
+        """Repeatable tier: the same weapon holds less ammo than
+        at the named probe."""
+        if self.manual is None:
+            return
+        then = self.probes[step["since"]]["player"]
+        now = self.manual.probe()["player"]
+        self.record(f"player fired since {step['since']}",
+                    now["weapon"] == then["weapon"]
+                    and 0 <= now["ammo"] < then["ammo"],
+                    f"weapon {then['weapon']} -> {now['weapon']}, "
+                    f"ammo {then['ammo']} -> {now['ammo']}")
+
+    def check_turn_speed(self, step):
+        """Game time against real time: hold a turn key and
+        compare the angle the picture turned with cl_yawspeed
+        (140 degrees a second) over the time the key was down."""
+        for _ in range(3):
+            self.do_respawn_if_dead(step)
+            before = self.screenshot(f"{step['name']}-before")
+            start = time.monotonic()
+            self.page.keyboard.down(step["key"])
+            self.page.wait_for_timeout(step["ms"])
+            self.page.keyboard.up(step["key"])
+            held = time.monotonic() - start
+            self.frames(30)
+            after = self.screenshot(f"{step['name']}-after")
+            if self.deaths() == self.respawned:
+                break
+        turned, match = left_turn_degrees(before.image, after.image)
+        want = step["deg_per_s"] * held
+        self.record("game speed matches real time",
+                    match >= step["min_match"]
+                    and abs(turned - want) <= step["tolerance"] * want,
+                    f"turned {turned} degrees (match {match:.2f}) "
+                    f"in {held * 1000:.0f} ms, want {want:.0f}")
+
+    def check_log_once(self, step):
+        """The console shows the line exactly once."""
+        text = step["text"]
+        count = sum(line.count(text) for line in self.logs)
+        self.record(f"console line {text!r} appears once", count == 1,
+                    f"seen {count} times")
+
+    def check_game_time(self, step):
+        """Repeatable tier: whether server time moved since the
+        named probe. It stands still in a paused match."""
+        if self.manual is None:
+            return
+        then = self.probes[step["since"]]["snap"]["time"]
+        now = self.manual.probe()["snap"]["time"]
+        want = step["runs"]
+        self.record(f"game time {'runs' if want else 'stands'} "
+                    f"since {step['since']}", (now != then) == want,
+                    f"{then} -> {now}")
 
     def check_cursor_at(self, step):
         """Repeatable tier: the drawn UI cursor is where the

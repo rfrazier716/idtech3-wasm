@@ -219,6 +219,12 @@ impl ClientCore {
             return Self::done(effects);
         }
         if self.input.paused && self.settings.local_server {
+            // idtech3-wasm: hold the client clock too. Left to run,
+            // it resumes ahead by the length of the pause and sends
+            // commands stamped that far in the future, after which
+            // the server drops the player's moves until real time
+            // catches up.
+            self.prediction.server_time_delta = self.server_time_ms.wrapping_sub(now_ms);
             return Self::done(effects);
         }
         effects.extend(self.prediction_server_time(now_ms).effects);

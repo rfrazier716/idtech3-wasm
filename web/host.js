@@ -473,6 +473,15 @@ export function createGlImportModule({ gl, getGl, memory } = {}) {
     while (view[end] !== 0) end++;
     return new TextDecoder().decode(view.subarray(ptr, end));
   };
+  // The bytes GL reads for an image of unsigned bytes: the
+  // renderer uploads RGB as well as RGBA, and rows start on the
+  // unpack alignment.
+  let unpackAlignment = 4;
+  const image = (ptr, w, h, format) => {
+    const row = w * (format === 0x1907 /* RGB */ ? 3 : 4);
+    const stride = Math.ceil(row / unpackAlignment) * unpackAlignment;
+    return bytes(ptr, w && h ? stride * (h - 1) + row : 0).slice();
+  };
   const gen = (table, make) => (n, ptr) => {
     const out = u32s(ptr, n);
     for (let i = 0; i < n; i++) out[i] = intern(table, make());
@@ -524,7 +533,10 @@ export function createGlImportModule({ gl, getGl, memory } = {}) {
       return loc == null ? -1 : intern("uniform", loc);
     },
     glLinkProgram: (p) => ctx().linkProgram(lookup("program", p)),
-    glPixelStorei: (p, v) => ctx().pixelStorei(p, v),
+    glPixelStorei: (p, v) => {
+      if (p === 0x0cf5 /* UNPACK_ALIGNMENT */) unpackAlignment = v;
+      ctx().pixelStorei(p, v);
+    },
     glPolygonOffset: (f, u) => ctx().polygonOffset(f, u),
     glReadPixels: (x, y, w, h, format, kind, ptr) => ctx().readPixels(x, y, w, h, format, kind, bytes(ptr, w * h * 4)),
     glScissor: (x, y, w, h) => ctx().scissor(x, y, w, h),
@@ -538,11 +550,11 @@ export function createGlImportModule({ gl, getGl, memory } = {}) {
       ctx().shaderSource(lookup("shader", s), source);
     },
     glTexImage2D: (t, level, internal, w, h, border, format, kind, ptr) =>
-      ctx().texImage2D(t, level, internal, w, h, border, format, kind, ptr ? bytes(ptr, w * h * 4).slice() : null),
+      ctx().texImage2D(t, level, internal, w, h, border, format, kind, ptr ? image(ptr, w, h, format) : null),
     glTexParameterf: (t, p, v) => ctx().texParameterf(t, p, v),
     glTexParameteri: (t, p, v) => ctx().texParameteri(t, p, v),
     glTexSubImage2D: (t, level, x, y, w, h, format, kind, ptr) =>
-      ctx().texSubImage2D(t, level, x, y, w, h, format, kind, bytes(ptr, w * h * 4).slice()),
+      ctx().texSubImage2D(t, level, x, y, w, h, format, kind, image(ptr, w, h, format)),
     glUniform1f: (loc, v) => ctx().uniform1f(lookup("uniform", loc), v),
     glUniform1i: (loc, v) => ctx().uniform1i(lookup("uniform", loc), v),
     glUniform3f: (loc, a, b, c) => ctx().uniform3f(lookup("uniform", loc), a, b, c),
@@ -1632,6 +1644,18 @@ export function attachBrowserHost(canvas, options = {}) {
     } catch {
       // Focus is a nicety; input already queued.
     }
+    // A press is a user gesture: claim the pointer lock the
+    // engine asked for (it grabs the mouse as windowed
+    // ioquake3 does) and the browser refused to grant
+    // outside one.
+    if (pointerLockWanted && !pointerLockHeld &&
+        typeof canvas.requestPointerLock === "function") {
+      try {
+        canvas.requestPointerLock()?.catch?.(() => {});
+      } catch {
+        // Refusal arrives as pointerlockerror.
+      }
+    }
   });
   listen(win, "mouseup", (event) => {
     const button = engineMouseButton(event.button);
@@ -1705,6 +1729,10 @@ export function attachBrowserHost(canvas, options = {}) {
   // queues Unsupported. A requested exit queues Granted,
   // because the engine asked for exactly that state.
   let pointerLockHeld = false;
+  // The engine's last SetPointerLock: wanted locks the
+  // browser refused (no user gesture yet) or the user left
+  // with Esc are claimed again on the next canvas press.
+  let pointerLockWanted = false;
   let pointerLockExpectExit = false;
   let pointerLockRefusalQueued = false;
   listen(doc, "pointerlockchange", () => {
@@ -2106,6 +2134,7 @@ export function attachBrowserHost(canvas, options = {}) {
         return true;
       }
       case "SetPointerLock": {
+        pointerLockWanted = request.locked;
         if (!request.locked) {
           if (!pointerLockHeld) return true;
           pointerLockExpectExit = true;
@@ -2113,6 +2142,9 @@ export function attachBrowserHost(canvas, options = {}) {
           return true;
         }
         if (pointerLockHeld) return true;
+        // Outside a user gesture the browser refuses: hold
+        // the want for the next canvas press instead.
+        if (nav?.userActivation && !nav.userActivation.isActive) return true;
         if (typeof canvas.requestPointerLock !== "function") {
           enqueue({
             type: "PointerLockChanged",

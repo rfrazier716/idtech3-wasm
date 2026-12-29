@@ -675,7 +675,14 @@ impl ConsoleUi {
         if self.catcher & KEYCATCH_CONSOLE != 0 || self.catcher == 0 {
             self.console_key(ch as i32, Some(ch), facts)
         } else if self.catcher & KEYCATCH_MESSAGE != 0 {
-            alloc::vec![self.message_key(ch as i32, Some(ch), facts)]
+            // A character is never a key: several share the
+            // numbers of Enter's and Insert's keys.
+            if ch == '\u{16}' {
+                self.paste(true, facts);
+            } else {
+                self.chat.char_event(ch, self.overstrike);
+            }
+            alloc::vec![ConsoleEffect::None]
         } else {
             alloc::vec![ConsoleEffect::None]
         }
