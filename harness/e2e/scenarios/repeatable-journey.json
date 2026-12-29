@@ -308,6 +308,10 @@
       "frames": 30
     },
     {
+      "do": "screenshot",
+      "name": "leave-menu"
+    },
+    {
       "do": "ui_click",
       "at": [
         320,
@@ -316,8 +320,20 @@
       "frames": 90
     },
     {
-      "do": "screenshot",
-      "name": "left"
+      "check": "screen_changed",
+      "name": "left",
+      "since": "leave-menu",
+      "min_changed": 0.15,
+      "region": [
+        [
+          130,
+          0
+        ],
+        [
+          510,
+          330
+        ]
+      ]
     },
     {
       "check": "probe",
