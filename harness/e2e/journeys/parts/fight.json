@@ -33,7 +33,8 @@
       576,
       448
     ],
-    "frames": 60
+    "frames": 60,
+    "leaves_menu": true
   },
   {
     "do": "wait_log",
