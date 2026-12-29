@@ -1,0 +1,12 @@
+{
+  "description": "A first load reaches the main menu and takes the mouse.",
+  "tier": "shipped",
+  "absent_from_packs": [
+    "gfx/2d/sunflare"
+  ],
+  "steps": [
+    {
+      "use": "boot"
+    }
+  ]
+}
