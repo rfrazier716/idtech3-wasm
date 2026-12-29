@@ -200,6 +200,17 @@ class Journey:
         self.page.mouse.click(b["x"] + b["width"] / 2,
                               b["y"] + b["height"] / 2)
         self.frames(step.get("frames", 30))
+        # Under xvfb a new browser's window is sometimes not
+        # yet the active one and Firefox refuses the lock. A
+        # player clicks again; so does the driver, only when
+        # the browser gave that reason.
+        if any("denied because the document is not focused" in line
+               for line in self.logs) and not self.page.evaluate(
+                   "() => !!document.pointerLockElement"):
+            print("    lock refused (window not focused): clicking again")
+            self.page.mouse.click(b["x"] + b["width"] / 2,
+                                  b["y"] + b["height"] / 2)
+            self.frames(step.get("frames", 30))
 
     def do_ui_point(self, step):
         """Point at a spot of the 640x480 menu with real mouse
