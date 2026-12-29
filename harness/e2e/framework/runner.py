@@ -11,6 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .browser import run_shipped
 from .session import Failed, Player
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -18,10 +19,13 @@ OUT = ROOT / "harness" / "out" / "e2e-framework"
 sys.path.insert(0, str(ROOT / "harness"))
 
 
+HEAP_LIMIT_MB = 1024
+
+
 class Run:
     """What a scenario gets: the player and somewhere to report."""
 
-    def __init__(self, player: Player):
+    def __init__(self, player):
         self.player = player
         self.results: list[dict] = []
 
@@ -30,12 +34,29 @@ class Run:
         print(f"  {what}: {'pass' if ok else 'FAIL'} {detail}")
 
 
+def fresh(path: Path) -> Path:
+    shutil.rmtree(path, ignore_errors=True)
+    path.mkdir(parents=True)
+    return path
+
+
 def run_scenario(game, scenario, args) -> list[dict]:
+    out = Path(args.out) / f"{game.name}-{scenario.name}"
+    if scenario.build == "shipped":
+        results = []
+        for viewport in scenario.viewports:
+            where = out if len(scenario.viewports) == 1 else \
+                out / "{}x{}@{}".format(*viewport)
+            results += run_shipped(scenario, viewport, fresh(where),
+                                   Path(args.product), Run)
+        (out / "results.json").write_text(json.dumps(results, indent=1))
+        return results
+    return run_debug(game, scenario, args, fresh(out))
+
+
+def run_debug(game, scenario, args, out: Path) -> list[dict]:
     import smoke
 
-    out = Path(args.out) / f"{game.name}-{scenario.name}"
-    shutil.rmtree(out, ignore_errors=True)
-    out.mkdir(parents=True)
     map_dir = Path(args.map_dir) if args.map_dir else game.map_dir
     packs = [map_dir / name / f"{name}.pk3"
              for name in (scenario.map, *scenario.also)]
@@ -55,6 +76,10 @@ def run_scenario(game, scenario, args) -> list[dict]:
                 and run.player.live()["snap"]["valid"], 1200)
             run.player.wait(60)  # spawn and settle
             scenario.run(run)
+            heap = run.player.live()["heap_bytes"] / 2**20
+            if heap > HEAP_LIMIT_MB:
+                run.check(f"heap under {HEAP_LIMIT_MB} MB", False,
+                          f"{heap:.0f} MB")
         except Failed as exc:
             run.check("scenario ran to its end", False, str(exc))
         if errors:
@@ -82,6 +107,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("game", help="plugin under harness/e2e/games/")
     ap.add_argument("scenario", nargs="*", help="default: all of them")
     ap.add_argument("--dist", default=str(ROOT / "dist-debug"))
+    ap.add_argument("--product", default=str(ROOT / "dist"),
+                    help="the shipped build")
     ap.add_argument("--map-dir", help="where the baked maps are")
     ap.add_argument("--out", default=str(OUT))
     ap.add_argument("--seed", type=int, default=1337)

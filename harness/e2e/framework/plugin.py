@@ -10,11 +10,15 @@ from typing import Callable
 @dataclass(frozen=True)
 class Scenario:
     name: str
-    map: str
+    map: str | None
     run: Callable
     startup: tuple = ()  # after the game's own startup commands
     command: str = "map"  # "devmap" allows cheat commands
     also: tuple = ()  # further maps to have loaded
+    # "debug" drives the debug build on fixed frames and records
+    # demos; "shipped" is the product as a player gets it.
+    build: str = "debug"
+    viewports: tuple = ((800, 600, 1),)
 
 
 @dataclass
@@ -29,7 +33,7 @@ class Game:
         "forward": "w", "back": "s", "left": "a", "right": "d"})
     scenarios: dict = field(default_factory=dict)
 
-    def scenario(self, name: str, map: str, **options):
+    def scenario(self, name: str, map: str | None = None, **options):
         def register(run):
             self.scenarios[name] = Scenario(name, map, run, **options)
             return run
