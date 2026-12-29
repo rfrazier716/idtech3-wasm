@@ -1,0 +1,32 @@
+"""Demo file to Timeline, through the engine's own parser
+(rust/host-native/src/bin/demo-dump.rs)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from functools import lru_cache
+from pathlib import Path
+
+from .timeline import Snapshot, Timeline
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+@lru_cache(maxsize=1)
+def dumper() -> Path:
+    subprocess.run(["cargo", "build", "--release", "--quiet",
+                    "-p", "idt3-host-native", "--bin", "demo-dump"],
+                   cwd=ROOT / "rust", check=True)
+    return ROOT / "rust" / "target" / "release" / "demo-dump"
+
+
+def decode(path: Path) -> Timeline:
+    done = subprocess.run([dumper(), path], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise RuntimeError(f"demo-dump {path}: {done.stderr.strip()}")
+    rows = (json.loads(line) for line in done.stdout.splitlines())
+    return Timeline([
+        Snapshot(r["t"], r["num"], tuple(r["player"]),
+                 tuple(tuple(e) for e in r["entities"]))
+        for r in rows])
