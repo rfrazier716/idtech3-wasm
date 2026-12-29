@@ -2270,6 +2270,9 @@ impl<G: Gpu> EngineComposition<G> {
                     match bsp {
                         Some(bytes) => match self.spawn_server(&arg, now_ms, requests) {
                             Ok(()) => {
+                                // cgame reads it as it starts,
+                                // which may be in this step.
+                                self.settle_local_server();
                                 // SV_SpawnServer clears the pause
                                 // the menu it was started from set.
                                 let mut out = runtime::Output::default();
@@ -2762,6 +2765,21 @@ impl<G: Gpu> EngineComposition<G> {
             info.extend_from_slice(value.as_bytes());
         }
         self.client_host.core.settings.userinfo = info;
+    }
+
+    /// What the client and cgame know of a server of their own
+    /// (com_sv_running): the client stops its clock for its
+    /// pause, and cgame draws no network lag graph.
+    fn settle_local_server(&mut self) {
+        let local = self.server_running;
+        self.client_host.core.settings.local_server = local;
+        let mut out = runtime::Output::default();
+        self.client_host.services.cvars.set(
+            b"sv_running",
+            Some(if local { b"1" } else { b"0" }),
+            true,
+            &mut out,
+        );
     }
 
     /// SV_CheckPaused's client half: the menu asks for a pause
@@ -4280,6 +4298,7 @@ impl<G: Gpu> EngineComposition<G> {
             }
             self.collect_server_packets(now_ms, &mut requests);
         }
+        self.settle_local_server();
         self.settle_pause();
         // EventLoop1, then first Cbuf_Execute pass.
         self.event_loop(now_ms, &mut requests);
