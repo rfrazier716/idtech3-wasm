@@ -468,6 +468,7 @@ def run_repeatable(args, scenario, viewport, out: Path) -> list[dict]:
             journey.run()
         finally:
             results.extend(journey.results)
+            (out / "browser.log").write_text("\n".join(journey.browser_logs))
 
     console, _ = smoke.run_engine(run_args, cmds, Path(args.dist), drive=drive)
     (out / "console.log").write_text("\n".join(console))
