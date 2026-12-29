@@ -89,11 +89,16 @@ class Timeline:
         return out
 
     def player_events(self) -> tuple[list[Event], int]:
-        """The player's predictable events in order, and how
-        many were lost: the struct holds only the last two, so
-        a busier gap between snapshots drops the earlier ones."""
+        """The player's events in order, and how many were lost:
+        the struct holds only the last two predictable ones, so
+        a busier gap between snapshots drops the earlier ones.
+        Events the server raises itself arrive in the external
+        event field."""
         events, lost = [], 0
         for a, b in zip(self.snapshots, self.snapshots[1:]):
+            if b.external_event and b.external_event != a.external_event:
+                events.append(Event(b.time, b.external_event,
+                                    b.external_event_parm))
             new = b.event_sequence - a.event_sequence
             if new <= 0:
                 continue
