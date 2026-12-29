@@ -473,6 +473,15 @@ export function createGlImportModule({ gl, getGl, memory } = {}) {
     while (view[end] !== 0) end++;
     return new TextDecoder().decode(view.subarray(ptr, end));
   };
+  // The bytes GL reads for an image of unsigned bytes: the
+  // renderer uploads RGB as well as RGBA, and rows start on the
+  // unpack alignment.
+  let unpackAlignment = 4;
+  const image = (ptr, w, h, format) => {
+    const row = w * (format === 0x1907 /* RGB */ ? 3 : 4);
+    const stride = Math.ceil(row / unpackAlignment) * unpackAlignment;
+    return bytes(ptr, w && h ? stride * (h - 1) + row : 0).slice();
+  };
   const gen = (table, make) => (n, ptr) => {
     const out = u32s(ptr, n);
     for (let i = 0; i < n; i++) out[i] = intern(table, make());
@@ -524,7 +533,10 @@ export function createGlImportModule({ gl, getGl, memory } = {}) {
       return loc == null ? -1 : intern("uniform", loc);
     },
     glLinkProgram: (p) => ctx().linkProgram(lookup("program", p)),
-    glPixelStorei: (p, v) => ctx().pixelStorei(p, v),
+    glPixelStorei: (p, v) => {
+      if (p === 0x0cf5 /* UNPACK_ALIGNMENT */) unpackAlignment = v;
+      ctx().pixelStorei(p, v);
+    },
     glPolygonOffset: (f, u) => ctx().polygonOffset(f, u),
     glReadPixels: (x, y, w, h, format, kind, ptr) => ctx().readPixels(x, y, w, h, format, kind, bytes(ptr, w * h * 4)),
     glScissor: (x, y, w, h) => ctx().scissor(x, y, w, h),
@@ -538,11 +550,11 @@ export function createGlImportModule({ gl, getGl, memory } = {}) {
       ctx().shaderSource(lookup("shader", s), source);
     },
     glTexImage2D: (t, level, internal, w, h, border, format, kind, ptr) =>
-      ctx().texImage2D(t, level, internal, w, h, border, format, kind, ptr ? bytes(ptr, w * h * 4).slice() : null),
+      ctx().texImage2D(t, level, internal, w, h, border, format, kind, ptr ? image(ptr, w, h, format) : null),
     glTexParameterf: (t, p, v) => ctx().texParameterf(t, p, v),
     glTexParameteri: (t, p, v) => ctx().texParameteri(t, p, v),
     glTexSubImage2D: (t, level, x, y, w, h, format, kind, ptr) =>
-      ctx().texSubImage2D(t, level, x, y, w, h, format, kind, bytes(ptr, w * h * 4).slice()),
+      ctx().texSubImage2D(t, level, x, y, w, h, format, kind, image(ptr, w, h, format)),
     glUniform1f: (loc, v) => ctx().uniform1f(lookup("uniform", loc), v),
     glUniform1i: (loc, v) => ctx().uniform1i(lookup("uniform", loc), v),
     glUniform3f: (loc, a, b, c) => ctx().uniform3f(lookup("uniform", loc), a, b, c),
