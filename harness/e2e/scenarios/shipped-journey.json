@@ -200,9 +200,28 @@
       ]
     },
     {
+      "do": "wait_frames",
+      "frames": 300
+    },
+    {
       "do": "key",
       "key": "Escape",
       "frames": 60
+    },
+    {
+      "do": "screenshot",
+      "name": "resumed-still"
+    },
+    {
+      "do": "hold_key",
+      "key": "s",
+      "frames": 60
+    },
+    {
+      "check": "screen_changed",
+      "name": "walked-after-resume",
+      "since": "resumed-still",
+      "min_changed": 0.1
     },
     {
       "do": "phase",

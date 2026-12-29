@@ -1302,6 +1302,22 @@ mod tests {
     }
 
     #[test]
+    fn a_local_pause_holds_the_client_clock() {
+        let mut core = active_core();
+        core.snap.summary.server_time_ms = 10_000;
+        core.first_snapshot_timing(9_900);
+        core.set_cgame_time(9_950);
+        let held = core.server_time_ms;
+        core.settings.local_server = true;
+        core.input.paused = true;
+        core.set_cgame_time(19_000);
+        core.input.paused = false;
+        core.set_cgame_time(19_016);
+        // One frame later than before the pause, not nine seconds.
+        assert_eq!(core.server_time_ms, held + 16);
+    }
+
+    #[test]
     fn binding_catcher_and_talk_any() {
         let mut core = active_core();
         core.set_binding(b'w' as i32, b"+forward; say hi");
