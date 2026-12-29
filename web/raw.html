@@ -46,6 +46,13 @@ async function frame(now) {
     if (request.type === "Log") {
       // Kept for the status line; executeRequests prints it.
       lastLog = request.text;
+      // The status line is for loading; in the game it would
+      // cover the HUD.
+      if (request.text.includes("main menu active")) status.hidden = true;
+    }
+    if (request.type === "Fatal") {
+      status.textContent = request.fault.message;
+      status.hidden = false;
     }
   }
   await browserHost.executeRequests(requests);
