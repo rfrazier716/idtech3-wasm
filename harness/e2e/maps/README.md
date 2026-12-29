@@ -75,6 +75,10 @@ xvfb-run -a .venv/bin/python harness/e2e/maps/zed_shot.py \
   docs/images/e2e-t_move-zed.jpg
 ```
 
+Example pair for `t_arsenal`:
+[spawn view](../../../docs/images/e2e-t_arsenal-spawn.jpg),
+[zed view](../../../docs/images/e2e-t_arsenal-zed.jpg).
+
 `engine_shot.py` stages the pk3 into baseoa through
 `harness/smoke.py` and captures in-engine `screenshotJPEG`
 bytes; DIST needs the harness pack in `dist/baseoa`

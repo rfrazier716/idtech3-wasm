@@ -1,0 +1,524 @@
+// caulk .map export (idtech3 format)
+// caulk:document t_arsenal
+// caulk:pack openarena ffa
+{
+"classname" "worldspawn"
+// caulk:brush ammo_pad_bfg solid ammo_pad_bfg
+{
+( 2272 0 0 ) ( 2272 0 64 ) ( 2272 -64 0 ) e2e/green_floor 0 0 0 1 1 0 0 0 // face:nx
+( 0 288 0 ) ( 0 288 64 ) ( 64 288 0 ) e2e/green_floor 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/green_floor 0 0 0 1 1 0 0 0 // face:nz
+( 2336 0 0 ) ( 2336 0 64 ) ( 2336 64 0 ) e2e/green_floor 0 0 0 1 1 0 0 0 // face:px
+( 0 352 0 ) ( 0 352 64 ) ( -64 352 0 ) e2e/green_floor 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/green_floor 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush ammo_pad_bullets solid ammo_pad_bullets
+{
+( 2272 0 0 ) ( 2272 0 64 ) ( 2272 -64 0 ) e2e/gray_floor 0 0 0 1 1 0 0 0 // face:nx
+( 0 -256 0 ) ( 0 -256 64 ) ( 64 -256 0 ) e2e/gray_floor 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/gray_floor 0 0 0 1 1 0 0 0 // face:nz
+( 2336 0 0 ) ( 2336 0 64 ) ( 2336 64 0 ) e2e/gray_floor 0 0 0 1 1 0 0 0 // face:px
+( 0 -192 0 ) ( 0 -192 64 ) ( -64 -192 0 ) e2e/gray_floor 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/gray_floor 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush ammo_pad_cells solid ammo_pad_cells
+{
+( 2272 0 0 ) ( 2272 0 64 ) ( 2272 -64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:nx
+( 0 192 0 ) ( 0 192 64 ) ( 64 192 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:nz
+( 2336 0 0 ) ( 2336 0 64 ) ( 2336 64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:px
+( 0 256 0 ) ( 0 256 64 ) ( -64 256 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush ammo_pad_grenades solid ammo_pad_grenades
+{
+( 2272 0 0 ) ( 2272 0 64 ) ( 2272 -64 0 ) e2e/green_floor 0 0 0 1 1 0 0 0 // face:nx
+( 0 -160 0 ) ( 0 -160 64 ) ( 64 -160 0 ) e2e/green_floor 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/green_floor 0 0 0 1 1 0 0 0 // face:nz
+( 2336 0 0 ) ( 2336 0 64 ) ( 2336 64 0 ) e2e/green_floor 0 0 0 1 1 0 0 0 // face:px
+( 0 -96 0 ) ( 0 -96 64 ) ( -64 -96 0 ) e2e/green_floor 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/green_floor 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush ammo_pad_lightning solid ammo_pad_lightning
+{
+( 2272 0 0 ) ( 2272 0 64 ) ( 2272 -64 0 ) e2e/purple_floor 0 0 0 1 1 0 0 0 // face:nx
+( 0 32 0 ) ( 0 32 64 ) ( 64 32 0 ) e2e/purple_floor 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/purple_floor 0 0 0 1 1 0 0 0 // face:nz
+( 2336 0 0 ) ( 2336 0 64 ) ( 2336 64 0 ) e2e/purple_floor 0 0 0 1 1 0 0 0 // face:px
+( 0 96 0 ) ( 0 96 64 ) ( -64 96 0 ) e2e/purple_floor 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/purple_floor 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush ammo_pad_rockets solid ammo_pad_rockets
+{
+( 2272 0 0 ) ( 2272 0 64 ) ( 2272 -64 0 ) e2e/orange_floor 0 0 0 1 1 0 0 0 // face:nx
+( 0 -96 0 ) ( 0 -96 64 ) ( 64 -96 0 ) e2e/orange_floor 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/orange_floor 0 0 0 1 1 0 0 0 // face:nz
+( 2336 0 0 ) ( 2336 0 64 ) ( 2336 64 0 ) e2e/orange_floor 0 0 0 1 1 0 0 0 // face:px
+( 0 -32 0 ) ( 0 -32 64 ) ( -64 -32 0 ) e2e/orange_floor 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/orange_floor 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush ammo_pad_shells solid ammo_pad_shells
+{
+( 2272 0 0 ) ( 2272 0 64 ) ( 2272 -64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:nx
+( 0 -352 0 ) ( 0 -352 64 ) ( 64 -352 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:nz
+( 2336 0 0 ) ( 2336 0 64 ) ( 2336 64 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:px
+( 0 -288 0 ) ( 0 -288 64 ) ( -64 -288 0 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/blue_floor 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush ammo_pad_slugs solid ammo_pad_slugs
+{
+( 2272 0 0 ) ( 2272 0 64 ) ( 2272 -64 0 ) e2e/yellow_floor 0 0 0 1 1 0 0 0 // face:nx
+( 0 96 0 ) ( 0 96 64 ) ( 64 96 0 ) e2e/yellow_floor 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/yellow_floor 0 0 0 1 1 0 0 0 // face:nz
+( 2336 0 0 ) ( 2336 0 64 ) ( 2336 64 0 ) e2e/yellow_floor 0 0 0 1 1 0 0 0 // face:px
+( 0 160 0 ) ( 0 160 64 ) ( -64 160 0 ) e2e/yellow_floor 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/yellow_floor 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush hall_ceiling solid hall_ceiling
+{
+( -128 0 0 ) ( -128 0 64 ) ( -128 -64 0 ) e2e/gray_ceiling 0 0 0 1 1 0 0 0 // face:nx
+( 0 -384 0 ) ( 0 -384 64 ) ( 64 -384 0 ) e2e/gray_ceiling 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 256 ) ( 64 0 256 ) ( 0 64 256 ) e2e/gray_ceiling 0 0 0 1 1 0 0 0 // face:nz
+( 2560 0 0 ) ( 2560 0 64 ) ( 2560 64 0 ) e2e/gray_ceiling 0 0 0 1 1 0 0 0 // face:px
+( 0 384 0 ) ( 0 384 64 ) ( -64 384 0 ) e2e/gray_ceiling 0 0 0 1 1 0 0 0 // face:py
+( 0 0 272 ) ( 64 0 272 ) ( 0 -64 272 ) e2e/gray_ceiling 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush hall_floor solid hall_floor
+{
+( -128 0 0 ) ( -128 0 64 ) ( -128 -64 0 ) e2e/gray_floor 0 0 0 1 1 0 0 0 // face:nx
+( 0 -384 0 ) ( 0 -384 64 ) ( 64 -384 0 ) e2e/gray_floor 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 -16 ) ( 64 0 -16 ) ( 0 64 -16 ) e2e/gray_floor 0 0 0 1 1 0 0 0 // face:nz
+( 2560 0 0 ) ( 2560 0 64 ) ( 2560 64 0 ) e2e/gray_floor 0 0 0 1 1 0 0 0 // face:px
+( 0 384 0 ) ( 0 384 64 ) ( -64 384 0 ) e2e/gray_floor 0 0 0 1 1 0 0 0 // face:py
+( 0 0 0 ) ( 64 0 0 ) ( 0 -64 0 ) e2e/gray_floor 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush hall_wall_e_hi solid hall_wall_e_hi
+{
+( 2560 0 0 ) ( 2560 0 64 ) ( 2560 -64 0 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:nx
+( 0 -384 0 ) ( 0 -384 64 ) ( 64 -384 0 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 128 ) ( 64 0 128 ) ( 0 64 128 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:nz
+( 2576 0 0 ) ( 2576 0 64 ) ( 2576 64 0 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:px
+( 0 384 0 ) ( 0 384 64 ) ( -64 384 0 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush hall_wall_e_lo solid hall_wall_e_lo
+{
+( 2560 0 0 ) ( 2560 0 64 ) ( 2560 -64 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:nx
+( 0 -384 0 ) ( 0 -384 64 ) ( 64 -384 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:nz
+( 2576 0 0 ) ( 2576 0 64 ) ( 2576 64 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:px
+( 0 384 0 ) ( 0 384 64 ) ( -64 384 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:py
+( 0 0 128 ) ( 64 0 128 ) ( 0 -64 128 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush hall_wall_n_hi solid hall_wall_n_hi
+{
+( -144 0 0 ) ( -144 0 64 ) ( -144 -64 0 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:nx
+( 0 384 0 ) ( 0 384 64 ) ( 64 384 0 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 128 ) ( 64 0 128 ) ( 0 64 128 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:nz
+( 2576 0 0 ) ( 2576 0 64 ) ( 2576 64 0 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush hall_wall_n_lo solid hall_wall_n_lo
+{
+( -144 0 0 ) ( -144 0 64 ) ( -144 -64 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:nx
+( 0 384 0 ) ( 0 384 64 ) ( 64 384 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:nz
+( 2576 0 0 ) ( 2576 0 64 ) ( 2576 64 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:px
+( 0 400 0 ) ( 0 400 64 ) ( -64 400 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:py
+( 0 0 128 ) ( 64 0 128 ) ( 0 -64 128 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush hall_wall_s_hi solid hall_wall_s_hi
+{
+( -144 0 0 ) ( -144 0 64 ) ( -144 -64 0 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 128 ) ( 64 0 128 ) ( 0 64 128 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:nz
+( 2576 0 0 ) ( 2576 0 64 ) ( 2576 64 0 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:px
+( 0 -384 0 ) ( 0 -384 64 ) ( -64 -384 0 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush hall_wall_s_lo solid hall_wall_s_lo
+{
+( -144 0 0 ) ( -144 0 64 ) ( -144 -64 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:nx
+( 0 -400 0 ) ( 0 -400 64 ) ( 64 -400 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:nz
+( 2576 0 0 ) ( 2576 0 64 ) ( 2576 64 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:px
+( 0 -384 0 ) ( 0 -384 64 ) ( -64 -384 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:py
+( 0 0 128 ) ( 64 0 128 ) ( 0 -64 128 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush hall_wall_w_hi solid hall_wall_w_hi
+{
+( -144 0 0 ) ( -144 0 64 ) ( -144 -64 0 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:nx
+( 0 -384 0 ) ( 0 -384 64 ) ( 64 -384 0 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 128 ) ( 64 0 128 ) ( 0 64 128 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:nz
+( -128 0 0 ) ( -128 0 64 ) ( -128 64 0 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:px
+( 0 384 0 ) ( 0 384 64 ) ( -64 384 0 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/gray_upper 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush hall_wall_w_lo solid hall_wall_w_lo
+{
+( -144 0 0 ) ( -144 0 64 ) ( -144 -64 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:nx
+( 0 -384 0 ) ( 0 -384 64 ) ( 64 -384 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:nz
+( -128 0 0 ) ( -128 0 64 ) ( -128 64 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:px
+( 0 384 0 ) ( 0 384 64 ) ( -64 384 0 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:py
+( 0 0 128 ) ( 64 0 128 ) ( 0 -64 128 ) e2e/gray_wall 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pad_bfg solid pad_bfg
+{
+( 1984 0 0 ) ( 1984 0 64 ) ( 1984 -64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -64 0 ) ( 0 -64 64 ) ( 64 -64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:nz
+( 2112 0 0 ) ( 2112 0 64 ) ( 2112 64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 64 0 ) ( 0 64 64 ) ( -64 64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pad_grenadelauncher solid pad_grenadelauncher
+{
+( 704 0 0 ) ( 704 0 64 ) ( 704 -64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -64 0 ) ( 0 -64 64 ) ( 64 -64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:nz
+( 832 0 0 ) ( 832 0 64 ) ( 832 64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 64 0 ) ( 0 64 64 ) ( -64 64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pad_lightning solid pad_lightning
+{
+( 1216 0 0 ) ( 1216 0 64 ) ( 1216 -64 0 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -64 0 ) ( 0 -64 64 ) ( 64 -64 0 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:nz
+( 1344 0 0 ) ( 1344 0 64 ) ( 1344 64 0 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 64 0 ) ( 0 64 64 ) ( -64 64 0 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pad_machinegun solid pad_machinegun
+{
+( 448 0 0 ) ( 448 0 64 ) ( 448 -64 0 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -64 0 ) ( 0 -64 64 ) ( 64 -64 0 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:nz
+( 576 0 0 ) ( 576 0 64 ) ( 576 64 0 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 64 0 ) ( 0 64 64 ) ( -64 64 0 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pad_plasmagun solid pad_plasmagun
+{
+( 1728 0 0 ) ( 1728 0 64 ) ( 1728 -64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -64 0 ) ( 0 -64 64 ) ( 64 -64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:nz
+( 1856 0 0 ) ( 1856 0 64 ) ( 1856 64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 64 0 ) ( 0 64 64 ) ( -64 64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pad_railgun solid pad_railgun
+{
+( 1472 0 0 ) ( 1472 0 64 ) ( 1472 -64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -64 0 ) ( 0 -64 64 ) ( 64 -64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:nz
+( 1600 0 0 ) ( 1600 0 64 ) ( 1600 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 64 0 ) ( 0 64 64 ) ( -64 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pad_rocketlauncher solid pad_rocketlauncher
+{
+( 960 0 0 ) ( 960 0 64 ) ( 960 -64 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -64 0 ) ( 0 -64 64 ) ( 64 -64 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:nz
+( 1088 0 0 ) ( 1088 0 64 ) ( 1088 64 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 64 0 ) ( 0 64 64 ) ( -64 64 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pad_shotgun solid pad_shotgun
+{
+( 192 0 0 ) ( 192 0 64 ) ( 192 -64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -64 0 ) ( 0 -64 64 ) ( 64 -64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:nz
+( 320 0 0 ) ( 320 0 64 ) ( 320 64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 64 0 ) ( 0 64 64 ) ( -64 64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pilaster_bfg_n solid pilaster_bfg_n
+{
+( 2032 0 0 ) ( 2032 0 64 ) ( 2032 -64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 368 0 ) ( 0 368 64 ) ( 64 368 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:nz
+( 2064 0 0 ) ( 2064 0 64 ) ( 2064 64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 384 0 ) ( 0 384 64 ) ( -64 384 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pilaster_bfg_s solid pilaster_bfg_s
+{
+( 2032 0 0 ) ( 2032 0 64 ) ( 2032 -64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -384 0 ) ( 0 -384 64 ) ( 64 -384 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:nz
+( 2064 0 0 ) ( 2064 0 64 ) ( 2064 64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 -368 0 ) ( 0 -368 64 ) ( -64 -368 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pilaster_grenadelauncher_n solid pilaster_grenadelauncher_n
+{
+( 752 0 0 ) ( 752 0 64 ) ( 752 -64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 368 0 ) ( 0 368 64 ) ( 64 368 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:nz
+( 784 0 0 ) ( 784 0 64 ) ( 784 64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 384 0 ) ( 0 384 64 ) ( -64 384 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pilaster_grenadelauncher_s solid pilaster_grenadelauncher_s
+{
+( 752 0 0 ) ( 752 0 64 ) ( 752 -64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -384 0 ) ( 0 -384 64 ) ( 64 -384 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:nz
+( 784 0 0 ) ( 784 0 64 ) ( 784 64 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 -368 0 ) ( 0 -368 64 ) ( -64 -368 0 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/green_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pilaster_lightning_n solid pilaster_lightning_n
+{
+( 1264 0 0 ) ( 1264 0 64 ) ( 1264 -64 0 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 368 0 ) ( 0 368 64 ) ( 64 368 0 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:nz
+( 1296 0 0 ) ( 1296 0 64 ) ( 1296 64 0 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 384 0 ) ( 0 384 64 ) ( -64 384 0 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pilaster_lightning_s solid pilaster_lightning_s
+{
+( 1264 0 0 ) ( 1264 0 64 ) ( 1264 -64 0 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -384 0 ) ( 0 -384 64 ) ( 64 -384 0 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:nz
+( 1296 0 0 ) ( 1296 0 64 ) ( 1296 64 0 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 -368 0 ) ( 0 -368 64 ) ( -64 -368 0 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/purple_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pilaster_machinegun_n solid pilaster_machinegun_n
+{
+( 496 0 0 ) ( 496 0 64 ) ( 496 -64 0 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 368 0 ) ( 0 368 64 ) ( 64 368 0 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:nz
+( 528 0 0 ) ( 528 0 64 ) ( 528 64 0 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 384 0 ) ( 0 384 64 ) ( -64 384 0 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pilaster_machinegun_s solid pilaster_machinegun_s
+{
+( 496 0 0 ) ( 496 0 64 ) ( 496 -64 0 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -384 0 ) ( 0 -384 64 ) ( 64 -384 0 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:nz
+( 528 0 0 ) ( 528 0 64 ) ( 528 64 0 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 -368 0 ) ( 0 -368 64 ) ( -64 -368 0 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/gray_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pilaster_plasmagun_n solid pilaster_plasmagun_n
+{
+( 1776 0 0 ) ( 1776 0 64 ) ( 1776 -64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 368 0 ) ( 0 368 64 ) ( 64 368 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:nz
+( 1808 0 0 ) ( 1808 0 64 ) ( 1808 64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 384 0 ) ( 0 384 64 ) ( -64 384 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pilaster_plasmagun_s solid pilaster_plasmagun_s
+{
+( 1776 0 0 ) ( 1776 0 64 ) ( 1776 -64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -384 0 ) ( 0 -384 64 ) ( 64 -384 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:nz
+( 1808 0 0 ) ( 1808 0 64 ) ( 1808 64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 -368 0 ) ( 0 -368 64 ) ( -64 -368 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pilaster_railgun_n solid pilaster_railgun_n
+{
+( 1520 0 0 ) ( 1520 0 64 ) ( 1520 -64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 368 0 ) ( 0 368 64 ) ( 64 368 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:nz
+( 1552 0 0 ) ( 1552 0 64 ) ( 1552 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 384 0 ) ( 0 384 64 ) ( -64 384 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pilaster_railgun_s solid pilaster_railgun_s
+{
+( 1520 0 0 ) ( 1520 0 64 ) ( 1520 -64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -384 0 ) ( 0 -384 64 ) ( 64 -384 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:nz
+( 1552 0 0 ) ( 1552 0 64 ) ( 1552 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 -368 0 ) ( 0 -368 64 ) ( -64 -368 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pilaster_rocketlauncher_n solid pilaster_rocketlauncher_n
+{
+( 1008 0 0 ) ( 1008 0 64 ) ( 1008 -64 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 368 0 ) ( 0 368 64 ) ( 64 368 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:nz
+( 1040 0 0 ) ( 1040 0 64 ) ( 1040 64 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 384 0 ) ( 0 384 64 ) ( -64 384 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pilaster_rocketlauncher_s solid pilaster_rocketlauncher_s
+{
+( 1008 0 0 ) ( 1008 0 64 ) ( 1008 -64 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -384 0 ) ( 0 -384 64 ) ( 64 -384 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:nz
+( 1040 0 0 ) ( 1040 0 64 ) ( 1040 64 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 -368 0 ) ( 0 -368 64 ) ( -64 -368 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pilaster_shotgun_n solid pilaster_shotgun_n
+{
+( 240 0 0 ) ( 240 0 64 ) ( 240 -64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 368 0 ) ( 0 368 64 ) ( 64 368 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:nz
+( 272 0 0 ) ( 272 0 64 ) ( 272 64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 384 0 ) ( 0 384 64 ) ( -64 384 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush pilaster_shotgun_s solid pilaster_shotgun_s
+{
+( 240 0 0 ) ( 240 0 64 ) ( 240 -64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -384 0 ) ( 0 -384 64 ) ( 64 -384 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:nz
+( 272 0 0 ) ( 272 0 64 ) ( 272 64 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 -368 0 ) ( 0 -368 64 ) ( -64 -368 0 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/blue_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush target_bullseye solid target_bullseye
+{
+( 2480 0 0 ) ( 2480 0 64 ) ( 2480 -64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -64 0 ) ( 0 -64 64 ) ( 64 -64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 64 ) ( 64 0 64 ) ( 0 64 64 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:nz
+( 2496 0 0 ) ( 2496 0 64 ) ( 2496 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 64 0 ) ( 0 64 64 ) ( -64 64 0 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 192 ) ( 64 0 192 ) ( 0 -64 192 ) e2e/yellow_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush target_panel solid target_panel
+{
+( 2496 0 0 ) ( 2496 0 64 ) ( 2496 -64 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -160 0 ) ( 0 -160 64 ) ( 64 -160 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:nz
+( 2560 0 0 ) ( 2560 0 64 ) ( 2560 64 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 160 0 ) ( 0 160 64 ) ( -64 160 0 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 256 ) ( 64 0 256 ) ( 0 -64 256 ) e2e/orange_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+}
+// caulk:entity ammo_bfg
+{
+"classname" "ammo_bfg"
+"origin" "2304 320 24"
+}
+// caulk:entity ammo_bullets
+{
+"classname" "ammo_bullets"
+"origin" "2304 -224 24"
+}
+// caulk:entity ammo_cells
+{
+"classname" "ammo_cells"
+"origin" "2304 224 24"
+}
+// caulk:entity ammo_grenades
+{
+"classname" "ammo_grenades"
+"origin" "2304 -128 24"
+}
+// caulk:entity ammo_lightning
+{
+"classname" "ammo_lightning"
+"origin" "2304 64 24"
+}
+// caulk:entity ammo_rockets
+{
+"classname" "ammo_rockets"
+"origin" "2304 -64 24"
+}
+// caulk:entity ammo_shells
+{
+"classname" "ammo_shells"
+"origin" "2304 -320 24"
+}
+// caulk:entity ammo_slugs
+{
+"classname" "ammo_slugs"
+"origin" "2304 128 24"
+}
+// caulk:entity light_0
+{
+"classname" "light"
+"origin" "0 0 224"
+"light" "300"
+}
+// caulk:entity light_1
+{
+"classname" "light"
+"origin" "512 0 224"
+"light" "300"
+}
+// caulk:entity light_2
+{
+"classname" "light"
+"origin" "1024 0 224"
+"light" "300"
+}
+// caulk:entity light_3
+{
+"classname" "light"
+"origin" "1536 0 224"
+"light" "300"
+}
+// caulk:entity light_4
+{
+"classname" "light"
+"origin" "2048 0 224"
+"light" "300"
+}
+// caulk:entity light_5
+{
+"classname" "light"
+"origin" "2432 0 224"
+"light" "300"
+}
+// caulk:entity spawn
+{
+"classname" "info_player_deathmatch"
+"origin" "0 0 24"
+"angle" "0"
+}
+// caulk:entity weapon_bfg
+{
+"classname" "weapon_bfg"
+"origin" "2048 0 24"
+}
+// caulk:entity weapon_grenadelauncher
+{
+"classname" "weapon_grenadelauncher"
+"origin" "768 0 24"
+}
+// caulk:entity weapon_lightning
+{
+"classname" "weapon_lightning"
+"origin" "1280 0 24"
+}
+// caulk:entity weapon_machinegun
+{
+"classname" "weapon_machinegun"
+"origin" "512 0 24"
+}
+// caulk:entity weapon_plasmagun
+{
+"classname" "weapon_plasmagun"
+"origin" "1792 0 24"
+}
+// caulk:entity weapon_railgun
+{
+"classname" "weapon_railgun"
+"origin" "1536 0 24"
+}
+// caulk:entity weapon_rocketlauncher
+{
+"classname" "weapon_rocketlauncher"
+"origin" "1024 0 24"
+}
+// caulk:entity weapon_shotgun
+{
+"classname" "weapon_shotgun"
+"origin" "256 0 24"
+}
