@@ -95,6 +95,16 @@ the web UI with Playwright Firefox; entity markers are
 hover-only in Caulk, so the scene-graph classname census in
 the sidebar is part of the layout evidence.
 
+t_gallery's player-model bay is a real bot, not baked geometry:
+the pedestal carries a bot-only spawn (spawnflags 4, nohumans)
+and the player spawn is initial|nobots (spawnflags 3), so
+`devmap t_gallery`, `bot_pause 1`, `addbot Angelyss 1` stands
+the bot on the pedestal in idle animation through the real
+player-model rendering path. Bake t_gallery with `--aas`;
+botlib needs the `.aas` in the pk3. `textures/e2e/sky` in
+`scripts/e2e.shader` is the sky surface (`surfaceparm sky`,
+`q3map_sun`, flat blue stage) for t_gallery's sky bay.
+
 Bake flags are `-game quake3 -fs_basepath <stage> -fs_basegame
 baseoa` (there is no `-game oa`). `common/trigger` must be
 defined at bake time or trigger brushes bake solid;
