@@ -473,7 +473,10 @@ def _run_engine_raw(args, cmds, dist, stop_when=None, extra_files=None,
             url += "&exec=" + urllib.parse.quote(exec_line, safe="")
         with sync_playwright() as p:
             browser = _launch_browser(p, args)
-            page = browser.new_page(viewport=_viewport_for(args, cmds))
+            # context_options: what a driver needs of the page's
+            # context, such as video recording.
+            page = browser.new_page(viewport=_viewport_for(args, cmds),
+                                    **getattr(args, "context_options", {}))
             stall = getattr(args, "stall_script", None)
             if stall:
                 page.add_init_script(stall)
@@ -527,6 +530,7 @@ def _run_engine_raw(args, cmds, dist, stop_when=None, extra_files=None,
                 _fill_memfs_out(memfs_out, final["files"])
             except Exception:
                 pass
+            page.context.close()  # finishes a video
             browser.close()
         return console, shot_bytes
     finally:

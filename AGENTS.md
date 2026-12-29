@@ -204,6 +204,15 @@ up through test hooks and skip the player's path.
   into its top-left clamp and then moves by the offset. In the
   repeatable tier, check the aim with `cursor_at` before trusting
   a click.
+- Core journeys are one file per player task in
+  `harness/e2e/journeys/` (opening steps shared from `parts/`), each
+  on a fresh profile against the shipped build: `journey.py
+  --journeys` runs all, `--journey NAME` one, `--video` records each.
+  They are the blackbox contract a port of the game code must keep:
+  real input only, and verdicts from canvas pixels (status bar
+  numbers are read by `harness/e2e/hud.py`), the console and page
+  errors. No probe, no engine or guest internals. They assume
+  OpenArena's content.
 - A new player-visible bug gets a journey step that fails first,
   before the fix. A failing check is never loosened to get green.
 - Custom drivers: `harness/smoke.py`

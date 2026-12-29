@@ -1,0 +1,129 @@
+{
+  "description": "A game option changed in Setup is still set after the page is reloaded.",
+  "tier": "shipped",
+  "absent_from_packs": [
+    "gfx/2d/sunflare"
+  ],
+  "steps": [
+    {
+      "use": "boot"
+    },
+    {
+      "do": "phase",
+      "name": "change"
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        320,
+        216
+      ],
+      "frames": 120
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        320,
+        236
+      ],
+      "frames": 120
+    },
+    {
+      "do": "screenshot",
+      "name": "default"
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        392,
+        214
+      ],
+      "frames": 60
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        80,
+        448
+      ],
+      "frames": 120
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        320,
+        236
+      ],
+      "frames": 120
+    },
+    {
+      "do": "screenshot",
+      "name": "changed"
+    },
+    {
+      "check": "screen_changed",
+      "name": "changed",
+      "since": "default",
+      "held": true,
+      "min_changed": 0.02,
+      "region": [
+        [
+          380,
+          207
+        ],
+        [
+          440,
+          221
+        ]
+      ]
+    },
+    {
+      "do": "phase",
+      "name": "reload"
+    },
+    {
+      "do": "reload",
+      "timeout_s": 180,
+      "settle_frames": 300
+    },
+    {
+      "do": "hover"
+    },
+    {
+      "do": "click_canvas",
+      "frames": 60
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        320,
+        216
+      ],
+      "frames": 120
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        320,
+        236
+      ],
+      "frames": 120
+    },
+    {
+      "check": "screen_matches",
+      "name": "after-reload",
+      "to": "changed",
+      "max_changed": 0.01,
+      "region": [
+        [
+          380,
+          207
+        ],
+        [
+          440,
+          221
+        ]
+      ]
+    }
+  ]
+}

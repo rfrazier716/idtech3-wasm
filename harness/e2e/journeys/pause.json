@@ -1,0 +1,152 @@
+{
+  "description": "The in-game menu pauses a solo match; Resume continues it.",
+  "tier": "shipped",
+  "absent_from_packs": [
+    "gfx/2d/sunflare"
+  ],
+  "steps": [
+    {
+      "use": "boot"
+    },
+    {
+      "do": "phase",
+      "name": "start"
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        320,
+        148
+      ],
+      "frames": 120
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        576,
+        448
+      ],
+      "frames": 120
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        320,
+        185
+      ],
+      "frames": 60
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        576,
+        448
+      ],
+      "frames": 60
+    },
+    {
+      "do": "wait_log",
+      "text": "------- Game Initialization -------",
+      "timeout_s": 180
+    },
+    {
+      "do": "wait_frames",
+      "frames": 150
+    },
+    {
+      "do": "phase",
+      "name": "pause"
+    },
+    {
+      "do": "note_hud",
+      "field": "health",
+      "name": "fresh"
+    },
+    {
+      "do": "wait_frames",
+      "frames": 190
+    },
+    {
+      "check": "hud",
+      "field": "health",
+      "below": true,
+      "since": "fresh"
+    },
+    {
+      "do": "screenshot",
+      "name": "playing"
+    },
+    {
+      "do": "key",
+      "key": "Escape",
+      "frames": 30
+    },
+    {
+      "do": "screenshot",
+      "name": "paused"
+    },
+    {
+      "check": "screen_changed",
+      "name": "paused",
+      "held": true,
+      "since": "playing",
+      "min_changed": 0.1,
+      "region": [
+        [
+          130,
+          40
+        ],
+        [
+          510,
+          330
+        ]
+      ]
+    },
+    {
+      "do": "note_hud",
+      "field": "health",
+      "name": "paused"
+    },
+    {
+      "do": "wait_frames",
+      "frames": 320
+    },
+    {
+      "check": "hud",
+      "field": "health",
+      "same": true,
+      "since": "paused"
+    },
+    {
+      "do": "key",
+      "key": "Escape",
+      "frames": 30
+    },
+    {
+      "check": "screen_changed",
+      "name": "resumed",
+      "since": "paused",
+      "min_changed": 0.1,
+      "region": [
+        [
+          130,
+          40
+        ],
+        [
+          510,
+          330
+        ]
+      ]
+    },
+    {
+      "do": "wait_frames",
+      "frames": 190
+    },
+    {
+      "check": "hud",
+      "field": "health",
+      "below": true,
+      "since": "paused"
+    }
+  ]
+}

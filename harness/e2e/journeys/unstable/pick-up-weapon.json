@@ -1,0 +1,64 @@
+{
+  "description": "Walking onto a weapon takes it: the ammunition shown is the new weapon's, and firing spends it. Unstable: the route holds only from the spawn point facing the launcher, and the game picks the spawn.",
+  "tier": "shipped",
+  "absent_from_packs": [
+    "gfx/2d/sunflare"
+  ],
+  "steps": [
+    {
+      "use": "start-game"
+    },
+    {
+      "do": "phase",
+      "name": "pick-up"
+    },
+    {
+      "do": "note_hud",
+      "field": "ammo",
+      "name": "starting"
+    },
+    {
+      "do": "hold_key",
+      "key": "w",
+      "frames": 60
+    },
+    {
+      "do": "wait_frames",
+      "frames": 90
+    },
+    {
+      "check": "hud",
+      "field": "ammo",
+      "differs": true,
+      "since": "starting"
+    },
+    {
+      "do": "screenshot",
+      "name": "picked-up"
+    },
+    {
+      "do": "note_hud",
+      "field": "ammo",
+      "name": "new"
+    },
+    {
+      "do": "hold_key",
+      "key": "Control",
+      "frames": 90
+    },
+    {
+      "do": "wait_frames",
+      "frames": 60
+    },
+    {
+      "check": "hud",
+      "field": "ammo",
+      "below": true,
+      "since": "new"
+    },
+    {
+      "do": "screenshot",
+      "name": "fired"
+    }
+  ]
+}

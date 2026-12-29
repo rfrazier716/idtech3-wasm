@@ -1,0 +1,40 @@
+{
+  "description": "Holding attack spends ammunition.",
+  "tier": "shipped",
+  "absent_from_packs": [
+    "gfx/2d/sunflare"
+  ],
+  "steps": [
+    {
+      "use": "start-game"
+    },
+    {
+      "do": "phase",
+      "name": "fire"
+    },
+    {
+      "do": "note_hud",
+      "field": "ammo",
+      "name": "loaded"
+    },
+    {
+      "do": "hold_key",
+      "key": "Control",
+      "frames": 90
+    },
+    {
+      "do": "wait_frames",
+      "frames": 30
+    },
+    {
+      "check": "hud",
+      "field": "ammo",
+      "below": true,
+      "since": "loaded"
+    },
+    {
+      "do": "screenshot",
+      "name": "fired"
+    }
+  ]
+}

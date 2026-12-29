@@ -1,0 +1,53 @@
+[
+  {
+    "do": "phase",
+    "name": "start"
+  },
+  {
+    "do": "ui_click",
+    "at": [
+      320,
+      148
+    ],
+    "frames": 120
+  },
+  {
+    "do": "ui_click",
+    "at": [
+      576,
+      448
+    ],
+    "frames": 120
+  },
+  {
+    "do": "ui_click",
+    "at": [
+      320,
+      185
+    ],
+    "frames": 60
+  },
+  {
+    "do": "ui_click",
+    "at": [
+      576,
+      448
+    ],
+    "frames": 60
+  },
+  {
+    "do": "wait_log",
+    "text": "------- Game Initialization -------",
+    "timeout_s": 180
+  },
+  {
+    "do": "wait_frames",
+    "frames": 300
+  },
+  {
+    "check": "screen",
+    "name": "in-map",
+    "max_white": 0.1,
+    "min_lit": 0.05
+  }
+]
