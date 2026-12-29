@@ -169,6 +169,7 @@ class Journey:
         page.on("console", lambda m: self.browser_logs.append(m.text))
         self.errors: list[str] = []
         self.shots: dict[str, Pixels] = {}
+        self.respawned = 0  # deaths already answered
         self.probes: dict[str, dict] = {}
         self.results: list[dict] = []
         self.phase = "start"
@@ -250,14 +251,17 @@ class Journey:
         self.frames(step.get("frames", 30))
         self.reclaim_lock(mark, step.get("frames", 30))
 
-    def reclaim_lock(self, mark: int, frames: int):
+    def reclaim_lock(self, mark: int, frames: int, aim: bool = True):
         """Under xvfb Firefox sometimes refuses the lock a click
         asked for: the window is not the active one yet, or the
         lock was only just released for aiming. A player presses
         again; so does the driver, only when the browser gave
         one of those reasons since `mark`. It presses the middle
         button over an empty corner of the menu, where it does
-        nothing but make the shell ask again."""
+        nothing but make the shell ask again. After a click that
+        left the menu, mouse movement would turn the player's
+        view, so it presses where it is (in a match the middle
+        button only zooms while held)."""
         reasons = ("denied because the document is not focused",
                    "denied because the browser failed to lock")
         for _ in range(2):
@@ -267,7 +271,8 @@ class Journey:
                     "() => !!document.pointerLockElement"):
                 return
             print("    lock refused by the browser: pressing again")
-            self.do_ui_point({"at": [20, 20]})
+            if aim:
+                self.do_ui_point({"at": [20, 20]})
             mark = len(self.browser_logs)
             self.page.mouse.down(button="middle")
             self.frames(2)
@@ -314,7 +319,28 @@ class Journey:
         self.frames(2)
         self.page.mouse.up()
         self.frames(step.get("frames", 30))
-        self.reclaim_lock(mark, step.get("frames", 30))
+        self.reclaim_lock(mark, step.get("frames", 30),
+                          aim=not step.get("leaves_menu"))
+
+    def deaths(self) -> int:
+        """Times the console has said the player died: a line
+        about them other than their arrival or their chat."""
+        line = re.compile(r"^UnnamedPlayer\^7 (?!entered)")
+        return sum(1 for text in self.logs if line.search(text))
+
+    def do_respawn_if_dead(self, step):
+        """A bot can kill the player at any time. A player then
+        presses fire; so does the driver, before it measures what
+        only a living player can show."""
+        if self.deaths() == self.respawned:
+            return
+        print("    the player was killed: respawning")
+        self.frames(150)  # the game holds a corpse for a moment
+        self.respawned = self.deaths()
+        self.page.mouse.down()
+        self.frames(2)
+        self.page.mouse.up()
+        self.frames(60)
 
     def side_bar(self) -> float:
         """Width in canvas pixels of the bar beside the 4:3 menu
@@ -483,14 +509,18 @@ class Journey:
         """Game time against real time: hold a turn key and
         compare the angle the picture turned with cl_yawspeed
         (140 degrees a second) over the time the key was down."""
-        before = self.screenshot(f"{step['name']}-before")
-        start = time.monotonic()
-        self.page.keyboard.down(step["key"])
-        self.page.wait_for_timeout(step["ms"])
-        self.page.keyboard.up(step["key"])
-        held = time.monotonic() - start
-        self.frames(30)
-        after = self.screenshot(f"{step['name']}-after")
+        for _ in range(3):
+            self.do_respawn_if_dead(step)
+            before = self.screenshot(f"{step['name']}-before")
+            start = time.monotonic()
+            self.page.keyboard.down(step["key"])
+            self.page.wait_for_timeout(step["ms"])
+            self.page.keyboard.up(step["key"])
+            held = time.monotonic() - start
+            self.frames(30)
+            after = self.screenshot(f"{step['name']}-after")
+            if self.deaths() == self.respawned:
+                break
         turned, match = left_turn_degrees(before.image, after.image)
         want = step["deg_per_s"] * held
         self.record("game speed matches real time",

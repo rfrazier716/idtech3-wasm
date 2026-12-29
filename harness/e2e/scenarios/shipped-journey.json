@@ -108,10 +108,19 @@
     {
       "do": "ui_click",
       "at": [
+        320,
+        185
+      ],
+      "frames": 60
+    },
+    {
+      "do": "ui_click",
+      "at": [
         576,
         448
       ],
-      "frames": 60
+      "frames": 60,
+      "leaves_menu": true
     },
     {
       "do": "wait_log",
@@ -120,7 +129,7 @@
     },
     {
       "do": "wait_frames",
-      "frames": 900
+      "frames": 300
     },
     {
       "check": "screen",
@@ -150,6 +159,9 @@
     {
       "do": "wait_frames",
       "frames": 70
+    },
+    {
+      "do": "respawn_if_dead"
     },
     {
       "do": "screenshot",
@@ -212,6 +224,9 @@
       "do": "key",
       "key": "Escape",
       "frames": 60
+    },
+    {
+      "do": "respawn_if_dead"
     },
     {
       "do": "screenshot",
