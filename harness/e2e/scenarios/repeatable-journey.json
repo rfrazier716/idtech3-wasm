@@ -17,6 +17,7 @@
       "check": "probe",
       "expect": {
         "menu": true,
+        "catcher": 2,
         "state": "disconnected"
       }
     },
@@ -125,7 +126,7 @@
       "check": "probe",
       "expect": {
         "map": "oa_dm1",
-        "menu": false
+        "catcher": 0
       }
     },
     {

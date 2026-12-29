@@ -215,11 +215,11 @@ class Journey:
         self.page.mouse.move(x0, y0)
         self.frames(1)
         # Home: a move of at least the canvas size up-left
-        # clamps the cursor at (-bias, 0) in UI units.
+        # clamps the cursor at its top-left limit.
         self.page.mouse.move(b["x"], b["y"], steps=4)
         self.frames(1)
-        _, _, bias = self.ui_metrics()
-        self.page.mouse.move(b["x"] + ux + bias, b["y"] + uy, steps=4)
+        self.page.mouse.move(b["x"] + ux + self.side_bar(),
+                             b["y"] + uy, steps=4)
         self.frames(step.get("frames", 2))
 
     def do_ui_click(self, step):
@@ -230,14 +230,16 @@ class Journey:
         self.page.mouse.up()
         self.frames(step.get("frames", 30))
 
-    def ui_metrics(self):
+    def side_bar(self) -> float:
+        """Width in canvas pixels of the bar beside the 4:3 menu
+        on a wide canvas, 0 otherwise. OpenArena's ui.qvm clamps
+        its cursor at x = -(that width), taking the pixel count
+        as menu units; q3_ui's ui_atoms.c would convert it first.
+        The repeatable tier's cursor_at checks the aim."""
         w, h = self.page.evaluate(
             "() => [document.getElementById('game').width,"
             " document.getElementById('game').height]")
-        if w * 480 > h * 640:
-            xscale = h / 480
-            return w, h, 0.5 * (w - h * 640 / 480) / xscale
-        return w, h, 0.0
+        return max(0.0, 0.5 * (w - h * 640 / 480))
 
     def do_key(self, step):
         self.page.keyboard.press(step["key"])
