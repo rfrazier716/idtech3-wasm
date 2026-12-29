@@ -62,12 +62,13 @@ at `~/workspace/e2e-maps-tools/`, binaries in
 Each map branch carries two screenshots in `docs/images/`
 (JPG, <=256KB): the in-game spawn view and the Caulk zed view
 (Top preset looking down -Z, Z slice below the ceiling).
-t_gallery also carries its sky-bay viewpoint, since the sky is
-not in the spawn view:
+t_gallery also carries its sky-bay viewpoint (the sky is not in
+the spawn view) and its paused-bot pedestal proof:
 
 ![t_gallery spawn view](../../../docs/images/e2e-t_gallery-spawn.jpg)
 ![t_gallery zed view](../../../docs/images/e2e-t_gallery-zed.jpg)
 ![t_gallery sky bay](../../../docs/images/e2e-t_gallery-sky.jpg)
+![t_gallery paused bot](../../../docs/images/e2e-t_gallery-bot.jpg)
 
 ```sh
 xvfb-run -a .venv/bin/python harness/e2e/maps/engine_shot.py \
@@ -87,15 +88,15 @@ the web UI with Playwright Firefox; entity markers are
 hover-only in Caulk, so the scene-graph classname census in
 the sidebar is part of the layout evidence.
 
-A map whose bake needs asset files (t_gallery's `misc_model`
-player figure needs its MD3 and `.skin` files, or q3map2 bakes
-shader names that do not exist at runtime) lists them in
-`bake-assets.txt` in its map directory; `build_maps.py` extracts
-them from the harness pack (`$E2E_ASSET_PK3` overrides the pack
-location) into the bake tree only, never into the map pk3.
-`textures/e2e/sky` in `scripts/e2e.shader` is the sky surface
-(`surfaceparm sky`, `q3map_sun`, flat blue stage) for t_gallery's
-sky bay.
+t_gallery's player-model bay is a real bot, not baked geometry:
+the pedestal carries a bot-only spawn (spawnflags 4, nohumans)
+and the player spawn is initial|nobots (spawnflags 3), so
+`devmap t_gallery`, `bot_pause 1`, `addbot Angelyss 1` stands
+the bot on the pedestal in idle animation through the real
+player-model rendering path. Bake t_gallery with `--aas`;
+botlib needs the `.aas` in the pk3. `textures/e2e/sky` in
+`scripts/e2e.shader` is the sky surface (`surfaceparm sky`,
+`q3map_sun`, flat blue stage) for t_gallery's sky bay.
 
 Bake flags are `-game quake3 -fs_basepath <stage> -fs_basegame
 baseoa` (there is no `-game oa`). `common/trigger` must be

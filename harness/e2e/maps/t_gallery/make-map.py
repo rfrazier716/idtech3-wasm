@@ -40,17 +40,22 @@ Bay contents:
     consume the golden row: item_health_large, item_armor_body,
     item_health_mega, weapon_rocketlauncher, weapon_railgun,
     weapon_plasmagun, ammo_rockets, ammo_cells.
-  5 player model: OpenArena sarge assembled from three misc_model
-    parts (lower/upper/head.md3) on a pedestal (top z=32) at
-    (1152,128), facing the viewpoint (angle 270). q3map2 bakes
-    MD3 frame 0 only (the frame key is range-checked but geometry
-    is frame 0; verified by identical BSP bounds), and frame 0 of
-    a Q3 player model is BOTH_DEATH1, so the figure is in the
-    death-start pose, not standing. Part origins use the frame-0
-    tag offsets (tag_torso, tag_head) rotated by the yaw. Bake
-    needs the model+skin files staged; see bake-assets.txt.
+  5 player model: empty pedestal (top z=32) at (1152,128) with a
+    bot-only info_player_deathmatch spawn on it, facing the
+    viewpoint (angle 270). The exhibit is a real bot, not baked
+    geometry: misc_model would inline MD3 frame 0 (BOTH_DEATH1)
+    into BSP surfaces, exercising static geometry instead of the
+    cgame player-model path a golden should cover. Scenario
+    recipe: devmap t_gallery (cheats), bot_pause 1, addbot
+    <name>. Spawnflags route the spawns: player spawn 3
+    (initial|nobots), pedestal spawn 4 (nohumans), so the bot
+    can only spawn on the pedestal. OpenArena's qagame reads
+    these spawnflag bits; the ioquake3 nobots/nohumans entity
+    keys (g_client.c) hang OA map load, verified by bisect. bot_pause zeroes its user
+    commands every frame in BotAIStartFrame (ai_main.c), so it
+    stands in idle animation through the real player-model
+    rendering path. Bake with --aas; botlib needs the .aas.
 """
-import math
 import sys
 from pathlib import Path
 
@@ -173,32 +178,18 @@ def build(m):
         m.entity(f"row_{i}", classname, origin=(px, 192, 56),
                  properties={"spawnflags": 1})
 
-    # Bay 5 (purple, center 1152): player model pedestal + sarge.
+    # Bay 5 (purple, center 1152): player-model pedestal with a
+    # bot-only spawn on top (origin z = pedestal top 32 + 24).
     m.box("player_pedestal", (1120, 96, 0), (1184, 160, 32),
           "e2e/purple_trim")
-    yaw = math.radians(270)          # face -Y, toward viewpoint
-    def rot(dx, dy):
-        return (dx * math.cos(yaw) - dy * math.sin(yaw),
-                dx * math.sin(yaw) + dy * math.cos(yaw))
-    # Frame-0 tag offsets measured from the MD3s: lower tag_torso
-    # (5.5,0,6.33), upper tag_head (-8.48,0.65,14.05). Lower frame
-    # 0 spans z[-13.9,10.4]; origin z=42 puts its lowest vertex
-    # 4 units into the pedestal top so the figure reads grounded.
-    base = (1152, 128, 42)
-    tx, ty = rot(5.5, 0)
-    upper = (base[0] + tx, base[1] + ty, base[2] + 6.33)
-    hx, hy = rot(-8.48, 0.65)
-    head = (upper[0] + hx, upper[1] + hy, upper[2] + 14.05)
-    for part, origin in (("lower", base), ("upper", upper),
-                         ("head", head)):
-        m.entity(f"player_{part}", "misc_model",
-                 origin=tuple(round(v, 2) for v in origin),
-                 properties={
-                     "model": f"models/players/sarge/{part}.md3",
-                     "angle": 270})
+    m.entity("bot_spawn", "info_player_deathmatch",
+             origin=(1152, 128, 56),
+             properties={"angle": 270, "spawnflags": 4})
 
     # Entities: spawn + lights.
-    m.spawn("spawn", (-672, 0, 24), angle=0)
+    m.entity("spawn", "info_player_deathmatch",
+             origin=(-672, 0, 24),
+             properties={"angle": 0, "spawnflags": 3})
     m.light("light_vestibule", (-672, 0, 288), intensity=300)
     for i, (color, center) in enumerate(BAYS):
         if color in ("green", "yellow"):
@@ -224,11 +215,10 @@ def main():
     m.finish(
         HERE / "t_gallery.map",
         # Caulk's openarena pack does not declare these.
-        allow_unknown={"weapon_plasmagun", "ammo_cells",
-                       "misc_model"},
+        allow_unknown={"weapon_plasmagun", "ammo_cells"},
         expect_census={
             "worldspawn": 1,
-            "info_player_deathmatch": 1,
+            "info_player_deathmatch": 2,
             "item_health_large": 1,
             "item_armor_body": 1,
             "item_health_mega": 1,
@@ -237,7 +227,6 @@ def main():
             "weapon_plasmagun": 1,
             "ammo_rockets": 1,
             "ammo_cells": 1,
-            "misc_model": 3,
             "light": 12,
         })
 

@@ -15,14 +15,6 @@ build product for harness staging, never committed.
 Binaries: $Q3MAP2 / $BSPC, else ~/workspace/e2e-maps-tools/bin/,
 else PATH. q3map2/bspc are built from pinned NetRadiant-custom
 source outside git; see README.md.
-
-A map directory may carry bake-assets.txt: asset-pack-internal
-paths (one per line, # comments) that q3map2 needs staged into
-the bake tree, e.g. misc_model MD3/skin files. They are extracted
-from the harness pack ($E2E_ASSET_PK3, else dist/baseoa/
-harness.pk3, else dist-debug/baseoa/harness.pk3, else
-~/workspace/idtech3-raw-menu/dist/baseoa/harness.pk3) and are
-bake inputs only, never packaged into the map pk3.
 """
 import argparse
 import os
@@ -67,45 +59,17 @@ def bsp_stats(path):
     return nodes_len // 36, leafs_len // 48, clusters
 
 
-def run(cmd):
+def run(cmd, cwd=None):
     print("+", " ".join(str(c) for c in cmd))
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    # errors="replace": bspc prints non-UTF8 garbage bytes in its
+    # output-path log line; that must not crash the bake.
+    proc = subprocess.run(cmd, capture_output=True, text=True,
+                          errors="replace", cwd=cwd)
     tail = "\n".join((proc.stdout + proc.stderr).splitlines()[-25:])
     print(tail)
     if proc.returncode != 0:
         raise RuntimeError(f"command failed ({proc.returncode}): {cmd[0]}")
     return proc.stdout + proc.stderr
-
-
-def stage_bake_assets(map_dir, baseoa):
-    """Extract bake-assets.txt entries from the harness pack."""
-    listing = map_dir / "bake-assets.txt"
-    if not listing.exists():
-        return
-    wanted = [line.strip() for line in listing.read_text().splitlines()
-              if line.strip() and not line.strip().startswith("#")]
-    if not wanted:
-        return
-    repo = HERE.parent.parent.parent
-    candidates = [os.environ.get("E2E_ASSET_PK3"),
-                  repo / "dist" / "baseoa" / "harness.pk3",
-                  repo / "dist-debug" / "baseoa" / "harness.pk3",
-                  Path.home() / "workspace" / "idtech3-raw-menu"
-                  / "dist" / "baseoa" / "harness.pk3"]
-    pack = next((Path(c) for c in candidates
-                 if c and Path(c).exists()), None)
-    if pack is None:
-        sys.exit("bake-assets.txt needs the harness pack; set "
-                 "$E2E_ASSET_PK3 (see harness/e2e/maps/README.md)")
-    with zipfile.ZipFile(pack) as z:
-        names = set(z.namelist())
-        for rel in wanted:
-            if rel not in names:
-                sys.exit(f"{rel} not in {pack}")
-            dest = baseoa / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(z.read(rel))
-    print(f"staged {len(wanted)} bake assets from {pack}")
 
 
 def bake(map_arg, q3map2, bspc, want_aas):
@@ -125,7 +89,6 @@ def bake(map_arg, q3map2, bspc, want_aas):
     shutil.copy(HERE / "scripts" / "bake-common.shader",
                 baseoa / "scripts" / "common.shader")
     (baseoa / "scripts" / "shaderlist.txt").write_text("common\ne2e\n")
-    stage_bake_assets(map_path.parent, baseoa)
     common = ["-game", "quake3", "-fs_basepath", str(stage),
               "-fs_basegame", "baseoa"]
     target = str(baseoa / "maps" / f"{name}.map")
@@ -143,7 +106,11 @@ def bake(map_arg, q3map2, bspc, want_aas):
         raise RuntimeError(f"{name}: degenerate BSP, leaves={leaves}")
     aas = None
     if want_aas:
-        run([bspc, "-bsp2aas", str(bsp), "-output", str(baseoa / "maps")])
+        # Relative path, no -output: this bspc build corrupts
+        # absolute output paths (writes "baseo<garbage>maps/..."
+        # and fails); run from the stage dir with a relative
+        # path it writes the .aas beside the .bsp.
+        run([bspc, "-bsp2aas", f"baseoa/maps/{name}.bsp"], cwd=stage)
         aas = baseoa / "maps" / f"{name}.aas"
         if not aas.exists():
             raise RuntimeError(f"{name}: bspc produced no {aas}")
