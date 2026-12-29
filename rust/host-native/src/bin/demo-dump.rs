@@ -6,7 +6,9 @@
 //!   demo-dump FILE.dm_71
 //!
 //! Each line: `{"t":server_time,"num":message_num,
-//! "player":[words],"entities":[[number,words...],...]}`.
+//! "player":[words],"entities":[[number,words...],...]}`,
+//! then one `{"cs":{"index":"string",...}}` line with the last
+//! config strings.
 
 #![forbid(unsafe_code)]
 
@@ -17,6 +19,31 @@ use runtime::{ClientCore, ClientSettings, PakFacts};
 
 fn list(words: impl Iterator<Item = i32>) -> String {
     words.map(|w| w.to_string()).collect::<Vec<_>>().join(",")
+}
+
+fn quoted(bytes: &[u8]) -> String {
+    let mut out = String::from("\"");
+    for &b in bytes {
+        match b {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            0x20..=0x7e => out.push(char::from(b)),
+            _ => out.push_str(&format!("\\u{b:04x}")),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn config_strings(core: &ClientCore) -> String {
+    let pairs: Vec<String> = core
+        .configstrings
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !s.is_empty())
+        .map(|(i, s)| format!("\"{i}\":{}", quoted(s)))
+        .collect();
+    format!("{{\"cs\":{{{}}}}}", pairs.join(","))
 }
 
 fn main() -> ExitCode {
@@ -48,7 +75,10 @@ fn main() -> ExitCode {
     while let Some(head) = bytes.get(at..at + 8) {
         let len = i32::from_le_bytes([head[4], head[5], head[6], head[7]]);
         if len < 0 {
-            return ExitCode::SUCCESS;
+            return match writeln!(out, "{}", config_strings(&core)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
         }
         let Some(record) = bytes.get(at..at + 8 + len as usize) else {
             break;

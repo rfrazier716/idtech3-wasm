@@ -54,14 +54,30 @@ class Event:
 
 
 class Timeline:
-    def __init__(self, snapshots: list[Snapshot]):
+    def __init__(self, snapshots: list[Snapshot],
+                 config_strings: dict[int, str] | None = None):
         self.snapshots = snapshots
+        self.config_strings = config_strings or {}
 
     def __len__(self) -> int:
         return len(self.snapshots)
 
     def between(self, start: int, end: int) -> "Timeline":
-        return Timeline([s for s in self.snapshots if start <= s.time <= end])
+        return Timeline([s for s in self.snapshots if start <= s.time <= end],
+                        self.config_strings)
+
+    def values(self, read) -> list:
+        """read(snapshot) over time, repeats collapsed."""
+        out = []
+        for snapshot in self.snapshots:
+            value = read(snapshot)
+            if not out or out[-1] != value:
+                out.append(value)
+        return out
+
+    @property
+    def duration(self) -> int:
+        return self.snapshots[-1].time - self.snapshots[0].time
 
     def changes(self, read) -> list[tuple[int, object, object]]:
         """(time, before, after) wherever read(snapshot) changes."""

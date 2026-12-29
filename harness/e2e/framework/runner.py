@@ -43,11 +43,11 @@ def run_scenario(game, scenario, args) -> list[dict]:
     results: list[dict] = []
 
     def drive(manual):
-        run = Run(Player(manual, out))
+        run = Run(Player(manual, out, game.keys))
         errors: list[str] = []
         manual.page.on("pageerror", lambda e: errors.append(str(e)[:300]))
         try:
-            run.player.console(f"map {scenario.map}")
+            run.player.console(f"{scenario.command} {scenario.map}")
             run.player.wait_until(
                 lambda: run.player.live()["state"] == "active"
                 and run.player.live()["snap"]["valid"], 1200)
@@ -63,7 +63,7 @@ def run_scenario(game, scenario, args) -> list[dict]:
         browser="firefox", full=True, timeout=args.timeout,
         viewport=(800, 600), context_options={})
     cmds = ["+set fixedtime 50", f"+set harness_seed {args.seed}",
-            *game.startup]
+            *game.startup, *scenario.startup]
     console, _ = smoke.run_engine(
         engine_args, cmds, Path(args.dist), drive=drive,
         extra_files=[(pk3.name, "baseoa", str(pk3))])

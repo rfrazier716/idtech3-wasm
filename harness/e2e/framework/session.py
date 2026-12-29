@@ -6,6 +6,7 @@ until there); verdicts come from the recorded demo."""
 from __future__ import annotations
 
 import base64
+import math
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -17,8 +18,9 @@ class Failed(Exception):
 
 
 class Player:
-    def __init__(self, manual, out: Path):
+    def __init__(self, manual, out: Path, keys: dict):
         self.manual = manual
+        self.keys = keys
         self.page = manual.page
         self.out = out
         self.marks: dict[str, int] = {}
@@ -56,6 +58,38 @@ class Player:
             for key in keys:
                 self.page.keyboard.up(key)
             self.wait(1)
+
+    def walk_to(self, x: float, y: float, tolerance: float = 16,
+                attempts: int = 60):
+        """Walk to a spot of an unobstructed floor, keeping the
+        view where it is: hold the key for the larger error,
+        let go early for the friction, and tap the rest."""
+        for _ in range(attempts):
+            live = self.live()["player"]
+            dx, dy = x - live["origin"][0], y - live["origin"][1]
+            if abs(dx) <= tolerance and abs(dy) <= tolerance:
+                return
+            yaw = math.radians(live["angles"][1])
+            ahead = dx * math.cos(yaw) + dy * math.sin(yaw)
+            right = dx * math.sin(yaw) - dy * math.cos(yaw)
+            if abs(ahead) >= abs(right):
+                error, key = ahead, "forward" if ahead > 0 else "back"
+            else:
+                error, key = right, "right" if right > 0 else "left"
+            start = self.position()
+            span = abs(error)
+            if span > 80:
+                self.hold(self.keys[key], until=lambda: math.dist(
+                    start[:2], self.position()[:2]) >= span - 50)
+            else:
+                self.hold(self.keys[key], frames=1)
+            self.wait(8)  # come to rest
+        raise Failed(f"never reached {x},{y}; at {self.position()}")
+
+    def screenshot(self, name: str) -> bytes:
+        png = self.page.locator("#game").screenshot()
+        (self.out / f"{name}.png").write_bytes(png)
+        return png
 
     def console(self, line: str, frames: int = 1):
         """A console command through the debug hook (the console

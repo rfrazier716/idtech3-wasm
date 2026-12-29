@@ -25,8 +25,10 @@ def decode(path: Path) -> Timeline:
     done = subprocess.run([dumper(), path], capture_output=True, text=True)
     if done.returncode != 0:
         raise RuntimeError(f"demo-dump {path}: {done.stderr.strip()}")
-    rows = (json.loads(line) for line in done.stdout.splitlines())
+    rows = [json.loads(line) for line in done.stdout.splitlines()]
+    strings = next((r["cs"] for r in rows if "cs" in r), {})
     return Timeline([
         Snapshot(r["t"], r["num"], tuple(r["player"]),
                  tuple(tuple(e) for e in r["entities"]))
-        for r in rows])
+        for r in rows if "cs" not in r],
+        {int(k): v for k, v in strings.items()})

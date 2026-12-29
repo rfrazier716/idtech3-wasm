@@ -12,6 +12,8 @@ class Scenario:
     name: str
     map: str
     run: Callable
+    startup: tuple = ()  # after the game's own startup commands
+    command: str = "map"  # "devmap" allows cheat commands
 
 
 @dataclass
@@ -21,10 +23,13 @@ class Game:
     map_dir: Path  # holds <map>/<map>.pk3
     # Engine cvars every scenario of this game starts with.
     startup: tuple = ()
+    # The keys a player of this game moves with.
+    keys: dict = field(default_factory=lambda: {
+        "forward": "w", "back": "s", "left": "a", "right": "d"})
     scenarios: dict = field(default_factory=dict)
 
-    def scenario(self, name: str, map: str):
+    def scenario(self, name: str, map: str, **options):
         def register(run):
-            self.scenarios[name] = Scenario(name, map, run)
+            self.scenarios[name] = Scenario(name, map, run, **options)
             return run
         return register
