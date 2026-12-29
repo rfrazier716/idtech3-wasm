@@ -1171,6 +1171,30 @@ where
         Ok((value != 0, self.host_step(effects)))
     }
 
+    /// CG_CROSSHAIR_PLAYER: the client under the crosshair.
+    pub fn cgame_crosshair_player(&mut self) -> Result<(Option<i32>, super::HostStep), Fault> {
+        self.cgame_client_query(CgameCall::CrosshairPlayer)
+    }
+
+    /// CG_LAST_ATTACKER: the client that last hurt the player.
+    pub fn cgame_last_attacker(&mut self) -> Result<(Option<i32>, super::HostStep), Fault> {
+        self.cgame_client_query(CgameCall::LastAttacker)
+    }
+
+    fn cgame_client_query(
+        &mut self,
+        call: CgameCall,
+    ) -> Result<(Option<i32>, super::HostStep), Fault> {
+        // MAX_CLIENTS is 64 (q_shared.h).
+        const MAX_CLIENTS: i32 = 64;
+        if !self.cgame.loaded() {
+            return Ok((None, self.host_step(Vec::new())));
+        }
+        let (client, effects) = self.call_cgame(call)?;
+        let client = (0..MAX_CLIENTS).contains(&client).then_some(client);
+        Ok((client, self.host_step(effects)))
+    }
+
     pub fn cgame_key_event(&mut self, key: i32, down: bool) -> Result<super::HostStep, Fault> {
         // Key delivery to cgame only under its catcher (cl_keys.c);
         // domain key state already recorded by key_event.

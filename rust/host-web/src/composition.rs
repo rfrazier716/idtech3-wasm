@@ -29,7 +29,9 @@ use core::cell::RefCell;
 use runtime::audio::voip::{CaptureOutcome, VoipCapture, VoipPacket, VoipReceive, VoipSettings};
 use runtime::audio::{MixSettings, Mixer, MixerConfig, OutputSpec, SampleFormat};
 use runtime::cinematics::{CinRequest, CinStatus, Cinematics};
-use runtime::client::{ClientSettings, Effect, Effects};
+use runtime::client::{
+    ClientSettings, Effect, Effects, KEYCATCH_CGAME, KEYCATCH_MESSAGE, KEYCATCH_UI,
+};
 use runtime::client_host::ui::UiFileLoader;
 use runtime::client_host::{
     FrameArgs, QvmCgame, Request as ClientRequest, UiCall, key_for_name, keynum_to_string,
@@ -635,6 +637,14 @@ impl RenderHost for CompositionHost {
     fn log2(&self, x: f64) -> f64 {
         runtime::render::host::log2_f64(x)
     }
+}
+
+/// What the open chat field is given: an engine key number or a
+/// typed character.
+#[derive(Clone, Copy)]
+enum ChatInput {
+    Key(i32),
+    Char(char),
 }
 
 /// The composed raw engine. `G` is the GPU leg: imported
@@ -1690,7 +1700,9 @@ impl<G: Gpu> EngineComposition<G> {
                 notify_lines,
             });
         let lines = self.client_host.console.notify_lines(now_ms);
-        if lines.is_empty() || self.client_host.services.renderer.is_none() {
+        let chat = (self.client_host.core.input.catcher & KEYCATCH_MESSAGE != 0)
+            .then(|| self.client_host.console.draw(0, now_ms));
+        if (lines.is_empty() && chat.is_none()) || self.client_host.services.renderer.is_none() {
             return;
         }
         if self.console_charset.is_none() {
@@ -1758,6 +1770,50 @@ impl<G: Gpu> EngineComposition<G> {
                 v += 16.0;
             }
         }
+        // The chat field below the notify lines, in the big
+        // characters of the 640x480 screen (Con_DrawNotify,
+        // Field_BigDraw).
+        if let Some(chat) = chat {
+            let xscale = self.render_config.vid_width as f32 / 640.0;
+            let yscale = self.render_config.vid_height as f32 / 480.0;
+            let (prompt, width) = if chat.chat_team {
+                ("say_team:", 25)
+            } else {
+                ("say:", 30)
+            };
+            let skip = prompt.len() + 1;
+            // The window follows the cursor.
+            let first = chat.chat_cursor.saturating_sub(width - 1);
+            let visible = chat.chat.chars().skip(first).take(width);
+            let blink = (now_ms >> 8) & 1 != 0;
+            let cursor = blink.then(|| (skip + chat.chat_cursor - first, '\u{b}'));
+            let glyphs = prompt
+                .chars()
+                .enumerate()
+                .chain((skip..).zip(visible))
+                .chain(cursor);
+            renderer.set_color(Some(COLORS[7]));
+            for (column, c) in glyphs {
+                if c == ' ' {
+                    continue;
+                }
+                let ch = c as u32 & 255;
+                let row = (ch >> 4) as f32;
+                let col = (ch & 15) as f32;
+                renderer.draw_stretch_pic(
+                    (8.0 + column as f32 * 16.0) * xscale,
+                    v * yscale,
+                    16.0 * xscale,
+                    16.0 * yscale,
+                    col * 0.0625,
+                    row * 0.0625,
+                    col * 0.0625 + 0.0625,
+                    row * 0.0625 + 0.0625,
+                    charset,
+                    &mut services.host,
+                );
+            }
+        }
         renderer.set_color(None);
     }
 
@@ -1801,6 +1857,10 @@ impl<G: Gpu> EngineComposition<G> {
                         | "harness_transcript_flush"
                         | "configstrings"
                         | "toggleconsole"
+                        | "messagemode"
+                        | "messagemode2"
+                        | "messagemode3"
+                        | "messagemode4"
                         | "bind"
                         | "unbind"
                         | "unbindall"
@@ -2040,6 +2100,11 @@ impl<G: Gpu> EngineComposition<G> {
                         self.console_reply(line, requests);
                     }
                 }
+                mode @ ("messagemode" | "messagemode2" | "messagemode3" | "messagemode4") => {
+                    if let Err(fault) = self.message_mode(mode, now_ms, requests) {
+                        Self::log_req(requests, alloc::format!("{mode}: {fault:?}"));
+                    }
+                }
                 "toggleconsole" => {
                     let catcher = self.client_host.core.input.catcher ^ 1;
                     let e = self
@@ -2131,6 +2196,13 @@ impl<G: Gpu> EngineComposition<G> {
                     let step = self.client_host.disconnect(b"");
                     self.settle_effects_performed(step.effects, requests, true, false);
                     Self::log_req(requests, String::from("raw exec: disconnected"));
+                    // SCR_DrawScreenField: disconnected with no
+                    // menu up shows the main menu.
+                    if self.ui_menu_active && self.client_host.core.input.catcher & KEYCATCH_UI == 0
+                    {
+                        // UIMENU_MAIN is 1 in ui_public.h.
+                        let _ = self.call_ui(UiCall::SetActiveMenu { menu: 1 });
+                    }
                 }
                 "connect" => {
                     if !self.ui_menu_active {
@@ -2667,6 +2739,118 @@ impl<G: Gpu> EngineComposition<G> {
         self.client_host.core.settings.userinfo = info;
     }
 
+    /// Key_SetCatcher: the UI traps read the console's copy of
+    /// the catcher and the client core judges input by its own,
+    /// so both are written.
+    fn set_catcher(&mut self, catcher: i32, time_ms: u32, requests: &mut Vec<HostRequest>) {
+        self.client_host.console.set_catcher(catcher);
+        let effects = self.client_host.core.set_key_catcher(catcher, time_ms);
+        self.settle_effects(effects, requests);
+    }
+
+    /// Con_MessageMode*_f (cl_console.c): open or close the
+    /// chat field, for all, the team, or one client.
+    fn message_mode(
+        &mut self,
+        mode: &str,
+        now_ms: i32,
+        requests: &mut Vec<HostRequest>,
+    ) -> Result<(), Fault> {
+        let asked = match mode {
+            "messagemode3" => Some(self.client_host.cgame_crosshair_player()?),
+            "messagemode4" => Some(self.client_host.cgame_last_attacker()?),
+            _ => None,
+        };
+        let target = match asked {
+            Some((client, step)) => {
+                self.settle_host_step(step, requests);
+                client
+            }
+            None => None,
+        };
+        let catcher = self.client_host.core.input.catcher;
+        self.client_host.console.set_catcher(catcher);
+        self.client_host
+            .console
+            .toggle_chat(mode == "messagemode2", target);
+        let catcher = self.client_host.console.catcher();
+        self.set_catcher(catcher, now_ms as u32, requests);
+        Ok(())
+    }
+
+    /// Message_Key (cl_keys.c): a key or a typed character for
+    /// the open chat field. Enter sends the line to the server.
+    fn chat_input(&mut self, input: ChatInput, time_ms: u32, requests: &mut Vec<HostRequest>) {
+        use runtime::console_ui::{ConsoleEffect, ConsoleFacts};
+        let facts = ConsoleFacts {
+            active: self.client_host.core.state == runtime::client::SessionState::Active,
+            ..ConsoleFacts::default()
+        };
+        let catcher = self.client_host.core.input.catcher;
+        let console = &mut self.client_host.console;
+        console.set_catcher(catcher);
+        let effects = match input {
+            ChatInput::Key(key) => console.key_facts(key, None, true, &facts),
+            ChatInput::Char(ch) => console.char_event(ch, &facts),
+        };
+        let after = console.catcher();
+        for effect in effects {
+            if let ConsoleEffect::Chat { team, target, text } = effect {
+                let line = match target {
+                    Some(client) => alloc::format!("tell {client} \"{text}\""),
+                    None if team => alloc::format!("say_team \"{text}\""),
+                    None => alloc::format!("say \"{text}\""),
+                };
+                let sent = self
+                    .client_host
+                    .core
+                    .add_reliable_command(line.as_bytes(), false);
+                self.settle_effects(sent, requests);
+            }
+        }
+        if after != catcher {
+            self.set_catcher(after, time_ms, requests);
+        }
+    }
+
+    /// Escape is the engine's own key (CL_KeyDownEvent): it
+    /// closes the chat field or cgame's event handling, opens
+    /// the in-game menu, or leaves a session that is not yet
+    /// playable. With a menu up it is the menu's.
+    fn escape_key(&mut self, time_ms: u32, requests: &mut Vec<HostRequest>) {
+        use runtime::client::SessionState;
+        const K_ESCAPE: i32 = 27;
+        let catcher = self.client_host.core.input.catcher;
+        if catcher & KEYCATCH_MESSAGE != 0 {
+            self.chat_input(ChatInput::Key(K_ESCAPE), time_ms, requests);
+        } else if catcher & KEYCATCH_CGAME != 0 {
+            self.set_catcher(catcher & !KEYCATCH_CGAME, time_ms, requests);
+            match self.client_host.cgame_event_handling(0) {
+                Ok(step) => self.settle_host_step(step, requests),
+                Err(fault) => Self::log_req(requests, alloc::format!("cgame: {fault:?}")),
+            }
+        } else if self.ui_menu_active {
+            self.escape_with_ui(catcher);
+        }
+    }
+
+    /// The legs of Escape that need the UI guest.
+    fn escape_with_ui(&mut self, catcher: i32) {
+        use runtime::client::SessionState;
+        const K_ESCAPE: i32 = 27;
+        if catcher & KEYCATCH_UI != 0 {
+            let _ = self.call_ui(UiCall::KeyEvent {
+                key: K_ESCAPE,
+                down: true,
+            });
+        } else if self.client_host.core.state == SessionState::Active && self.demo_feed.is_none() {
+            // UIMENU_INGAME is 2 in ui_public.h.
+            let _ = self.call_ui(UiCall::SetActiveMenu { menu: 2 });
+        } else if self.client_host.core.state != SessionState::Disconnected {
+            self.queue_command("disconnect");
+        }
+    }
+
     /// One key transition (keyboard key, mouse button or wheel
     /// notch: all are keys in cl_keys.c). As in CL_KeyDownEvent
     /// and CL_KeyUpEvent the client core judges bindings first,
@@ -2680,9 +2864,19 @@ impl<G: Gpu> EngineComposition<G> {
         time_ms: u32,
         requests: &mut Vec<HostRequest>,
     ) {
+        const K_ESCAPE: i32 = 27;
+        const K_BACKSPACE: i32 = 127;
+        let catcher = self.client_host.core.input.catcher;
         let effects = self.client_host.core.key_event(key, down, time_ms);
         self.settle_effects(effects, requests);
-        if self.ui_menu_active {
+        if down && key == K_ESCAPE {
+            self.escape_key(time_ms, requests);
+        } else if down && catcher & (KEYCATCH_MESSAGE | KEYCATCH_UI) == KEYCATCH_MESSAGE {
+            // Backspace edits through its character, as in C.
+            if key != K_BACKSPACE {
+                self.chat_input(ChatInput::Key(key), time_ms, requests);
+            }
+        } else if self.ui_menu_active {
             let _ = self.call_ui(UiCall::KeyEvent { key, down });
         }
     }
@@ -3939,6 +4133,15 @@ impl<G: Gpu> EngineComposition<G> {
                 HostEvent::Key(key) => {
                     self.key_transition(i32::from(key.key), key.down, key.time_ms, &mut requests);
                 }
+                // Typed characters. Only the chat field takes
+                // them so far; the console's are #130.
+                HostEvent::Text { text, time_ms } => {
+                    for ch in text.chars() {
+                        if self.client_host.core.input.catcher & KEYCATCH_MESSAGE != 0 {
+                            self.chat_input(ChatInput::Char(ch), *time_ms, &mut requests);
+                        }
+                    }
+                }
                 HostEvent::MouseMotion { dx, dy, .. } => {
                     if self.ui_menu_active {
                         let _ = self.call_ui(UiCall::MouseEvent { dx: *dx, dy: *dy });
@@ -4199,10 +4402,12 @@ impl<G: Gpu> EngineComposition<G> {
             let scene_drawn = self.draw_harness_scene_leg(&mut requests);
             #[cfg(not(feature = "harness"))]
             let scene_drawn = false;
+            // A menu the player opened in a session draws over
+            // the game (SCR_DrawScreenField).
+            let menu_over_game = self.client_host.core.input.catcher & KEYCATCH_UI != 0;
             if !scene_drawn
                 && self.ui_menu_active
-                && self.demo_feed.is_none()
-                && !self.loopback_connected
+                && (menu_over_game || (self.demo_feed.is_none() && !self.loopback_connected))
             {
                 let _ = self.call_ui(UiCall::Refresh { time_ms: now_ms });
             }
@@ -4390,8 +4595,7 @@ impl<G: Gpu> EngineComposition<G> {
         // catcher so usercmds do not carry BUTTON_TALK
         // and freeze local movement.
         let now_ms = self.client_host.services.host.clock_ms;
-        let effects = self.client_host.core.set_key_catcher(0, now_ms as u32);
-        self.settle_effects(effects, requests);
+        self.set_catcher(0, now_ms as u32, requests);
         Ok(count)
     }
 
@@ -5391,6 +5595,66 @@ mod tests {
             logs.iter().any(|l| l.contains("no local server running")),
             "{logs:?}"
         );
+    }
+
+    #[test]
+    fn chat_field_takes_typed_text_and_sends_it() {
+        use runtime::client::SessionState;
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        engine.client_host.core.state = SessionState::Active;
+        let key = |key, down| {
+            HostEvent::Key(KeyEvent {
+                key,
+                down,
+                repeat: false,
+                time_ms: 1,
+            })
+        };
+        let text = |text: &str| HostEvent::Text {
+            text: String::from(text),
+            time_ms: 1,
+        };
+        let send = |engine: &mut EngineComposition<StubGpu>, events: Vec<HostEvent>| {
+            engine.step(&FrameInput {
+                events,
+                ..FrameInput::default()
+            });
+        };
+        let last = |engine: &EngineComposition<StubGpu>| {
+            engine
+                .client_host
+                .core
+                .reliable_out
+                .last()
+                .map(|(_, line)| String::from_utf8_lossy(line).into_owned())
+        };
+        engine.queue_command("messagemode2");
+        send(&mut engine, Vec::new());
+        assert_eq!(engine.client_host.core.input.catcher, KEYCATCH_MESSAGE);
+        // Backspace arrives as a key and a character and
+        // erases one; a character numbered as the keypad's
+        // Enter does not send.
+        send(
+            &mut engine,
+            alloc::vec![
+                key(u16::from(b'h'), true),
+                text("hix\u{a9}"),
+                key(127, true),
+                text("\u{8}"),
+                key(127, true),
+                text("\u{8}"),
+                key(13, true),
+            ],
+        );
+        assert_eq!(last(&engine).as_deref(), Some("say_team \"hi\""));
+        assert_eq!(engine.client_host.core.input.catcher, 0);
+        // Escape drops the line and closes the field.
+        engine.queue_command("messagemode");
+        send(&mut engine, Vec::new());
+        send(&mut engine, alloc::vec![text("no"), key(27, true)]);
+        assert_eq!(engine.client_host.core.input.catcher, 0);
+        assert_eq!(engine.client_host.console.catcher(), 0);
+        assert_eq!(last(&engine).as_deref(), Some("say_team \"hi\""));
     }
 
     #[test]
