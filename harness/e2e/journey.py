@@ -102,6 +102,17 @@ class Pixels:
                    if max(abs(x - y) for x, y in zip(a, b)) > 24) \
             / len(self.data)
 
+    def menu_area(self, region) -> "Pixels":
+        """The part of the screenshot a rectangle of the 640x480
+        menu covers."""
+        (x0, y0), (x1, y1) = region
+        w, h = self.image.size
+        box = (*ui_to_canvas(x0, y0, w, h), *ui_to_canvas(x1, y1, w, h))
+        part = Pixels.__new__(Pixels)
+        part.image = self.image.crop(tuple(int(v) for v in box))
+        part.data = list(part.image.getdata())
+        return part
+
 
 class Journey:
     def __init__(self, page, out: Path, scenario: dict, manual=None):
@@ -300,6 +311,11 @@ class Journey:
     def check_screen_changed(self, step):
         shot = self.screenshot(step["name"])
         before = self.shots.get(step["since"])
+        # A region, in menu coordinates, keeps the bars beside
+        # the menu on wide canvases out of the fraction.
+        if before and "region" in step:
+            shot, before = (s.menu_area(step["region"])
+                            for s in (shot, before))
         changed = shot.changed(before) if before else 0.0
         self.record(f"screen changed since {step['since']}",
                     changed >= step.get("min_changed", 0.2),
@@ -389,6 +405,14 @@ def serve(directory: Path):
     return server
 
 
+def focus(page):
+    """Give the page window focus, as a player's first click on
+    the window does. Under xvfb, with no window manager, a new
+    Firefox page often lacks it, and the browser then refuses
+    the pointer lock."""
+    page.bring_to_front()
+
+
 def run_shipped(args, scenario, viewport, out: Path) -> list[dict]:
     from playwright.sync_api import sync_playwright
     w, h, dpr = viewport
@@ -403,6 +427,7 @@ def run_shipped(args, scenario, viewport, out: Path) -> list[dict]:
             page.on("console", lambda m: journey.logs.append(m.text))
             page.on("pageerror", lambda e: journey.errors.append(str(e)[:300]))
             page.goto(f"http://127.0.0.1:{server.server_address[1]}/raw.html")
+            focus(page)
             journey.run()
             (out / "console.log").write_text("\n".join(journey.logs))
             browser.close()
@@ -419,6 +444,7 @@ def run_repeatable(args, scenario, viewport, out: Path) -> list[dict]:
                                   timeout=args.timeout, viewport=(w, h))
 
     def drive(manual):
+        focus(manual.page)
         journey = Journey(manual.page, out, scenario, manual=manual)
         manual.page.on("pageerror",
                        lambda e: journey.errors.append(str(e)[:300]))

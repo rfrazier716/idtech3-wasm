@@ -59,7 +59,17 @@
       "check": "screen_changed",
       "name": "setup-menu",
       "since": "before-click",
-      "min_changed": 0.15
+      "min_changed": 0.15,
+      "region": [
+        [
+          130,
+          0
+        ],
+        [
+          510,
+          330
+        ]
+      ]
     },
     {
       "check": "pointer_locked"
