@@ -121,6 +121,10 @@ class Journey:
         self.scenario = scenario
         self.manual = manual
         self.logs: list[str] = []
+        # The browser's own warnings. The repeatable tier's
+        # logs hold only what the engine printed.
+        self.browser_logs: list[str] = []
+        page.on("console", lambda m: self.browser_logs.append(m.text))
         self.errors: list[str] = []
         self.shots: dict[str, Pixels] = {}
         self.results: list[dict] = []
@@ -205,7 +209,7 @@ class Journey:
         # player clicks again; so does the driver, only when
         # the browser gave that reason.
         if any("denied because the document is not focused" in line
-               for line in self.logs) and not self.page.evaluate(
+               for line in self.browser_logs) and not self.page.evaluate(
                    "() => !!document.pointerLockElement"):
             print("    lock refused (window not focused): clicking again")
             self.page.mouse.click(b["x"] + b["width"] / 2,
