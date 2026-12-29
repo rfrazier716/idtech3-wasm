@@ -49,8 +49,12 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(ROOT / "harness"))
 import smoke  # noqa: E402
+from hud import Hud  # noqa: E402
 
 SCENARIOS = HERE / "scenarios"
+# One file per core player journey; parts/ holds opening steps
+# they share.
+JOURNEYS = HERE / "journeys"
 OUT = ROOT / "harness" / "out" / "e2e"
 VIEWPORTS = ["800x600@1", "1600x900@1", "1280x720@2"]
 IMAGE_MISS = re.compile(r"R_FindImageFile could not find '([^']+)'")
@@ -170,6 +174,8 @@ class Journey:
         self.errors: list[str] = []
         self.shots: dict[str, Pixels] = {}
         self.respawned = 0  # deaths already answered
+        self.readings: dict[str, int] = {}
+        self.hud = None  # loaded at the first HUD step
         self.probes: dict[str, dict] = {}
         self.results: list[dict] = []
         self.phase = "start"
@@ -232,9 +238,11 @@ class Journey:
         self.frames(step["frames"])
 
     def do_wait_log(self, step):
-        text = step["text"]
-        self.wait_for(f"console line {text!r}",
-                      lambda: any(text in l for l in self.logs),
+        """Wait for a console line: `text` in it, or the regular
+        expression `pattern` found in it."""
+        pattern = step.get("pattern") or re.escape(step["text"])
+        self.wait_for(f"console line /{pattern}/",
+                      lambda: any(re.search(pattern, l) for l in self.logs),
                       step.get("timeout_s", 90), frames=30)
 
     def do_hover(self, step):
@@ -417,7 +425,59 @@ class Journey:
     def do_screenshot(self, step):
         self.screenshot(step["name"])
 
+    def load_hud(self) -> Hud:
+        if self.hud is None:
+            self.hud = Hud(ROOT / "dist" / "baseoa")
+        return self.hud
+
+    def read_hud(self, field: str) -> int | None:
+        return self.load_hud().read(self.screenshot(f"hud-{field}").image, field)
+
+    def do_note_hud(self, step):
+        """Remember a status bar number under a name."""
+        value = self.read_hud(step["field"])
+        if value is None:
+            self.record(f"{step['field']} shown on the HUD", False, "none")
+        else:
+            self.readings[step["name"]] = value
+
+    def do_hold_key_and_look(self, step):
+        """Hold a key and take the picture while it is down."""
+        self.page.keyboard.down(step["key"])
+        self.frames(step.get("frames", 20))
+        self.screenshot(step["name"])
+        self.page.keyboard.up(step["key"])
+        self.frames(30)
+
+    def do_reload(self, step):
+        """Reload the page, as a returning player does."""
+        self.page.reload()
+        focus(self.page)
+        self.logs.clear()
+        self.do_boot(step)
+
     # ----- checks -----
+
+    def check_hud(self, step):
+        """A status bar number against bounds, or against an
+        earlier reading."""
+        field = step["field"]
+        value = self.read_hud(field)
+        if step.get("hidden"):
+            self.record(f"HUD {field} hidden", value is None,
+                        f"read {value}")
+            return
+        since = self.readings.get(step.get("since"))
+        tests = {"min": lambda v: value >= v, "max": lambda v: value <= v,
+                 "below": lambda _: since is not None and value < since,
+                 "same": lambda _: since is not None and value == since,
+                 "differs": lambda _: since is not None and value != since}
+        ok = value is not None and all(
+            test(step[key]) for key, test in tests.items() if key in step)
+        want = " ".join(f"{k} {step[k]}" for k in tests if k in step)
+        if since is not None:
+            want += f" ({since})"
+        self.record(f"HUD {field} {want}", ok, f"read {value}")
 
     def check_screen(self, step):
         shot = self.screenshot(step["name"])
@@ -429,7 +489,10 @@ class Journey:
                     f"white {white:.3f}")
 
     def check_screen_changed(self, step):
-        shot = self.screenshot(step["name"])
+        # held: judge the picture already taken under this name,
+        # while a key was down.
+        shot = (self.shots[step["name"]] if step.get("held")
+                else self.screenshot(step["name"]))
         before = self.shots.get(step["since"])
         # A region, in menu coordinates, keeps the bars beside
         # the menu on wide canvases out of the fraction.
@@ -454,6 +517,12 @@ class Journey:
         self.record(f"screen matches {step['to']}",
                     changed <= step["max_changed"],
                     f"changed {changed:.3f}")
+
+    def check_no_lag_graph(self, step):
+        """A solo match shows no network lag graph."""
+        like = self.load_hud().lag_graph(self.screenshot("lag").image)
+        self.record("no network lag graph", like < 0.5,
+                    f"likeness {like:.2f}")
 
     def check_console_clean(self, step):
         allowed = set(self.scenario.get("absent_from_packs", []))
@@ -614,6 +683,31 @@ def focus(page):
     page.bring_to_front()
 
 
+def video_options(args, out: Path, viewport) -> dict:
+    if not args.video:
+        return {}
+    return {"record_video_dir": str(out / "video"),
+            "record_video_size": {"width": viewport[0],
+                                  "height": viewport[1]}}
+
+
+def load_scenario(path: Path) -> dict:
+    """A scenario with its {"use": part} steps replaced by the
+    steps of journeys/parts/<part>.json."""
+    scenario = json.loads(path.read_text())
+
+    def expand(steps):
+        for step in steps:
+            if "use" in step:
+                part = JOURNEYS / "parts" / f"{step['use']}.json"
+                yield from expand(json.loads(part.read_text()))
+            else:
+                yield step
+
+    scenario["steps"] = list(expand(scenario["steps"]))
+    return scenario
+
+
 def run_shipped(args, scenario, viewport, out: Path) -> list[dict]:
     from playwright.sync_api import sync_playwright
     w, h, dpr = viewport
@@ -622,7 +716,8 @@ def run_shipped(args, scenario, viewport, out: Path) -> list[dict]:
         with sync_playwright() as p:
             browser = smoke._launch_browser(p, args)
             context = browser.new_context(
-                viewport={"width": w, "height": h}, device_scale_factor=dpr)
+                viewport={"width": w, "height": h}, device_scale_factor=dpr,
+                **video_options(args, out, viewport))
             page = context.new_page()
             journey = Journey(page, out, scenario)
             page.on("console", lambda m: journey.logs.append(m.text))
@@ -631,6 +726,7 @@ def run_shipped(args, scenario, viewport, out: Path) -> list[dict]:
             focus(page)
             journey.run()
             (out / "console.log").write_text("\n".join(journey.logs))
+            context.close()  # finishes the video
             browser.close()
             return journey.results
     finally:
@@ -642,7 +738,9 @@ def run_repeatable(args, scenario, viewport, out: Path) -> list[dict]:
     results: list[dict] = []
     cmds = ["+set fixedtime 50", f"+set harness_seed {args.seed}"]
     run_args = argparse.Namespace(browser=args.browser, full=True,
-                                  timeout=args.timeout, viewport=(w, h))
+                                  timeout=args.timeout, viewport=(w, h),
+                                  context_options=video_options(
+                                      args, out, viewport))
 
     def drive(manual):
         focus(manual.page)
@@ -671,6 +769,13 @@ def main() -> int:
     ap.add_argument("--tier", choices=["shipped", "repeatable"], default="shipped")
     ap.add_argument("--scenario", default=None,
                     help="scenario JSON (default: scenarios/<tier>-journey.json)")
+    ap.add_argument("--journeys", action="store_true",
+                    help="every core journey in journeys/, each on a "
+                         "fresh profile, at 800x600@1")
+    ap.add_argument("--journey", action="append",
+                    help="one core journey by name, repeatable")
+    ap.add_argument("--video", action="store_true",
+                    help="record each run to <out>/<run>/video/")
     ap.add_argument("--dist", default=None,
                     help="build to test (default dist/ for shipped, "
                          "dist-debug/ for repeatable)")
@@ -691,29 +796,42 @@ def main() -> int:
              sys.executable, str(Path(__file__).resolve())] + sys.argv[1:],
             env=env)
 
-    args.dist = args.dist or str(ROOT / ("dist" if args.tier == "shipped"
-                                         else "dist-debug"))
-    if not smoke.is_raw_dist(args.dist):
-        print(f"no raw build in {args.dist}; run ./tools/build.sh"
-              + (" --debug" if args.tier == "repeatable" else ""),
-              file=sys.stderr)
-        return 2
-    scenario_path = Path(args.scenario) if args.scenario else \
-        SCENARIOS / f"{args.tier}-journey.json"
-    scenario = json.loads(scenario_path.read_text())
-    viewports = args.viewport or [parse_viewport(v) for v in VIEWPORTS]
+    if args.journeys or args.journey:
+        paths = [JOURNEYS / f"{name}.json" for name in args.journey or []] \
+            or sorted(JOURNEYS.glob("*.json"))
+        viewports = args.viewport or [parse_viewport("800x600@1")]
+    else:
+        paths = [Path(args.scenario) if args.scenario else
+                 SCENARIOS / f"{args.tier}-journey.json"]
+        viewports = args.viewport or [parse_viewport(v) for v in VIEWPORTS]
 
     summary = {}
-    for vp in viewports:
-        label = f"{vp[0]}x{vp[1]}@{vp[2]:g}"
-        out = Path(args.out) / f"{args.tier}-{label}"
-        shutil.rmtree(out, ignore_errors=True)
-        out.mkdir(parents=True)
-        print(f"=== {args.tier} {scenario_path.stem} at {label} ===")
-        runner = run_shipped if args.tier == "shipped" else run_repeatable
-        results = runner(args, scenario, vp, out)
-        (out / "results.json").write_text(json.dumps(results, indent=1))
-        summary[label] = results
+    for scenario_path in paths:
+        scenario = load_scenario(scenario_path)
+        # A journey names its own tier and so its build.
+        tier = scenario.get("tier", args.tier)
+        dist = args.dist or str(
+            ROOT / ("dist" if tier == "shipped" else "dist-debug"))
+        if not smoke.is_raw_dist(dist):
+            print(f"no raw build in {dist}; run ./tools/build.sh"
+                  + (" --debug" if tier == "repeatable" else ""),
+                  file=sys.stderr)
+            return 2
+        run_args = argparse.Namespace(**{**vars(args), "dist": dist})
+        for vp in viewports:
+            label = f"{vp[0]}x{vp[1]}@{vp[2]:g}"
+            name = f"{tier}-{label}"
+            if args.journeys or args.journey:
+                name = f"{scenario_path.stem}-{label}"
+                label = f"{scenario_path.stem} {label}"
+            out = Path(args.out) / name
+            shutil.rmtree(out, ignore_errors=True)
+            out.mkdir(parents=True)
+            print(f"=== {tier} {scenario_path.stem} at {label} ===")
+            runner = run_shipped if tier == "shipped" else run_repeatable
+            results = runner(run_args, scenario, vp, out)
+            (out / "results.json").write_text(json.dumps(results, indent=1))
+            summary[label] = results
 
     print("\n=== summary ===")
     ok = True

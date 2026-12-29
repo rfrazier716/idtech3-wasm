@@ -1,0 +1,93 @@
+{
+  "description": "On the hardest skill, standing still, the player is killed by a bot, presses attack and is back.",
+  "tier": "shipped",
+  "absent_from_packs": [
+    "gfx/2d/sunflare"
+  ],
+  "steps": [
+    {
+      "use": "boot"
+    },
+    {
+      "do": "phase",
+      "name": "start"
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        320,
+        148
+      ],
+      "frames": 120
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        576,
+        448
+      ],
+      "frames": 120
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        320,
+        298
+      ],
+      "frames": 60
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        576,
+        448
+      ],
+      "frames": 60,
+      "leaves_menu": true
+    },
+    {
+      "do": "wait_log",
+      "text": "------- Game Initialization -------",
+      "timeout_s": 180
+    },
+    {
+      "do": "wait_frames",
+      "frames": 150
+    },
+    {
+      "do": "phase",
+      "name": "die"
+    },
+    {
+      "do": "wait_log",
+      "pattern": "^UnnamedPlayer\\^7 (?!entered)",
+      "timeout_s": 300
+    },
+    {
+      "do": "wait_frames",
+      "frames": 150
+    },
+    {
+      "do": "screenshot",
+      "name": "dead"
+    },
+    {
+      "check": "hud",
+      "field": "health",
+      "hidden": true
+    },
+    {
+      "do": "click_canvas",
+      "frames": 150
+    },
+    {
+      "check": "hud",
+      "field": "health",
+      "min": 1
+    },
+    {
+      "do": "screenshot",
+      "name": "respawned"
+    }
+  ]
+}
