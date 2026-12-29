@@ -7,11 +7,7 @@ from pathlib import Path
 
 from framework import Game
 
-EV_JUMP = 14
-EV_ITEM_PICKUP = 19
-EVENT_BITS = 0x300  # EV_EVENT_BITS, set on repeated events
-
-ITEMS = {9: "weapon_shotgun"}
+from .tables import (EVENT_BITS, EVENTS, ITEMS)
 
 GAME = Game(
     name="openarena",
@@ -27,12 +23,16 @@ def happened(timeline) -> list[tuple[int, str]]:
         raise AssertionError(f"{lost} player events lost between snapshots")
     out = []
     for e in events:
-        code = e.code & ~EVENT_BITS
-        if code == EV_JUMP:
-            out.append((e.time, "jump"))
-        elif code == EV_ITEM_PICKUP:
-            out.append((e.time, "pickup " + ITEMS.get(e.parm, str(e.parm))))
+        name = EVENTS.get(e.code & ~EVENT_BITS)
+        if name == "pickup":
+            name = "pickup " + ITEMS.get(e.parm, str(e.parm))
+        if name:
+            out.append((e.time, name))
     return out
 
 
-from .scenarios import jump  # noqa: E402,F401  (registers itself)
+def names(timeline) -> list[str]:
+    return [name for _, name in happened(timeline)]
+
+
+from .scenarios import jump, move  # noqa: E402,F401  (register)
