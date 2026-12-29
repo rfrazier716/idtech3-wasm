@@ -415,6 +415,20 @@ class Journey:
                     changed >= step.get("min_changed", 0.2),
                     f"changed {changed:.3f}")
 
+    def check_screen_matches(self, step):
+        """The screen is back to an earlier one. A change since
+        the last picture can be anything behind a menu; this
+        says which menu is up."""
+        shot = self.screenshot(step["name"])
+        before = self.shots[step["to"]]
+        if "region" in step:
+            shot, before = (s.menu_area(step["region"])
+                            for s in (shot, before))
+        changed = shot.changed(before)
+        self.record(f"screen matches {step['to']}",
+                    changed <= step["max_changed"],
+                    f"changed {changed:.3f}")
+
     def check_console_clean(self, step):
         allowed = set(self.scenario.get("absent_from_packs", []))
         missing = sorted({m.group(1) for l in self.logs

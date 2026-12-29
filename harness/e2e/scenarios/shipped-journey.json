@@ -246,10 +246,6 @@
       "frames": 60
     },
     {
-      "do": "screenshot",
-      "name": "leave-menu"
-    },
-    {
       "do": "ui_click",
       "at": [
         320,
@@ -263,10 +259,10 @@
       "timeout_s": 60
     },
     {
-      "check": "screen_changed",
+      "check": "screen_matches",
       "name": "left",
-      "since": "leave-menu",
-      "min_changed": 0.15,
+      "to": "boot-menu",
+      "max_changed": 0.15,
       "region": [
         [
           130,

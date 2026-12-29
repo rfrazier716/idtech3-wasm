@@ -308,10 +308,6 @@
       "frames": 30
     },
     {
-      "do": "screenshot",
-      "name": "leave-menu"
-    },
-    {
       "do": "ui_click",
       "at": [
         320,
@@ -320,10 +316,10 @@
       "frames": 90
     },
     {
-      "check": "screen_changed",
+      "check": "screen_matches",
       "name": "left",
-      "since": "leave-menu",
-      "min_changed": 0.15,
+      "to": "boot-menu",
+      "max_changed": 0.15,
       "region": [
         [
           130,
