@@ -2200,17 +2200,23 @@ impl<G: Gpu> EngineComposition<G> {
                         }
                         self.server_running = false;
                     }
+                    let in_session =
+                        self.client_host.core.state != runtime::client::SessionState::Disconnected;
                     self.demo_feed = None;
                     self.loopback_connected = false;
                     self.snapshot_reseeded = false;
                     let step = self.client_host.disconnect(b"");
                     self.settle_effects_performed(step.effects, requests, true, false);
                     Self::log_req(requests, String::from("raw exec: disconnected"));
-                    // SCR_DrawScreenField: disconnected with no
-                    // menu up shows the main menu.
-                    if self.ui_menu_active && self.client_host.core.input.catcher & KEYCATCH_UI == 0
-                    {
-                        // UIMENU_MAIN is 1 in ui_public.h.
+                    // CL_Disconnect closes the session's menus
+                    // (Leave Arena leaves its own open), then
+                    // SCR_DrawScreenField shows the main one,
+                    // as it does whenever no menu is up.
+                    let menu_up = self.client_host.core.input.catcher & KEYCATCH_UI != 0;
+                    if self.ui_menu_active && (in_session || !menu_up) {
+                        // UIMENU_NONE is 0, UIMENU_MAIN 1
+                        // (ui_public.h).
+                        let _ = self.call_ui(UiCall::SetActiveMenu { menu: 0 });
                         let _ = self.call_ui(UiCall::SetActiveMenu { menu: 1 });
                     }
                 }
