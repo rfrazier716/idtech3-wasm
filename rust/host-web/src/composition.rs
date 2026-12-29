@@ -1302,9 +1302,25 @@ impl<G: Gpu> EngineComposition<G> {
                 }
                 Effect::FileClose { path } => {
                     // Close is the flush point: rewrite the
-                    // cache bytes with flush durability.
+                    // file with flush durability. The cache
+                    // only learns of a write when it completes,
+                    // so replay the ones still pending.
                     let path = String::from_utf8_lossy(&path).into_owned();
-                    if let Some(bytes) = self.client_host.services.host.files.get(&path).cloned() {
+                    let mut bytes = self.client_host.services.host.files.get(&path).cloned();
+                    // Ids ascend in request order.
+                    for pending in self.pending_storage.values() {
+                        if pending.path != path {
+                            continue;
+                        }
+                        match pending.kind {
+                            StorageKind::Write => bytes = Some(pending.bytes.clone()),
+                            StorageKind::Append => bytes
+                                .get_or_insert_default()
+                                .extend_from_slice(&pending.bytes),
+                            _ => {}
+                        }
+                    }
+                    if let Some(bytes) = bytes {
                         let r = self.storage_request(StorageRequest {
                             id: 0,
                             kind: StorageKind::Write,
@@ -5053,6 +5069,32 @@ mod tests {
                 scale_milli: 1000,
             },
         }
+    }
+
+    #[test]
+    fn closing_a_file_keeps_appends_still_pending() {
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        let path = b"demos/a.dm_71".to_vec();
+        let mut effects = Effects::default();
+        effects.effects = alloc::vec![
+            Effect::FileCreate { path: path.clone() },
+            Effect::FileAppend {
+                path: path.clone(),
+                bytes: b"head".to_vec()
+            },
+            Effect::FileAppend {
+                path: path.clone(),
+                bytes: b"tail".to_vec()
+            },
+            Effect::FileClose { path },
+        ];
+        let mut requests = Vec::new();
+        engine.settle_effects(effects, &mut requests);
+        let Some(HostRequest::Storage(last)) = requests.last() else {
+            panic!("close writes the file: {requests:?}");
+        };
+        assert_eq!(last.kind, StorageKind::Write);
+        assert_eq!(last.bytes, b"headtail");
     }
 
     #[test]
