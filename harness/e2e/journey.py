@@ -492,6 +492,18 @@ class Journey:
         self.record(f"console line {text!r} appears once", count == 1,
                     f"seen {count} times")
 
+    def check_game_time(self, step):
+        """Repeatable tier: whether server time moved since the
+        named probe. It stands still in a paused match."""
+        if self.manual is None:
+            return
+        then = self.probes[step["since"]]["snap"]["time"]
+        now = self.manual.probe()["snap"]["time"]
+        want = step["runs"]
+        self.record(f"game time {'runs' if want else 'stands'} "
+                    f"since {step['since']}", (now != then) == want,
+                    f"{then} -> {now}")
+
     def check_cursor_at(self, step):
         """Repeatable tier: the drawn UI cursor is where the
         driver aimed (probe cursor, canvas pixels)."""

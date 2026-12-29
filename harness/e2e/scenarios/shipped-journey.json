@@ -235,6 +235,48 @@
     {
       "check": "log_once",
       "text": "say \"journeychat\""
+    },
+    {
+      "do": "phase",
+      "name": "leave"
+    },
+    {
+      "do": "key",
+      "key": "Escape",
+      "frames": 60
+    },
+    {
+      "do": "screenshot",
+      "name": "leave-menu"
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        320,
+        351
+      ],
+      "frames": 120
+    },
+    {
+      "do": "wait_log",
+      "text": "Server Shutdown",
+      "timeout_s": 60
+    },
+    {
+      "check": "screen_changed",
+      "name": "left",
+      "since": "leave-menu",
+      "min_changed": 0.15,
+      "region": [
+        [
+          130,
+          0
+        ],
+        [
+          510,
+          330
+        ]
+      ]
     }
   ]
 }

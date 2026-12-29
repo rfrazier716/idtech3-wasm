@@ -214,6 +214,23 @@
       ]
     },
     {
+      "do": "wait_frames",
+      "frames": 10
+    },
+    {
+      "do": "note_probe",
+      "name": "menu-open"
+    },
+    {
+      "do": "wait_frames",
+      "frames": 60
+    },
+    {
+      "check": "game_time",
+      "since": "menu-open",
+      "runs": false
+    },
+    {
       "do": "key",
       "key": "Escape",
       "frames": 30
@@ -223,6 +240,19 @@
       "expect": {
         "catcher": 0
       }
+    },
+    {
+      "do": "note_probe",
+      "name": "menu-closed"
+    },
+    {
+      "do": "wait_frames",
+      "frames": 60
+    },
+    {
+      "check": "game_time",
+      "since": "menu-closed",
+      "runs": true
     },
     {
       "do": "phase",
@@ -267,6 +297,75 @@
       "expect": {
         "catcher": 0
       }
+    },
+    {
+      "do": "phase",
+      "name": "leave"
+    },
+    {
+      "do": "key",
+      "key": "Escape",
+      "frames": 30
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        320,
+        351
+      ],
+      "frames": 90
+    },
+    {
+      "do": "screenshot",
+      "name": "left"
+    },
+    {
+      "check": "probe",
+      "expect": {
+        "state": "disconnected",
+        "catcher": 2,
+        "server": false
+      }
+    },
+    {
+      "do": "exec",
+      "line": "map oa_dm1"
+    },
+    {
+      "do": "wait_probe",
+      "expect": {
+        "state": "active",
+        "snap.valid": true
+      },
+      "timeout_s": 300
+    },
+    {
+      "do": "wait_frames",
+      "frames": 120
+    },
+    {
+      "do": "screenshot",
+      "name": "rejoined"
+    },
+    {
+      "check": "probe",
+      "expect": {
+        "catcher": 0,
+        "server": true
+      }
+    },
+    {
+      "do": "note_probe",
+      "name": "rejoined"
+    },
+    {
+      "do": "wait_frames",
+      "frames": 60
+    },
+    {
+      "check": "game_time",
+      "since": "rejoined",
+      "runs": true
     }
   ]
 }
