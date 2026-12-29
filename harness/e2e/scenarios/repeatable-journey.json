@@ -177,6 +177,82 @@
     {
       "do": "screenshot",
       "name": "after-play"
+    },
+    {
+      "do": "phase",
+      "name": "ingame-menu"
+    },
+    {
+      "do": "screenshot",
+      "name": "before-escape"
+    },
+    {
+      "do": "key",
+      "key": "Escape",
+      "frames": 30
+    },
+    {
+      "check": "probe",
+      "expect": {
+        "catcher": 2
+      }
+    },
+    {
+      "check": "screen_changed",
+      "name": "ingame-menu",
+      "since": "before-escape",
+      "min_changed": 0.1
+    },
+    {
+      "do": "key",
+      "key": "Escape",
+      "frames": 30
+    },
+    {
+      "check": "probe",
+      "expect": {
+        "catcher": 0
+      }
+    },
+    {
+      "do": "phase",
+      "name": "chat"
+    },
+    {
+      "do": "key",
+      "key": "t",
+      "frames": 10
+    },
+    {
+      "check": "probe",
+      "expect": {
+        "catcher": 4
+      }
+    },
+    {
+      "do": "type",
+      "text": "journeychat",
+      "frames": 10
+    },
+    {
+      "do": "screenshot",
+      "name": "chat-field"
+    },
+    {
+      "do": "key",
+      "key": "Enter",
+      "frames": 30
+    },
+    {
+      "do": "wait_log",
+      "text": "journeychat",
+      "timeout_s": 30
+    },
+    {
+      "check": "probe",
+      "expect": {
+        "catcher": 0
+      }
     }
   ]
 }

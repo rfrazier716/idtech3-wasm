@@ -169,6 +169,58 @@
       "deg_per_s": 140,
       "tolerance": 0.25,
       "min_match": 0.6
+    },
+    {
+      "do": "phase",
+      "name": "ingame-menu"
+    },
+    {
+      "do": "screenshot",
+      "name": "before-escape"
+    },
+    {
+      "do": "key",
+      "key": "Escape",
+      "frames": 60
+    },
+    {
+      "check": "screen_changed",
+      "name": "ingame-menu",
+      "since": "before-escape",
+      "min_changed": 0.1
+    },
+    {
+      "do": "key",
+      "key": "Escape",
+      "frames": 60
+    },
+    {
+      "do": "phase",
+      "name": "chat"
+    },
+    {
+      "do": "key",
+      "key": "t",
+      "frames": 20
+    },
+    {
+      "do": "type",
+      "text": "journeychat",
+      "frames": 20
+    },
+    {
+      "do": "screenshot",
+      "name": "chat-field"
+    },
+    {
+      "do": "key",
+      "key": "Enter",
+      "frames": 60
+    },
+    {
+      "do": "wait_log",
+      "text": "journeychat",
+      "timeout_s": 30
     }
   ]
 }

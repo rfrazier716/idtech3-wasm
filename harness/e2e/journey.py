@@ -338,6 +338,11 @@ class Journey:
         self.page.keyboard.up(step["key"])
         self.frames(step.get("after_frames", 10))
 
+    def do_type(self, step):
+        """Type text with real keystrokes."""
+        self.page.keyboard.type(step["text"], delay=20)
+        self.frames(step.get("frames", 5))
+
     def do_note_probe(self, step):
         """Repeatable tier only: remember the probe under a name
         for a later player_moved or player_fired check."""
