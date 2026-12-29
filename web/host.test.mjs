@@ -1672,3 +1672,38 @@ test("texture uploads read only the pixels their format holds", () => {
   gl.glTexImage2D(0, 0, RGB, 2, 2, 0, RGB, BYTE, end - 14);
   assert.deepEqual(sent, [24, 24, 32, 14]);
 });
+
+test("appends to one file issued together keep their order", async () => {
+  // OPFS as the browser has it: a writable works on a copy of
+  // the file and swaps it in on close, so overlapping appends
+  // lose each other's bytes.
+  const files = new Map();
+  const handle = (name) => ({
+    async getFile() {
+      const bytes = files.get(name) ?? new Uint8Array();
+      return { size: bytes.length, arrayBuffer: async () => bytes.slice().buffer };
+    },
+    async createWritable({ keepExistingData }) {
+      let data = [...(keepExistingData ? files.get(name) ?? [] : [])];
+      let at = 0;
+      return {
+        async seek(to) { at = to; },
+        async write(bytes) { data.splice(at, bytes.length, ...bytes); },
+        async close() { files.set(name, Uint8Array.from(data)); },
+      };
+    },
+  });
+  const dir = {
+    getDirectoryHandle: async () => dir,
+    getFileHandle: async (name) => handle(name),
+  };
+  const host = createOpfsStorageHost({
+    navigator: { storage: { getDirectory: async () => dir } },
+  });
+  const append = (id, text) => host.execute({
+    id, kind: "Append", class: "UserState", durability: "BestEffort",
+    path: "demos/a.dm_71", bytes: new TextEncoder().encode(text),
+  });
+  await Promise.all([append(1, "one "), append(2, "two "), append(3, "three")]);
+  assert.equal(new TextDecoder().decode(files.get("a.dm_71")), "one two three");
+});
