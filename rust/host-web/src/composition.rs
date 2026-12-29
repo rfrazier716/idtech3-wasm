@@ -2268,7 +2268,7 @@ impl<G: Gpu> EngineComposition<G> {
                         .host
                         .read_named(&alloc::format!("maps/{arg}.bsp"));
                     match bsp {
-                        Some(bytes) => match self.spawn_server(&arg, now_ms, requests) {
+                        Some(bytes) => match self.spawn_server(&cmd, &arg, now_ms, requests) {
                             Ok(()) => {
                                 // cgame reads it as it starts,
                                 // which may be in this step.
@@ -3129,6 +3129,7 @@ impl<G: Gpu> EngineComposition<G> {
     /// SV_Init once, then SV_SpawnServer for the map leg.
     fn spawn_server(
         &mut self,
+        command: &str,
         map: &str,
         now_ms: i32,
         requests: &mut Vec<HostRequest>,
@@ -3161,12 +3162,11 @@ impl<G: Gpu> EngineComposition<G> {
             // table (pak_facts, pak_checksums).
         }
         let facts = self.lifecycle_facts(now_ms, true);
-        let order = runtime::server::MapOrder {
-            single_player: false,
-            cheats: false,
-            kick_bots: false,
-            gametype: None,
-        };
+        // spmap makes the level single player, which is what
+        // brings in the arena's bots; a plain map after it goes
+        // back to free-for-all.
+        let gametype = self.server_host.console_mut().cvars.integer(b"g_gametype");
+        let order = runtime::server::map_order(command.as_bytes(), gametype);
         let outcome = self
             .server_host
             .spawn(map.as_bytes(), order, SpawnKind::Ordered, &facts);

@@ -135,6 +135,11 @@
       "min_changed": 0.3
     },
     {
+      "do": "wait_log",
+      "text": "Ayumi^7 entered the game",
+      "timeout_s": 30
+    },
+    {
       "do": "phase",
       "name": "play"
     },
