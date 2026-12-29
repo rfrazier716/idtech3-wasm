@@ -36,4 +36,4 @@ def names(timeline) -> list[str]:
 
 
 from .scenarios import (arsenal, duel, hazard, items, jump, move,  # noqa: E402,F401
-                        )
+                        pause)
