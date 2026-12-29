@@ -35,4 +35,4 @@ def names(timeline) -> list[str]:
     return [name for _, name in happened(timeline)]
 
 
-from .scenarios import items, jump, move  # noqa: E402,F401
+from .scenarios import arsenal, items, jump, move  # noqa: E402,F401
