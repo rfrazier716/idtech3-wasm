@@ -1015,6 +1015,8 @@ impl<G: Gpu> EngineComposition<G> {
             server_host: Box::new(ServerHost::new(
                 runtime::engine::Composition {
                     server: runtime::qagame::new,
+                    // S3 scaffold: client loop not cut over yet.
+                    client: None,
                 },
                 Box::new(CompositionEngine::with_instruments(alloc::rc::Rc::clone(
                     &instruments,

@@ -12,6 +12,7 @@ pub mod cinematics;
 /// to core (`engine`) with the typed server host that owns it; the
 /// paths stay valid here for the client host and the app.
 pub use engine::{buffer, commands, completion, console, cvars, number, output, tokens};
+pub mod client_game;
 pub mod client_host;
 pub mod console_ui;
 pub mod engine_step;

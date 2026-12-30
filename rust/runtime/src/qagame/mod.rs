@@ -262,7 +262,10 @@ mod tests {
     #[test]
     fn constructor_registers_with_the_typed_host() {
         // The non-capturing constructor is what composition takes.
-        let composition = engine::Composition { server: new };
+        let composition = engine::Composition {
+            server: new,
+            client: None,
+        };
         let host =
             engine::server::ServerHost::new(composition, Box::new(engine::server::NoServices));
         assert!(!host.game_loaded());

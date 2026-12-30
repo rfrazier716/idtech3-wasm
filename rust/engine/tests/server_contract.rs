@@ -96,7 +96,13 @@ fn probe() -> Box<dyn ServerGame> {
 }
 
 fn host_with(server: fn() -> Box<dyn ServerGame>) -> ServerHost {
-    let mut host = ServerHost::new(Composition { server }, Box::new(NoServices));
+    let mut host = ServerHost::new(
+        Composition {
+            server,
+            client: None,
+        },
+        Box::new(NoServices),
+    );
     host.server_mut().resize(8, 64);
     host
 }
