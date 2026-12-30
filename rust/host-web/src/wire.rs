@@ -217,6 +217,12 @@ fn write_event(w: &mut Writer, event: &HostEvent) {
             w.i32(*dy);
             w.u32(*time_ms);
         }
+        HostEvent::PointerAt { x, y, time_ms } => {
+            w.u8(27);
+            w.i32(*x);
+            w.i32(*y);
+            w.u32(*time_ms);
+        }
         HostEvent::MouseButton {
             button,
             down,
@@ -411,6 +417,11 @@ fn read_event(r: &mut Reader) -> Result<HostEvent, WireError> {
         5 => HostEvent::MouseMotion {
             dx: r.i32()?,
             dy: r.i32()?,
+            time_ms: r.u32()?,
+        },
+        27 => HostEvent::PointerAt {
+            x: r.i32()?,
+            y: r.i32()?,
             time_ms: r.u32()?,
         },
         6 => HostEvent::MouseButton {
