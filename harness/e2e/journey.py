@@ -83,6 +83,12 @@ def ui_to_canvas(ux: float, uy: float, w: float, h: float):
     return ux * scale + bias, uy * scale
 
 
+# The menu point a player clicks to take the mouse: the title
+# band, clear of every item (idt3-e2e's BrowserPage.click_canvas
+# aims at the same height).
+GRAB_AT = (320, 38)
+
+
 class Pixels:
     """Canvas screenshot statistics (Pillow)."""
 
@@ -179,7 +185,6 @@ class Journey:
         self.probes: dict[str, dict] = {}
         self.results: list[dict] = []
         self.phase = "start"
-        self.ui_cursor = None  # virtual point the driver last homed to
 
     # ----- plumbing -----
 
@@ -245,17 +250,26 @@ class Journey:
                       lambda: any(re.search(pattern, l) for l in self.logs),
                       step.get("timeout_s", 90), frames=30)
 
-    def do_hover(self, step):
+    def grab_point(self):
+        """Where a player clicks to take the mouse: high on the
+        canvas, in a menu's title band, where nothing is pressed.
+        An unlocked menu cursor is under the pointer (PointerAt),
+        so the canvas centre would land on a main menu item.
+        Under the lock the pointer's place reaches no menu and
+        the click stays at the centre."""
         b = self.box()
-        self.page.mouse.move(b["x"] + b["width"] / 2,
-                             b["y"] + b["height"] / 2)
+        if self.page.evaluate("() => !!document.pointerLockElement"):
+            return b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+        x, y = ui_to_canvas(*GRAB_AT, b["width"], b["height"])
+        return b["x"] + x, b["y"] + y
+
+    def do_hover(self, step):
+        self.page.mouse.move(*self.grab_point())
         self.frames(2)
 
     def do_click_canvas(self, step):
-        b = self.box()
         mark = len(self.browser_logs)
-        self.page.mouse.click(b["x"] + b["width"] / 2,
-                              b["y"] + b["height"] / 2)
+        self.page.mouse.click(*self.grab_point())
         self.frames(step.get("frames", 30))
         self.reclaim_lock(mark, step.get("frames", 30))
 
@@ -289,34 +303,26 @@ class Journey:
 
     def do_ui_point(self, step):
         """Point at a spot of the 640x480 menu with real mouse
-        motion. The UI cursor moves by relative deltas (it is
-        grabbed, as in windowed ioquake3), so the driver homes
-        it into the top-left clamp with one large move, then
-        moves by the target offset.
+        motion. Without the pointer lock the shell sends the
+        pointer's place (PointerAt) and an open menu's cursor
+        sits under it, so the driver moves the pointer onto the
+        spot where the menu draws that point (ui_to_canvas), as
+        a player's mouse would.
 
         Under pointer lock Firefox turns synthetic moves into
         unreliable deltas (multi-step moves register about half,
         and a window-centre offset leaks in). So the driver aims
         as a player who pressed Esc would: it releases the lock
         through the browser API (document.exitPointerLock, the
-        same state change as the user's Esc), aims with exact
-        unlocked deltas, and the click that follows claims the
-        lock again through the engine's grab."""
+        same state change as the user's Esc), aims unlocked,
+        and the click that follows claims the lock again through
+        the engine's grab."""
         if self.page.evaluate("() => !!document.pointerLockElement"):
             self.page.evaluate("() => document.exitPointerLock()")
             self.frames(4)
-        ux, uy = step["at"]
         b = self.box()
-        w, h = b["width"], b["height"]
-        x0, y0 = b["x"] + w - 1, b["y"] + h - 1
-        self.page.mouse.move(x0, y0)
-        self.frames(1)
-        # Home: a move of at least the canvas size up-left
-        # clamps the cursor at its top-left limit.
-        self.page.mouse.move(b["x"], b["y"], steps=4)
-        self.frames(1)
-        self.page.mouse.move(b["x"] + ux + self.side_bar(),
-                             b["y"] + uy, steps=4)
+        x, y = ui_to_canvas(*step["at"], b["width"], b["height"])
+        self.page.mouse.move(b["x"] + x, b["y"] + y, steps=4)
         self.frames(step.get("frames", 2))
 
     def do_ui_click(self, step):
@@ -349,17 +355,6 @@ class Journey:
         self.frames(2)
         self.page.mouse.up()
         self.frames(60)
-
-    def side_bar(self) -> float:
-        """Width in canvas pixels of the bar beside the 4:3 menu
-        on a wide canvas, 0 otherwise. OpenArena's ui.qvm clamps
-        its cursor at x = -(that width), taking the pixel count
-        as menu units; q3_ui's ui_atoms.c would convert it first.
-        The repeatable tier's cursor_at checks the aim."""
-        w, h = self.page.evaluate(
-            "() => [document.getElementById('game').width,"
-            " document.getElementById('game').height]")
-        return max(0.0, 0.5 * (w - h * 640 / 480))
 
     def do_key(self, step):
         self.page.keyboard.press(step["key"])
