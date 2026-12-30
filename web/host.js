@@ -1036,6 +1036,7 @@ export async function readSuppliedDemo(file) {
 //   { type: "Key", key, down, repeat, timeMs }
 //   { type: "Text", text, timeMs }
 //   { type: "MouseMotion", dx, dy, timeMs }
+//   { type: "PointerAt", x, y, timeMs } canvas pixels, unlocked only
 //   { type: "MouseButton", button, down, timeMs }
 //   { type: "Wheel", dx, dy, timeMs }
 //   { type: "Resize", size: { width, height, scaleMilli } }
@@ -1642,6 +1643,20 @@ export function attachBrowserHost(canvas, options = {}) {
     }
     if (dx !== 0 || dy !== 0) {
       enqueue({ type: "MouseMotion", dx, dy, timeMs: eventTime(event) });
+    }
+    // Without the lock the engine also needs the place itself,
+    // or its menu cursor drifts from the hidden pointer.
+    const rect = canvas.getBoundingClientRect?.();
+    if (
+      !pointerLockHeld && overCanvas && rect?.width > 0 && rect.height > 0 &&
+      typeof event.clientX === "number"
+    ) {
+      enqueue({
+        type: "PointerAt",
+        x: Math.round((event.clientX - rect.left) * canvas.width / rect.width),
+        y: Math.round((event.clientY - rect.top) * canvas.height / rect.height),
+        timeMs: eventTime(event),
+      });
     }
   });
   listen(canvas, "mousedown", (event) => {
@@ -2621,6 +2636,8 @@ function writeEvent(w, event) {
     case "Text": w.u8(4); w.text(event.text); w.u32(event.timeMs ?? 0); break;
     case "MouseMotion":
       w.u8(5); w.i32(event.dx); w.i32(event.dy); w.u32(event.timeMs ?? 0); break;
+    case "PointerAt":
+      w.u8(27); w.i32(event.x); w.i32(event.y); w.u32(event.timeMs ?? 0); break;
     case "MouseButton":
       w.u8(6); w.u8(event.button); w.bool(event.down); w.u32(event.timeMs ?? 0); break;
     case "Wheel":

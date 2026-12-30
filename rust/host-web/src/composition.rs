@@ -79,9 +79,10 @@ pub const DMA_CHANNELS: u16 = 2;
 
 /// Baseoa pack set the flip page fetches through storage,
 /// mirroring web/ioquake3-config.json.
-pub const BASEOA_PAKS: [&str; 8] = [
+pub const BASEOA_PAKS: [&str; 9] = [
     "baseoa/pak0.pk3",
     "baseoa/pak1-maps.pk3",
+    "baseoa/pak2-players-mature.pk3",
     "baseoa/pak2-players.pk3",
     "baseoa/pak4-textures.pk3",
     "baseoa/pak5-TA.pk3",
@@ -92,6 +93,34 @@ pub const BASEOA_PAKS: [&str; 8] = [
 
 /// Where the player's settings and key bindings are kept.
 const SAVED_CONFIG: &str = "q3config.cfg";
+
+/// pmtype_t PM_INTERMISSION (bg_public.h).
+const PM_INTERMISSION: i32 = 5;
+
+/// CL_Init USERINFO registrations (cl_main.c), in
+/// Cvar_InfoString order: newest first. Recorded set values
+/// override these in the userinfo string, and Info_SetValueForKey
+/// leaves empty ones out. Missing model and handicap reached the
+/// game guest as empty strings and changed configstrings and
+/// health handling against the product.
+const USERINFO_DEFAULTS: [(&str, &str); 16] = [
+    ("cl_voipProtocol", "opus"),
+    ("cg_predictItems", "1"),
+    ("password", ""),
+    ("cl_anonymous", "0"),
+    ("sex", "male"),
+    ("teamtask", "0"),
+    ("handicap", "100"),
+    ("color2", "5"),
+    ("color1", "4"),
+    ("team_headmodel", "*james"),
+    ("team_model", "james"),
+    ("headmodel", "sarge"),
+    ("model", "sarge"),
+    ("snaps", "20"),
+    ("rate", "25000"),
+    ("name", "UnnamedPlayer"),
+];
 
 /// Render host services settled against composition state:
 /// files from the storage cache, logs and writes as host
@@ -1671,7 +1700,35 @@ impl<G: Gpu> EngineComposition<G> {
     /// ships with, then the ones the player saved. C runs them
     /// before the startup +set variables, which win; here those
     /// already ran, so a config's own `set` of one is skipped.
+    /// The variables the C engine registers itself that menus
+    /// and cgame read by name. An earlier `set` keeps its
+    /// value.
+    fn register_engine_cvars(&mut self) {
+        use runtime::flag::{ARCHIVE, LATCH, ROM, USERINFO};
+        let userinfo = USERINFO_DEFAULTS.map(|(name, value)| {
+            let archived = !matches!(name, "cl_voipProtocol" | "password" | "teamtask");
+            let flags = USERINFO | if archived { ARCHIVE } else { 0 };
+            (name, value, flags)
+        });
+        let engine = [
+            ("protocol", "68", ROM),
+            ("bot_enable", "1", LATCH),
+            ("r_dynamiclight", "1", ARCHIVE),
+            ("con_notifytime", "3", ARCHIVE),
+        ];
+        let services = &mut self.client_host.services;
+        for (name, value, flags) in userinfo.into_iter().chain(engine) {
+            // Cvar_Get refuses only a bad name or a full
+            // table, neither possible for these at startup.
+            let _ = services
+                .cvars
+                .get(name.as_bytes(), value.as_bytes(), flags, &mut services.out);
+        }
+        services.out.take();
+    }
+
     fn exec_configs(&mut self, requests: &mut Vec<HostRequest>) {
+        self.register_engine_cvars();
         let startup = self.settings.clone();
         match self.client_host.services.host.read_named("default.cfg") {
             Some(bytes) => self.exec_config(&bytes, &startup, requests),
@@ -1749,13 +1806,8 @@ impl<G: Gpu> EngineComposition<G> {
         // Refresh config from cvars, binder refresh shape.
         let (notify_ms, notify_lines, autoclear, autochat) = {
             let cvars = &self.client_host.services.cvars;
-            let notify_ms = cvars.value(b"con_notifytime");
             (
-                if notify_ms > 0.0 {
-                    (notify_ms * 1000.0) as i32
-                } else {
-                    3000
-                },
+                (cvars.value(b"con_notifytime") * 1000.0) as i32,
                 {
                     let n = cvars.integer(b"con_notifylines");
                     if n > 0 { n as usize } else { 3 }
@@ -1772,8 +1824,22 @@ impl<G: Gpu> EngineComposition<G> {
                 notify_ms,
                 notify_lines,
             });
-        let lines = self.client_host.console.notify_lines(now_ms);
-        let chat = (self.client_host.core.input.catcher & KEYCATCH_MESSAGE != 0)
+        // Con_DrawConsole draws them over a running game only,
+        // and Con_DrawNotify leaves them and the chat field off
+        // a menu; the intermission scoreboard keeps the lines.
+        let core = &self.client_host.core;
+        let in_game = matches!(
+            core.state,
+            runtime::client::SessionState::Active | runtime::client::SessionState::Demo
+        );
+        let covered = core.input.catcher & (KEYCATCH_UI | KEYCATCH_CGAME) != 0;
+        let intermission = core.snap.player[1].as_i32() == PM_INTERMISSION;
+        let lines = if in_game && notify_ms > 0 && (!covered || intermission) {
+            self.client_host.console.notify_lines(now_ms)
+        } else {
+            Vec::new()
+        };
+        let chat = (in_game && !covered && core.input.catcher & KEYCATCH_MESSAGE != 0)
             .then(|| self.client_host.console.draw(0, now_ms));
         if (lines.is_empty() && chat.is_none()) || self.client_host.services.renderer.is_none() {
             return;
@@ -2811,34 +2877,9 @@ impl<G: Gpu> EngineComposition<G> {
         };
         let guid = runtime::vfs::md5_hex(qkey.iter().copied());
         let guid = String::from_utf8_lossy(&guid).into_owned();
-        // CL_Init USERINFO registrations (cl_main.c), in
-        // Cvar_InfoString order: newest first. Recorded
-        // set values override defaults. Empty values are
-        // omitted by Info_SetValueForKey. Missing model
-        // and handicap reached the game guest as empty
-        // strings and changed configstrings and health
-        // handling against the product.
-        let defaults: [(&str, &str); 17] = [
-            ("cl_guid", &guid),
-            ("cl_voipProtocol", "opus"),
-            ("cg_predictItems", "1"),
-            ("password", ""),
-            ("cl_anonymous", "0"),
-            ("sex", "male"),
-            ("teamtask", "0"),
-            ("handicap", "100"),
-            ("color2", "5"),
-            ("color1", "4"),
-            ("team_headmodel", "*james"),
-            ("team_model", "james"),
-            ("headmodel", "sarge"),
-            ("model", "sarge"),
-            ("snaps", "20"),
-            ("rate", "25000"),
-            ("name", "UnnamedPlayer"),
-        ];
         let mut info = Vec::new();
-        for (key, default) in defaults {
+        let guid = ("cl_guid", guid.as_ref());
+        for (key, default) in core::iter::once(guid).chain(USERINFO_DEFAULTS) {
             let value = if key == "cl_guid" {
                 default
             } else {
@@ -2880,6 +2921,33 @@ impl<G: Gpu> EngineComposition<G> {
             && self.server_host.console_mut().cvars.integer(b"sv_paused") != 0;
         self.client_host.core.input.paused = paused;
         self.client_host.core.settings.paused = paused;
+    }
+
+    /// Puts an open menu's cursor under an unlocked pointer.
+    /// UI_MouseEvent takes only deltas, so the cursor goes into
+    /// its top-left clamp first. OpenArena, unlike ioquake3's
+    /// q3_ui, clamps at minus the side bar of a wide screen in
+    /// pixels, not menu units; a UI with the other clamp would
+    /// sit off to the side on such a screen.
+    fn point_menu_at(&mut self, x: i32, y: i32) {
+        if !self.ui_menu_active || self.client_host.core.input.catcher & KEYCATCH_UI == 0 {
+            return;
+        }
+        let width = self.render_config.vid_width as f32;
+        let height = self.render_config.vid_height as f32;
+        let y_scale = height / 480.0;
+        let bar = (0.5 * (width - height * 640.0 / 480.0)).max(0.0);
+        let x_scale = if bar > 0.0 { y_scale } else { width / 640.0 };
+        // Menu place from the clamp, which is `bar` left of 0.
+        let right = (x as f32 - bar) / x_scale + bar;
+        let _ = self.call_ui(UiCall::MouseEvent {
+            dx: -10000,
+            dy: -10000,
+        });
+        let _ = self.call_ui(UiCall::MouseEvent {
+            dx: (right + 0.5) as i32,
+            dy: (y as f32 / y_scale + 0.5) as i32,
+        });
     }
 
     /// Key_SetCatcher: the UI traps read the console's copy of
@@ -4027,6 +4095,40 @@ impl<G: Gpu> EngineComposition<G> {
                 text: alloc::format!("renderer reopen failed: {}", fault.message),
             }),
         }
+        if self.ui_menu_active {
+            self.restart_ui(requests);
+        }
+    }
+
+    /// CL_FlushMemory's UI half: the guest holds shader and
+    /// sound handles of the renderer just replaced, so it
+    /// starts again. No menu is left open in a session; the
+    /// main one opens out of it.
+    fn restart_ui(&mut self, requests: &mut Vec<HostRequest>) {
+        let catcher = self.client_host.core.input.catcher;
+        let now_ms = self.client_host.services.host.clock_ms;
+        self.set_catcher(catcher & !KEYCATCH_UI, now_ms as u32, requests);
+        let in_game = self.server_running || self.loopback_connected || self.demo_feed.is_some();
+        let restarted = self.call_ui(UiCall::Shutdown).and_then(|_| {
+            self.client_host.unload_ui();
+            self.load_ui()?;
+            self.call_ui(UiCall::Init {
+                in_game_load: in_game,
+            })?;
+            if in_game {
+                return Ok(0);
+            }
+            // UIMENU_MAIN is 1 in ui_public.h.
+            self.call_ui(UiCall::SetActiveMenu { menu: 1 })
+        });
+        if let Err(fault) = restarted {
+            self.ui_menu_active = false;
+            self.ui_menu_failed = true;
+            Self::log_req(
+                requests,
+                alloc::format!("raw page: UI restart failed: {fault:?}"),
+            );
+        }
     }
 
     fn settle_flip_page(&mut self, requests: &mut Vec<HostRequest>) {
@@ -4304,6 +4406,7 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                     self.client_host.core.mouse_event(*dx, *dy);
                 }
+                HostEvent::PointerAt { x, y, .. } => self.point_menu_at(*x, *y),
                 HostEvent::MouseButton {
                     button,
                     down,

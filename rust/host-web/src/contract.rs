@@ -370,6 +370,14 @@ pub enum HostEvent {
         dy: i32,
         time_ms: u32,
     },
+    /// Where an unlocked pointer is, in canvas pixels. It follows
+    /// the `MouseMotion` of the same move: relative motion alone
+    /// lets a menu cursor drift from a pointer it cannot see.
+    PointerAt {
+        x: i32,
+        y: i32,
+        time_ms: u32,
+    },
     MouseButton {
         button: u8,
         down: bool,
