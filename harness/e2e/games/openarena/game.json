@@ -77,9 +77,28 @@
     "boot_log": "main menu active",
     "death_line": "^UnnamedPlayer\\^7 (?!entered)",
     "absent_images": ["gfx/2d/sunflare"],
+    "unshipped": [
+      "[DE]:\\\\.*",
+      "gfx/2d/crosshair\\d+",
+      "gfx/2d/sunflare",
+      "flareShader",
+      "grismlambert2SG",
+      "models/players/ayumi/Material\\.003",
+      "models/players/grismlambert2SG",
+      "models/weaphits/kamikred",
+      "nothing",
+      "playeroverlays/playerSuit1_Neutral",
+      "poopypants",
+      "projectionShadow",
+      "rocketFlare_001",
+      "sun",
+      "teleporterEffect",
+      "ui/assets/statusbar/selectedhealth\\.tga"
+    ],
     "points": {
       "rest": [20, 20],
       "single_player": [320, 148],
+      "skirmish": [405, 448],
       "setup": [320, 216],
       "fight": [576, 448],
       "skill_2": [320, 185],
@@ -188,23 +207,23 @@
         },
         {
           "name": "single-player",
-          "tolerance": 0.05,
+          "tolerance": 0.02,
           "keys": ["Enter"],
           "regions": [["player head and name", [0.3, 0.64, 0.7, 0.85], 0.02]]
         },
         {
           "name": "setup",
-          "tolerance": 0.05,
+          "tolerance": 0.02,
           "keys": ["ArrowDown", "ArrowDown", "Enter"]
         },
         {
           "name": "game-options",
-          "tolerance": 0.05,
+          "tolerance": 0.02,
           "keys": [
             "ArrowDown", "ArrowDown", "Enter", "ArrowDown",
             "ArrowDown", "ArrowDown", "Enter"
           ],
-          "regions": [["dynamic lights row", [0.25, 0.505, 0.68, 0.535], 0.03]]
+          "regions": [["dynamic lights row", [0.25, 0.505, 0.68, 0.535], 0.015]]
         }
       ]
     },

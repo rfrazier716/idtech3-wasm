@@ -70,7 +70,8 @@ behaviour (or compare with a take that lacks it) and run it once.
 
 ## Goldens
 
-Both builds get the same console script and keys. `tolerance` is
+Both builds get the same console script and keys, and both pictures
+are compared after the same JPEG encoding. `tolerance` is
 the fraction of pixels that may differ; `regions` hold small parts
 to a limit of their own; `masked` boxes are left out. A failed view
 leaves the golden, actual and difference pictures.

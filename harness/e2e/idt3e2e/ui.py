@@ -47,25 +47,17 @@ class Ui:
         return self._hud
 
     def point(self, player, at):
-        """Point with real mouse motion. The menu cursor is grabbed
-        and moves by deltas, and Firefox makes poor deltas of
-        synthetic moves under the lock, so: release the lock (what
-        a player's Esc does), push the cursor into its top-left
-        clamp, then move by the target's offset."""
+        """Point with real mouse motion. Firefox makes poor deltas
+        of synthetic moves under the lock, so release it (what a
+        player's Esc does); an unlocked menu cursor follows the
+        pointer."""
         page = player.page
         if page.evaluate("() => !!document.pointerLockElement"):
             page.evaluate("() => document.exitPointerLock()")
             player.wait(4)
         b = player.box()
-        page.mouse.move(b["x"] + b["width"] - 1, b["y"] + b["height"] - 1)
-        player.wait(1)
-        page.mouse.move(b["x"], b["y"], steps=4)
-        player.wait(1)
-        # OpenArena clamps at x = -(the side bar in canvas pixels).
-        w, h = page.evaluate("() => [document.getElementById('game').width,"
-                             " document.getElementById('game').height]")
-        bar = max(0.0, 0.5 * (w - h * self.size[0] / self.size[1]))
-        page.mouse.move(b["x"] + at[0] + bar, b["y"] + at[1], steps=4)
+        x, y = self.to_canvas(*at, b["width"], b["height"])
+        page.mouse.move(b["x"] + x, b["y"] + y, steps=4)
         player.wait(2)
 
     def click(self, player, name: str, frames: int = 120,

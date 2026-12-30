@@ -71,10 +71,13 @@ class BrowserPage:
         self.wait(frames)
 
     def click_canvas(self, frames: int = 60):
+        """Take the mouse with a click high on the canvas, where a
+        menu has its title and nothing to press: the cursor is
+        under an unlocked pointer."""
         b = self.box()
         mark = len(self.logs)
         self.page.mouse.move(b["x"] + b["width"] / 2,
-                             b["y"] + b["height"] / 2)
+                             b["y"] + b["height"] * 0.08)
         self.click_button(frames)
         self.reclaim_lock(mark, frames)
 

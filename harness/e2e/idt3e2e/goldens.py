@@ -4,6 +4,7 @@ waits and keys, so a difference is the renderer's."""
 
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 from pathlib import Path
@@ -105,15 +106,21 @@ def path_of(game, goldens, view) -> Path:
     return game.paths["goldens"] / f"{goldens.name}-{view.name}.jpg"
 
 
+def _stored(shot: bytes) -> bytes:
+    """A shot as a golden file holds it. The engine's JPEGs stay
+    as they are; a browser's PNG is encoded."""
+    if shot.startswith(b"\xff\xd8"):
+        return shot
+    out = io.BytesIO()
+    pictures.load(shot).save(out, "JPEG", quality=85)
+    return out.getvalue()
+
+
 def _store(game, goldens, shots):
     game.paths["goldens"].mkdir(parents=True, exist_ok=True)
     for view in goldens.views:
         out = path_of(game, goldens, view)
-        shot = shots[view.name]
-        if shot.startswith(b"\xff\xd8"):
-            out.write_bytes(shot)  # the engine's JPEG, encoded once
-        else:
-            pictures.load(shot).save(out, "JPEG", quality=85)
+        out.write_bytes(_stored(shots[view.name]))
         print(f"  wrote {out} ({out.stat().st_size} bytes)")
 
 
@@ -142,7 +149,9 @@ def verify(game, goldens, args, out: Path) -> list[dict]:
             print(f"  {view.name}: FAIL no golden or no capture")
             continue
         want = pictures.load(golden.read_bytes())
-        got = pictures.load(shots[view.name])
+        # Encoded as the golden was, or the codec's noise counts
+        # as a difference.
+        got = pictures.load(_stored(shots[view.name]))
         for box in view.masked:
             for image in (want, got):
                 w, h = image.size
