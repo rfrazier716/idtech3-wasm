@@ -36,6 +36,7 @@ bash tools/install-rust.sh
 
 python3 -m venv .venv
 .venv/bin/pip install -q playwright pillow
+.venv/bin/pip install -q -e harness/e2e
 # Firefox for the harness (Mesa llvmpipe WebGL; Chromium SwiftShader
 # segfaults on this engine, see harness/README.md). Needs xvfb +
 # mesa llvmpipe on the system: apt install xvfb libgl1-mesa-dri

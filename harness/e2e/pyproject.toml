@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "idt3-e2e"
+version = "0.1.0"
+description = "End-to-end tests for games on the idtech3-wasm engine"
+readme = "idt3e2e/README.md"
+requires-python = ">=3.10"
+dependencies = ["playwright>=1.40", "pillow>=10"]
+
+[project.scripts]
+idt3-e2e = "idt3e2e.cli:main"
+
+[tool.setuptools]
+packages = ["idt3e2e"]

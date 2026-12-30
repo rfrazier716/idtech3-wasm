@@ -62,6 +62,21 @@ class SanityTest(unittest.TestCase):
         self.assertIn("bad.py", out)
         self.assertIn("FAILED", out)
 
+    def test_only_small_golden_jpegs_are_allowed_beside_docs_images(self):
+        goldens = self.root / "harness/e2e/games/g/goldens"
+        goldens.mkdir(parents=True)
+        (goldens / "ok.jpg").write_bytes(b"x")
+        n, _, _ = self.run_sanity(only={"forbidden-paths"})
+        self.assertEqual(n, 0)
+        (goldens / "big.jpg").write_bytes(b"x" * 262_145)
+        (goldens / "wrong.png").write_bytes(b"x")
+        (goldens.parent / "beside.jpg").write_bytes(b"x")
+        (goldens / "deeper").mkdir()
+        (goldens / "deeper/nested.jpg").write_bytes(b"x")
+        n, _, out = self.run_sanity(only={"forbidden-paths"})
+        self.assertEqual(n, 4, out)
+        self.assertNotIn("ok.jpg", out)
+
     def test_baseline_mode_sees_committed_diff_only(self):
         base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root,
                               capture_output=True, text=True).stdout.strip()

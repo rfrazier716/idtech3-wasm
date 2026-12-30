@@ -1647,3 +1647,63 @@ test("a panic logs its message and location, even out of memory", async () => {
   assert.equal(lines.length, 1);
   assert.match(lines[0], /^host-web: panicked at \S+:\d+:\d+:\nmemory allocation of \d+ bytes failed$/);
 });
+
+test("texture uploads read only the pixels their format holds", () => {
+  const memory = new WebAssembly.Memory({ initial: 1 });
+  const end = memory.buffer.byteLength;
+  const sent = [];
+  const gl = createGlImportModule({
+    memory,
+    gl: {
+      pixelStorei() {},
+      texImage2D: (...args) => sent.push(args.at(-1).length),
+      texSubImage2D: (...args) => sent.push(args.at(-1).length),
+    },
+  });
+  const [RGB, RGBA, BYTE, UNPACK_ALIGNMENT] = [0x1907, 0x1908, 0x1401, 0x0cf5];
+  // An RGB image in the last bytes of memory: three per pixel.
+  gl.glPixelStorei(UNPACK_ALIGNMENT, 1);
+  gl.glTexImage2D(0, 0, RGB, 4, 2, 0, RGB, BYTE, end - 24);
+  gl.glTexSubImage2D(0, 0, 0, 0, 4, 2, RGB, BYTE, end - 24);
+  gl.glTexImage2D(0, 0, RGBA, 4, 2, 0, RGBA, BYTE, end - 32);
+  // Rows of six bytes pad to eight under the default alignment,
+  // except the last.
+  gl.glPixelStorei(UNPACK_ALIGNMENT, 4);
+  gl.glTexImage2D(0, 0, RGB, 2, 2, 0, RGB, BYTE, end - 14);
+  assert.deepEqual(sent, [24, 24, 32, 14]);
+});
+
+test("appends to one file issued together keep their order", async () => {
+  // OPFS as the browser has it: a writable works on a copy of
+  // the file and swaps it in on close, so overlapping appends
+  // lose each other's bytes.
+  const files = new Map();
+  const handle = (name) => ({
+    async getFile() {
+      const bytes = files.get(name) ?? new Uint8Array();
+      return { size: bytes.length, arrayBuffer: async () => bytes.slice().buffer };
+    },
+    async createWritable({ keepExistingData }) {
+      let data = [...(keepExistingData ? files.get(name) ?? [] : [])];
+      let at = 0;
+      return {
+        async seek(to) { at = to; },
+        async write(bytes) { data.splice(at, bytes.length, ...bytes); },
+        async close() { files.set(name, Uint8Array.from(data)); },
+      };
+    },
+  });
+  const dir = {
+    getDirectoryHandle: async () => dir,
+    getFileHandle: async (name) => handle(name),
+  };
+  const host = createOpfsStorageHost({
+    navigator: { storage: { getDirectory: async () => dir } },
+  });
+  const append = (id, text) => host.execute({
+    id, kind: "Append", class: "UserState", durability: "BestEffort",
+    path: "demos/a.dm_71", bytes: new TextEncoder().encode(text),
+  });
+  await Promise.all([append(1, "one "), append(2, "two "), append(3, "three")]);
+  assert.equal(new TextDecoder().decode(files.get("a.dm_71")), "one two three");
+});

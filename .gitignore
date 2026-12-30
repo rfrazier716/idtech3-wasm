@@ -10,6 +10,7 @@ harness/out/
 .venv
 .cache/
 __pycache__/
+*.egg-info/
 
 loop/loop.db
 loop/loop.db-*
