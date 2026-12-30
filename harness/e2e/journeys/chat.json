@@ -1,0 +1,48 @@
+{
+  "description": "A chat line is typed, sent and shown once.",
+  "tier": "shipped",
+  "absent_from_packs": [
+    "gfx/2d/sunflare"
+  ],
+  "steps": [
+    {
+      "use": "start-game"
+    },
+    {
+      "do": "phase",
+      "name": "chat"
+    },
+    {
+      "do": "key",
+      "key": "t",
+      "frames": 10
+    },
+    {
+      "do": "type",
+      "text": "journeychat",
+      "frames": 30
+    },
+    {
+      "do": "screenshot",
+      "name": "typing"
+    },
+    {
+      "do": "key",
+      "key": "Enter",
+      "frames": 90
+    },
+    {
+      "do": "wait_log",
+      "text": "journeychat",
+      "timeout_s": 30
+    },
+    {
+      "check": "log_once",
+      "text": "say \"journeychat\""
+    },
+    {
+      "do": "screenshot",
+      "name": "sent"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "description": "Menu clicks alone start a match with a status bar.",
+  "tier": "shipped",
+  "absent_from_packs": [
+    "gfx/2d/sunflare"
+  ],
+  "steps": [
+    {
+      "use": "start-game"
+    },
+    {
+      "check": "hud",
+      "field": "health",
+      "min": 100,
+      "max": 125
+    },
+    {
+      "check": "hud",
+      "field": "ammo",
+      "min": 100,
+      "max": 100
+    },
+    {
+      "check": "no_lag_graph"
+    }
+  ]
+}

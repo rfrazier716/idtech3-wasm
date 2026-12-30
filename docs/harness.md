@@ -225,6 +225,9 @@ sessions with real browser input. The product page has none of it.
 
 ## End-to-end scenarios
 
+The older `harness/e2e/journey.py` runner stays beside this one
+until its core journeys are ported; `AGENTS.md` covers both.
+
 `idt3-e2e` (`harness/e2e/`) drives real browser input only. Gameplay
 scenarios run on the debug build under manual stepping and are
 judged by a demo recorded around them; golden pictures are compared

@@ -210,6 +210,54 @@ python3 harness/e2e/maps/build_maps.py t_duel t_gallery --aas
 - A new player-visible bug gets a scenario check that fails first,
   before the fix. A failing check is never loosened to get green.
 
+### Core journeys (the older runner)
+
+`harness/e2e/journey.py` is still here for what `idt3-e2e` does not
+cover on the shipped build yet: move, fire, die and respawn, pause
+and scoreboard. Run it with both.
+
+| Tier | Build | Command | What it checks |
+|---|---|---|---|
+| shipped | `dist/` (product, `./tools/build.sh`) | `.venv/bin/python harness/e2e/journey.py` | real time, full pack set, fresh profile; only what a browser sees: canvas pixels (not blank, not mostly white, changed after a click), the console (no missing images that are in the packs), page errors, pointer lock, the canvas cursor style, game speed against real time (the angle a held turn key moves the picture) |
+| repeatable | `dist-debug/` (`./tools/build.sh --debug`) | `.venv/bin/python harness/e2e/journey.py --tier repeatable` | the same journey on fixed frames under manual stepping, plus probe assertions: the UI cursor as drawn, menu, session state, map, heap ceiling |
+
+- Both tiers run the viewport matrix 800x600@1, 1600x900@1 and
+  1280x720@2. Use `--viewport 800x600@1` (repeatable) for a quick
+  run. The full set takes minutes per viewport.
+- Each check prints `[phase] check: pass|FAIL detail`. The run ends
+  with a summary listing the failing phases (boot, grab, navigate,
+  load). Exit 0 means every check passed.
+- Artifacts are in `harness/out/e2e/<tier>-<viewport>/`:
+  screenshots per step, `console.log`, `results.json`. Look at the
+  screenshots before trusting any explanation of a failure.
+- Journeys are data: `harness/e2e/scenarios/<tier>-journey.json`.
+  Steps are `{"do": ...}` (boot, hover, click_canvas, ui_point,
+  ui_click, key, wait_frames, wait_log, screenshot, and in the
+  repeatable tier only, exec and wait_probe). Checks are
+  `{"check": ...}` (screen, screen_changed, console_clean,
+  cursor_hidden, pointer_locked, turn_speed, and in the repeatable tier only,
+  probe, cursor_at, heap).
+- Menu points are q3_ui 640x480 coordinates, taken from
+  `engine/code/q3_ui/*.c`. `ui_point` homes the grabbed UI cursor
+  into its top-left clamp and then moves by the offset. In the
+  repeatable tier, check the aim with `cursor_at` before trusting
+  a click.
+- Core journeys are one file per player task in
+  `harness/e2e/journeys/` (opening steps shared from `parts/`), each
+  on a fresh profile against the shipped build: `journey.py
+  --journeys` runs all, `--journey NAME` one, `--video` records each.
+  They are the blackbox contract a port of the game code must keep:
+  real input only, and verdicts from canvas pixels (status bar
+  numbers are read by `harness/e2e/hud.py`), the console and page
+  errors. No probe, no engine or guest internals. They assume
+  OpenArena's content.
+- A new player-visible bug gets a journey step that fails first,
+  before the fix. A failing check is never loosened to get green.
+- Custom drivers: `harness/smoke.py`
+  `run_engine(args, cmds, dist, drive=fn)` hands `fn` a `ManualPage`
+  (`step`, `step_until`, `press`, `mouse_to`, `exec`, `probe`).
+  Manual stepping and the probe are documented in `docs/harness.md`.
+
 ## How determinism is pinned
 
 `timedemo 1` + `fixedtime 50` (frame stepping, virtualized clock),

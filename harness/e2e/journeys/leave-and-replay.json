@@ -1,0 +1,65 @@
+{
+  "description": "Leave Arena returns to the main menu, and a second match starts from it.",
+  "tier": "shipped",
+  "absent_from_packs": [
+    "gfx/2d/sunflare"
+  ],
+  "steps": [
+    {
+      "use": "start-game"
+    },
+    {
+      "do": "phase",
+      "name": "leave"
+    },
+    {
+      "do": "key",
+      "key": "Escape",
+      "frames": 60
+    },
+    {
+      "do": "ui_click",
+      "at": [
+        320,
+        351
+      ],
+      "frames": 150
+    },
+    {
+      "do": "wait_log",
+      "text": "Server Shutdown",
+      "timeout_s": 60
+    },
+    {
+      "check": "screen_matches",
+      "name": "left",
+      "to": "boot-menu",
+      "max_changed": 0.15,
+      "region": [
+        [
+          130,
+          0
+        ],
+        [
+          510,
+          330
+        ]
+      ]
+    },
+    {
+      "use": "fight"
+    },
+    {
+      "check": "hud",
+      "field": "health",
+      "min": 100,
+      "max": 125
+    },
+    {
+      "check": "hud",
+      "field": "ammo",
+      "min": 100,
+      "max": 100
+    }
+  ]
+}
