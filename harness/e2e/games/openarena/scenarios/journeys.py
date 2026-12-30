@@ -61,7 +61,7 @@ def start_match(run):
     status_bar(run, player, match)
     seen = ui.respawn_if_dead(player, 0)
     before = player.screenshot("before-walk")
-    player.hold("s", 60)
+    player.hold("w", 60)  # spawns face into the room
     moved = pictures.changed(before, player.screenshot("after-walk"))
     run.check("walking moves the view", moved >= 0.1, f"changed {moved:.3f}")
     ui.respawn_if_dead(player, seen)
