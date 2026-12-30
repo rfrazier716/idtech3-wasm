@@ -171,54 +171,43 @@ guard, fetch, pack, menu/map/timedemo smoke, seeded playback
 
 ## End-to-end tests
 
-`harness/e2e/journey.py` plays a player's journey in a real browser
-(Firefox under xvfb) using only real Playwright mouse and keyboard
-events. Run it after any change a player could see or feel: input,
-menus, rendering, loading, memory, the shell or the page. Unit tests,
-corpus sessions and checks do not cover this: they all set the game
-up through test hooks and skip the player's path.
+`harness/e2e/run.py` plays scenarios in a real browser (Firefox
+under xvfb) with real Playwright mouse and keyboard events. Run it
+after any change a player could see or feel: input, menus,
+rendering, loading, memory, the shell or the page. Unit tests,
+corpus sessions and checks do not cover this: they set the game up
+through test hooks and skip the player's path.
 
-| Tier | Build | Command | What it checks |
+```sh
+./tools/build.sh && ./tools/build.sh --debug
+python3 harness/e2e/maps/build_maps.py t_move t_items t_arsenal t_hazard
+python3 harness/e2e/maps/build_maps.py t_duel t_gallery --aas
+.venv/bin/python harness/e2e/run.py openarena            # everything
+.venv/bin/python harness/e2e/run.py openarena jump boot  # by name
+```
+
+| Tier | Build | Scenarios | Verdict from |
 |---|---|---|---|
-| shipped | `dist/` (product, `./tools/build.sh`) | `.venv/bin/python harness/e2e/journey.py` | real time, full pack set, fresh profile; only what a browser sees: canvas pixels (not blank, not mostly white, changed after a click), the console (no missing images that are in the packs), page errors, pointer lock, the canvas cursor style, game speed against real time (the angle a held turn key moves the picture) |
-| repeatable | `dist-debug/` (`./tools/build.sh --debug`) | `.venv/bin/python harness/e2e/journey.py --tier repeatable` | the same journey on fixed frames under manual stepping, plus probe assertions: the UI cursor as drawn, menu, session state, map, heap ceiling |
+| mechanics | `dist-debug/`, fixed frames, test maps | jump, move, health, quad, pickup, fire, death, frag, match-end, pause | a demo recorded around the play |
+| graphics | gallery: `dist-debug/`; menus: `dist/` | gallery, menus, in-game-menu | golden screenshots from the C reference build |
+| journeys | `dist/`, real time, fresh profile | boot, start-match, leave-and-replay, preferences, game-speed, chat | canvas pixels, console, page errors, pointer lock |
 
-- Both tiers run the viewport matrix 800x600@1, 1600x900@1 and
-  1280x720@2. Use `--viewport 800x600@1` (repeatable) for a quick
-  run. The full set takes minutes per viewport.
-- Each check prints `[phase] check: pass|FAIL detail`. The run ends
-  with a summary listing the failing phases (boot, grab, navigate,
-  load). Exit 0 means every check passed.
-- Artifacts are in `harness/out/e2e/<tier>-<viewport>/`:
-  screenshots per step, `console.log`, `results.json`. Look at the
-  screenshots before trusting any explanation of a failure.
-- Journeys are data: `harness/e2e/scenarios/<tier>-journey.json`.
-  Steps are `{"do": ...}` (boot, hover, click_canvas, ui_point,
-  ui_click, key, wait_frames, wait_log, screenshot, and in the
-  repeatable tier only, exec and wait_probe). Checks are
-  `{"check": ...}` (screen, screen_changed, console_clean,
-  cursor_hidden, pointer_locked, turn_speed, and in the repeatable tier only,
-  probe, cursor_at, heap).
-- Menu points are q3_ui 640x480 coordinates, taken from
-  `engine/code/q3_ui/*.c`. `ui_point` homes the grabbed UI cursor
-  into its top-left clamp and then moves by the offset. In the
-  repeatable tier, check the aim with `cursor_at` before trusting
-  a click.
-- Core journeys are one file per player task in
-  `harness/e2e/journeys/` (opening steps shared from `parts/`), each
-  on a fresh profile against the shipped build: `journey.py
-  --journeys` runs all, `--journey NAME` one, `--video` records each.
-  They are the blackbox contract a port of the game code must keep:
-  real input only, and verdicts from canvas pixels (status bar
-  numbers are read by `harness/e2e/hud.py`), the console and page
-  errors. No probe, no engine or guest internals. They assume
-  OpenArena's content.
-- A new player-visible bug gets a journey step that fails first,
+- `harness/e2e/framework/` knows the engine only; everything that
+  knows a game is a plugin in `harness/e2e/games/<game>/`. See
+  `harness/e2e/framework/README.md` to write a scenario.
+- Test maps and their bake tools: `harness/e2e/maps/README.md`.
+- Artifacts are in `harness/out/e2e-framework/<game>-<name>/`:
+  screenshots, demos, `console.log`, `results.json`, and for a
+  failed golden the expected, actual and difference pictures.
+  Look at the pictures before trusting any explanation.
+- The live probe steers a debug run (walk until there). It is never
+  a verdict.
+- Goldens are committed under `games/<game>/goldens/`. Re-record
+  only when the reference or a map changes:
+  `run.py openarena --record-goldens` (needs the reference build,
+  `loop/reference.json`).
+- A new player-visible bug gets a scenario check that fails first,
   before the fix. A failing check is never loosened to get green.
-- Custom drivers: `harness/smoke.py`
-  `run_engine(args, cmds, dist, drive=fn)` hands `fn` a `ManualPage`
-  (`step`, `step_until`, `press`, `mouse_to`, `exec`, `probe`).
-  Manual stepping and the probe are documented in `docs/harness.md`.
 
 ## How determinism is pinned
 
@@ -294,9 +283,11 @@ Rust subsystems with the scaffolding gone in the same diff.
 
 - No game data in the repo: no pk3s/zips/bundles/large files.
   Assets and demo files are fetched/sourced externally into
-  gitignored `dist/` / `harness/out/`, never committed. Sole
-  exception: documentation screenshots `docs/images/*.jpg|png`
-  ≤256KB. Guard: `tools/check-no-assets.sh` (pre-commit + CI).
+  gitignored `dist/` / `harness/out/`, never committed. The two
+  exceptions, each ≤256KB a file: documentation screenshots
+  `docs/images/*.jpg|png`, and end-to-end golden screenshots
+  `harness/e2e/games/*/goldens/*.jpg`. Guard:
+  `tools/check-no-assets.sh` (pre-commit + CI).
 - Harness uses the minimal pack (~28MB) by default, not the full
   OpenArena set. Gameplay asset loading: OPFS cache + fetch-on-demand,
   not preload.
