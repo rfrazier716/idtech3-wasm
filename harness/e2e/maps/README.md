@@ -104,13 +104,19 @@ the bot on the pedestal in idle animation through the real
 player-model rendering path. Bake t_gallery with `--aas`;
 botlib needs the `.aas` in the pk3.
 
-t_gallery is five sealed chambers (full divider walls, no
-openings) so light and vis cannot bleed between exhibits.
-Tour is hold-forward: spawn faces chamber 1's exhibit from its
-viewpoint; walking forward, the floor drops into a trim-edged
-pit holding a `trigger_teleport`, and the player falls into the
-next chamber, landing at its viewpoint facing its exhibit.
-Chamber 5 falls back to chamber 1. The sky chamber's surface is
+t_gallery is five chambers stacked like a staircase (each
+offset y +96, floor z -384 from the one above), sealed except
+the fall shaft between neighbors, so light bleed is limited
+to what passes the shaft. Tour is hold-forward and falls
+through, no teleporters between chambers: spawn faces
+chamber 1's exhibit from its viewpoint; walking forward, the
+floor drops into a trim-edged pit whose north curb stops the
+player's walking momentum, and the player falls straight down
+the shaft into the next chamber, landing at its viewpoint
+facing its exhibit. Release forward after a fall to stop at
+the viewpoint; hold it to keep touring. Chamber 5's pit
+holds the one teleporter, back to the rear of chamber 1,
+where the exit spit plus friction stops at its viewpoint. The sky chamber's surface is
 stock OpenArena `textures/skies/industrysky`
 (`scripts/oasky.shader`, scrolling clouds); the bake stages a
 vendored copy of that one definition in
