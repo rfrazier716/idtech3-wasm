@@ -5085,19 +5085,21 @@ mod tests {
     fn closing_a_file_keeps_appends_still_pending() {
         let mut engine = Box::new(EngineComposition::new(StubGpu::default));
         let path = b"demos/a.dm_71".to_vec();
-        let mut effects = Effects::default();
-        effects.effects = alloc::vec![
-            Effect::FileCreate { path: path.clone() },
-            Effect::FileAppend {
-                path: path.clone(),
-                bytes: b"head".to_vec()
-            },
-            Effect::FileAppend {
-                path: path.clone(),
-                bytes: b"tail".to_vec()
-            },
-            Effect::FileClose { path },
-        ];
+        let effects = Effects {
+            effects: alloc::vec![
+                Effect::FileCreate { path: path.clone() },
+                Effect::FileAppend {
+                    path: path.clone(),
+                    bytes: b"head".to_vec()
+                },
+                Effect::FileAppend {
+                    path: path.clone(),
+                    bytes: b"tail".to_vec()
+                },
+                Effect::FileClose { path },
+            ],
+            ..Effects::default()
+        };
         let mut requests = Vec::new();
         engine.settle_effects(effects, &mut requests);
         let Some(HostRequest::Storage(last)) = requests.last() else {
