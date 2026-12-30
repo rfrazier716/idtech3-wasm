@@ -145,6 +145,32 @@ tier = "legacy"
 deps = ["abi", "contracts", "engine", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "cbot", "script"]
 std = true
 
+# Native proof game (S4, #203): push-cube server and client in
+# the game tier, separate crates so the server side cannot name
+# the client side (game-sides rule). Each depends on contracts
+# only; the wire layout is the only thing the sides share.
+[crate.pushcube-server]
+path = "rust/pushcube-server"
+tier = "game"
+game = "push-cube"
+side = "server"
+deps = ["contracts"]
+
+[crate.pushcube-client]
+path = "rust/pushcube-client"
+tier = "game"
+game = "push-cube"
+side = "client"
+deps = ["contracts"]
+
+# Push-cube composition (S4, #203): app tier, wiring only. It
+# registers the native constructors with engine::Composition.
+# Nothing depends on it yet; the fill wires a host to it.
+[crate.pushcube-app]
+path = "rust/pushcube-app"
+tier = "app"
+deps = ["engine", "pushcube-client", "pushcube-server"]
+
 [crate.host-web]
 path = "rust/host-web"
 tier = "app"

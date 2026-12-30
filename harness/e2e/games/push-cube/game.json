@@ -1,0 +1,11 @@
+{
+  "name": "push-cube",
+  "paths": {
+    "engine": "../../../..",
+    "out": "../../../out/e2e-framework"
+  },
+  "base_dir": "pushcube",
+  "packs": ["pak0.pk3"],
+  "startup": [],
+  "keys": {"forward": "w", "back": "s", "left": "a", "right": "d"}
+}

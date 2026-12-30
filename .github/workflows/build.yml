@@ -144,19 +144,72 @@ jobs:
       - name: Install pinned Rust (rust/rust-toolchain.toml)
         working-directory: rust
         run: rustup toolchain install
-      # The game tier has no crate yet, so removing it leaves the
-      # tree as it is. Removal of a real game crate is not written:
-      # the step fails rather than build a tree that still has one.
+      # Removal (landed with the first game-tier crate, S4 #203):
+      # delete every game-tier crate and any crate that names one
+      # (the app composition), drop their workspace members and
+      # guardrail entries, and refresh the lockfile. What remains
+      # must build the product and pass the journeys below.
       - name: Remove the game tier
         run: |
           python3 - <<'EOF'
-          import sys, tomllib
+          import pathlib, re, shutil, subprocess, sys, tomllib
+
+          root = pathlib.Path(".")
           crates = tomllib.load(open("rust/guardrails.toml", "rb"))["crate"]
-          game = sorted(n for n, c in crates.items() if c.get("tier") == "game")
-          if game:
-              sys.exit("game-tier crates exist but leg (a) cannot remove "
-                       "them yet: " + ", ".join(game))
-          print("game tier is empty; nothing to remove")
+          remove = {n for n, c in crates.items() if c.get("tier") == "game"}
+          # A crate that names a removed crate goes too: the app
+          # composition registers the game, so it cannot stay. If that
+          # ever reaches a host crate, the product build below fails
+          # honestly instead of shipping a tree that still has a game.
+          changed = True
+          while changed:
+              changed = False
+              for name, crate in crates.items():
+                  if name not in remove and remove & set(crate.get("deps", [])):
+                      remove.add(name)
+                      changed = True
+          if not remove:
+              print("game tier is empty; nothing to remove")
+              sys.exit(0)
+          for name in sorted(remove):
+              shutil.rmtree(root / crates[name]["path"])
+          # Workspace members under rust/ named by their directory.
+          cargo_toml = root / "rust/Cargo.toml"
+          text = cargo_toml.read_text()
+          members = tomllib.loads(text)["workspace"]["members"]
+          for name in sorted(remove):
+              path = crates[name]["path"]
+              if path.startswith("rust/") and path[len("rust/"):] in members:
+                  member = path[len("rust/"):]
+                  text = text.replace(f'"{member}", ', "").replace(f', "{member}"', "")
+          cargo_toml.write_text(text)
+          left = set(tomllib.loads(cargo_toml.read_text())["workspace"]["members"])
+          assert not {crates[n]["path"][len("rust/"):] for n in remove
+                      if crates[n]["path"].startswith("rust/")} & left
+          # Guardrail entries for removed crates, and deps naming them.
+          guardrails = root / "rust/guardrails.toml"
+          sections = re.split(r"(?m)(?=^\[)", guardrails.read_text())
+          kept = []
+          for section in sections:
+              match = re.match(r"\[crate\.([^\]]+)\]", section)
+              if match and match.group(1) in remove:
+                  continue
+              kept.append(section)
+          text = "".join(kept)
+          for name in sorted(remove):
+              text = (text.replace(f'"{name}", ', "")
+                          .replace(f', "{name}"', "")
+                          .replace(f'["{name}"]', "[]"))
+          guardrails.write_text(text)
+          remaining = tomllib.load(open(guardrails, "rb"))["crate"]
+          assert not remove & set(remaining)
+          for name, crate in remaining.items():
+              assert not remove & set(crate.get("deps", [])), name
+          # Refresh Cargo.lock for the smaller workspace; the build is not
+          # --locked, but a stale lock would fail the next guardrail run.
+          subprocess.run(["cargo", "metadata", "--format-version", "1"],
+                         cwd=root / "rust", check=True, capture_output=True)
+          print("removed game tier:", ", ".join(sorted(remove)))
           EOF
       - name: Build product (core plus legacy)
         run: ./tools/build.sh

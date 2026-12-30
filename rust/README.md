@@ -56,6 +56,9 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | `runtime` | Console, frame order, trap routing, and the QVM adapters (`qagame`) with their legacy capability set |
 | `host-web` | Browser host adapters: datagram callback transport and embedding surface |
 | `host-native` | Native host adapters: standalone UDP transport and headless running |
+| `pushcube-server` | Push-cube native proof game, server side (game tier): authoritative cube and movement, contracts only |
+| `pushcube-client` | Push-cube native proof game, client side (game tier): application-lifetime shell and session, contracts only |
+| `pushcube-app` | Push-cube composition (app tier): registers the native constructors, names `fs_game` and packs; no host consumes it yet |
 
 A crate is created
 **with its first slice, not before**.
@@ -73,8 +76,8 @@ have.
 | core | Engine mechanism, typed hosts, capability implementations, composition | contracts, core | `engine`, `formats`, `vfs`, `collision`, `netcode`, `audio`, `render`, `script`, `bots`, `cbot`, `server`, `client` |
 | legacy | The QVM: interpreter, trap routing, QVM guest crates | contracts, core, legacy | `qvm`, `runtime`, the `guest/` crates, the generated guest trap bindings |
 | sdk | Reserved: the name and rules exist, no crate may be in it | contracts, sdk | none |
-| game | Native games | contracts, sdk, crates of its own game | none |
-| app | Composition and embedding: the hosts, and the never-shipped runners and check shims | everything | `host-web`, `host-native`, `harness/` runners and shims, `guest-runner` |
+| game | Native games | contracts, sdk, crates of its own game | `pushcube-server`, `pushcube-client` |
+| app | Composition and embedding: the hosts, and the never-shipped runners and check shims | everything | `host-web`, `host-native`, `pushcube-app`, `harness/` runners and shims, `guest-runner` |
 
 `tools/check-rust-guardrails.py source` enforces each rule below, and
 `tools/tests` seeds a violation of each. An edge is any local Cargo
@@ -106,12 +109,14 @@ fails before a manifest uses it.
   interior-mutable state cell per guest (`guest/README.md`).
 
 **Deletability.** The `deletability-game-tier-removed` CI job removes
-every game-tier crate, builds the product from core plus legacy, and
-runs QVM OpenArena's `boot` and `start-match` journeys on it. While
-the game tier is empty, removing it leaves the tree unchanged, and the
-job fails if a game-tier crate exists, because removing one is not
-written yet. The first game-tier crate lands with its removal step in
-that job, in the same diff. No job builds the engine without legacy.
+every game-tier crate and any crate that names one (the app
+composition registers the game, so it goes too), drops their workspace
+members and guardrail entries, builds the product from core plus
+legacy, and runs QVM OpenArena's `boot` and `start-match` journeys on
+it. A game-tier crate lands with its removal covered by that step in
+the same diff; if removal ever reaches a host crate, the product build
+in that job fails rather than shipping a tree that still has a game.
+No job builds the engine without legacy.
 
 ## Dependency direction
 
@@ -124,6 +129,8 @@ bots, runtime -> script (depends on nothing)
 cbot -> nothing (runtime names cbot; no cbot -> collision edge)
 contracts -> abi
 engine -> contracts, server (runtime -> engine)
+pushcube-server, pushcube-client -> contracts (game tier; server cannot name client)
+pushcube-app -> engine, pushcube-server, pushcube-client (composition only; no host consumes it yet)
 ```
 
 - `abi` depends on nothing; `contracts` only on `abi`.

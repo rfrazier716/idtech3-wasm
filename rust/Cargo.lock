@@ -99,6 +99,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "idt3-pushcube-app"
+version = "0.0.0"
+dependencies = [
+ "idt3-engine",
+ "idt3-pushcube-client",
+ "idt3-pushcube-server",
+]
+
+[[package]]
+name = "idt3-pushcube-client"
+version = "0.0.0"
+dependencies = [
+ "idt3-contracts",
+]
+
+[[package]]
+name = "idt3-pushcube-server"
+version = "0.0.0"
+dependencies = [
+ "idt3-contracts",
+]
+
+[[package]]
 name = "idt3-qvm"
 version = "0.0.0"
 dependencies = [
