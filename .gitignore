@@ -3,6 +3,7 @@ dist/
 dist-host/
 dist-debug/
 dist-pushcube/
+dist-nogame/
 target/
 *.pk3
 *.data

@@ -5541,6 +5541,9 @@ mod tests {
         image
     }
 
+    // Needs a composed game with a menu leg; the no-game
+    // build fetches no packs and loads no menu (S5, #213).
+    #[cfg(any(feature = "push-cube", feature = "legacy-qvm"))]
     #[test]
     fn menu_waits_until_every_pack_fetch_settles() {
         use crate::contract::StorageError;
@@ -6399,5 +6402,54 @@ mod tests {
         engine.settle_commands_pass(0, &mut requests);
         assert!(engine.pending_commands.is_empty());
         assert_eq!(engine.settings.get("marker"), Some("1"));
+    }
+
+    /// S5 (#213): feature selection registers exactly the game
+    /// the build names: push-cube, legacy OpenArena, or none.
+    #[test]
+    fn game_selection_matches_features() {
+        let composition = game_composition();
+        let expect_game = cfg!(feature = "push-cube") || cfg!(feature = "legacy-qvm");
+        assert_eq!(composition.server.is_some(), expect_game);
+        assert_eq!(composition.client.is_some(), expect_game);
+        assert_eq!(NO_GAME, !expect_game);
+        if NO_GAME {
+            assert!(boot_packs().is_empty());
+        }
+    }
+
+    /// S5 (#213): the no-game build boots to the host console
+    /// fallback and logs the verdict once, fetching no packs.
+    #[cfg(all(not(feature = "push-cube"), not(feature = "legacy-qvm")))]
+    #[test]
+    fn no_game_build_boots_to_no_game_registered() {
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        let mut logs = Vec::new();
+        for _ in 0..4 {
+            let (_legs, requests) = engine.step(&FrameInput::default());
+            for request in &requests {
+                if let HostRequest::Log { text } = request {
+                    logs.push(text.clone());
+                }
+            }
+            assert!(
+                !requests.iter().any(|r| matches!(
+                    r,
+                    HostRequest::Storage(StorageRequest {
+                        kind: StorageKind::Fetch,
+                        ..
+                    })
+                )),
+                "no-game build fetches no packs: {requests:?}"
+            );
+        }
+        assert_eq!(
+            logs.iter()
+                .filter(|l| l.contains("no game registered"))
+                .count(),
+            1,
+            "{logs:?}"
+        );
+        assert!(!engine.ui_menu_active);
     }
 }

@@ -233,7 +233,6 @@ impl RetainedServices for FakeServices {
     }
 }
 
-
 fn make_host<T: Transport + 'static>(
     core: ClientCore,
     transport: T,

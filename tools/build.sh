@@ -5,6 +5,10 @@
 #   tools/build.sh             product build into dist/
 #   tools/build.sh --debug     debug build into dist-debug/
 #   tools/build.sh --push-cube native proof game into dist-pushcube/
+#                              (legacy QVM support off, S5 #213)
+#   tools/build.sh --no-game   no game registered into dist-nogame/
+#                              (legacy off, no native game; boots
+#                              to the host console fallback)
 #
 # The product build carries no test instrumentation: no harness
 # feature, and web/raw.html takes no URL parameters and exposes
@@ -24,7 +28,8 @@ case "${1:-}" in
     "") ;;
     --debug) mode=debug ;;
     --push-cube) mode=push-cube ;;
-    *) echo "usage: tools/build.sh [--debug|--push-cube]" >&2; exit 2 ;;
+    --no-game) mode=no-game ;;
+    *) echo "usage: tools/build.sh [--debug|--push-cube|--no-game]" >&2; exit 2 ;;
 esac
 
 if [ "$mode" = debug ]; then
@@ -36,7 +41,12 @@ elif [ "$mode" = push-cube ]; then
     out=dist-pushcube
     page=web/raw.html
     map=build/host_web-pushcube.map
-    IDT3_HARNESS=0 IDT3_PUSH_CUBE=1 ./tools/build-host-web.sh
+    IDT3_HARNESS=0 IDT3_PUSH_CUBE=1 IDT3_LEGACY_QVM=0 ./tools/build-host-web.sh
+elif [ "$mode" = no-game ]; then
+    out=dist-nogame
+    page=web/raw.html
+    map=build/host_web-nogame.map
+    IDT3_HARNESS=0 IDT3_LEGACY_QVM=0 ./tools/build-host-web.sh
 else
     out=dist
     page=web/raw.html

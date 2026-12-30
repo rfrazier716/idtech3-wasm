@@ -53,13 +53,13 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | `script` | Preprocessor script tokenizer behind the `PC_*` host traps; consumed by bots and runtime, depends on nothing |
 | `cbot` | Client-side bot test instrument: snapshot-only decisions, usercmd intent (default off; see `docs/architecture.md`, Cbot instrument) |
 | `engine` | Typed hosts and composition: drives games only through `contracts`, implements their capabilities over core; the composition root core has |
-| `runtime` | Console, frame order, trap routing, and the QVM adapters (`qagame`) with their legacy capability set |
+| `runtime` | Console, frame order, trap routing, and the QVM adapters (`qagame`) with their legacy capability set; the adapters, trap routing and interpreter sit behind the default-on `legacy-qvm` feature |
 | `host-web` | Browser host adapters: datagram callback transport and embedding surface |
 | `host-native` | Native host adapters: standalone UDP transport and headless running |
 | `pushcube-server` | Push-cube native proof game, server side (game tier): authoritative cube and movement, contracts only |
 | `pushcube-client` | Push-cube native proof game, client side (game tier): application-lifetime shell and session, contracts only |
 | `pushcube-shared` | Push-cube shared game code (game tier, side `shared`): movement step and wire indices both sides use, contracts only |
-| `pushcube-app` | Push-cube composition (app tier): registers the native constructors, names `fs_game` and packs; `host-web` composes it only behind its optional `push-cube` feature (`tools/build.sh --push-cube`) |
+| `pushcube-app` | Push-cube composition (app tier): registers the native constructors, names `fs_game` and packs; `host-web` composes it only behind its optional `push-cube` feature (`tools/build.sh --push-cube`, which also turns `legacy-qvm` off) |
 
 A crate is created
 **with its first slice, not before**.
@@ -121,7 +121,27 @@ the kept host instead of removing it. A game-tier crate lands with its
 removal covered by that step in the same diff; a non-optional edge
 from a host into the game tier removes the host in that job and the
 product build there fails rather than shipping a tree that still has
-a game. No job builds the engine without legacy.
+a game.
+
+**Deletability leg (b).** The `legacy-qvm` cargo feature (default
+on in `runtime`, `host-web` and `host-native`, so the product is
+unchanged) gates the QVM interpreter dependency, the qagame and
+cgame+ui adapters with their legacy capability sets, and the VM
+lifecycle registry. Hosts depend on `runtime` with
+`default-features = false` and forward the feature, so turning it
+off links no QVM code at all; `cargo tree` for the legacy-off
+host graphs names no `idt3-qvm`, and CI asserts that. The
+`deletability-legacy-removed` CI job builds core plus the native
+proof (`tools/build.sh --push-cube`, legacy off) and passes the
+push-cube boot, push and shell-session-shell scenarios, and
+builds the no-game variant (`tools/build.sh --no-game`: legacy
+off, nothing composed) whose boot scenario checks the
+`no game registered` log line. A composition with both
+constructors `None` is legal; a server spawn then faults with
+that message. The core mechanism the legacy capability set is
+built on (`engine::server::legacy`, `engine::client::legacy`)
+stays in core: it is unreachable without an adapter, since
+native games cannot name engine types.
 
 ## Dependency direction
 
@@ -138,6 +158,7 @@ pushcube-server, pushcube-client -> contracts, pushcube-shared (game tier; serve
 pushcube-shared -> contracts (game tier, side shared)
 pushcube-app -> engine, pushcube-server, pushcube-client (composition only)
 host-web -> pushcube-app (optional, feature push-cube only; default product does not link the game)
+runtime -> qvm (optional, feature legacy-qvm only, default on; hosts forward it)
 ```
 
 - `abi` depends on nothing; `contracts` only on `abi`.

@@ -213,7 +213,6 @@ fn probe() -> Box<dyn ClientGame> {
     Box::new(Probe::default())
 }
 
-
 fn host() -> ClientHost {
     ClientHost::new(
         Composition {

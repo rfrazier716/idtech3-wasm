@@ -1,0 +1,17 @@
+{
+  "name": "no-game",
+  "paths": {
+    "engine": "../../../..",
+    "out": "../../../out/e2e-framework",
+    "product": "../../../../dist-nogame"
+  },
+  "base_dir": "baseoa",
+  "packs": [],
+  "startup": [],
+  "keys": {
+    "forward": "w",
+    "back": "s",
+    "left": "a",
+    "right": "d"
+  }
+}
