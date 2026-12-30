@@ -18,12 +18,12 @@
 //! C bad-trap wording; nothing returns a silent zero.
 
 use alloc::{format, string::String, vec::Vec};
-use client::{ClientCore, Effect, Effects, ScreenCall, ScreenFacts, Step, StereoFrame};
-use qvm::{Activation, Exit, GuestMemory, Module, ModuleError};
+use client::{ClientCore, Effect, ScreenCall, ScreenFacts, StereoFrame};
+use qvm::{Activation, Exit, Module, ModuleError};
 
-use super::{FrameArgs, Request, RetainedServices};
-use crate::guest::{BufferFill, GuestAccess, Trap};
-use crate::output::Fault;
+use engine::client::services::{FrameArgs, HostAction, Request, RetainedServices};
+use engine::guest::{BufferFill, GuestAccess, Trap};
+use engine::output::Fault;
 
 /// One entry into the cgame module (`cgameExport_t`, cg_public.h).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,17 +118,6 @@ pub enum CgameTrapStep {
     Nested(CgameCall),
 }
 
-/// External trap result: step plus ordered effects/requests/actions.
-pub type ExternalTrapResult = Result<
-    (
-        CgameTrapStep,
-        Vec<Effect>,
-        Vec<Request>,
-        Vec<super::HostAction>,
-    ),
-    Fault,
->;
-
 pub trait CgameTrapSink {
     fn dispatch(
         &mut self,
@@ -193,7 +182,7 @@ impl QvmCgame {
         })
     }
     fn enter(&mut self, call: CgameCall, stack_top: u32) -> Result<Frame, Fault> {
-        let mut memory = GuestMemory::new(self.module.data_mut())
+        let mut memory = crate::GuestMemoryAccess::new(self.module.data_mut())
             .expect("module allocation is a power of two plus guard");
         let activation =
             Activation::enter(&mut memory, stack_top, &call.words()).map_err(vm_fault)?;
@@ -206,7 +195,7 @@ impl QvmCgame {
     fn drive(&mut self, sink: &mut dyn CgameTrapSink, first: Frame) -> Result<i32, Fault> {
         let mut stack = alloc::vec![first];
         {
-            let memory = GuestMemory::new(self.module.data_mut())
+            let memory = crate::GuestMemoryAccess::new(self.module.data_mut())
                 .expect("module allocation is a power of two plus guard");
             sink.enter(stack[0].call, &memory);
         }
@@ -214,8 +203,8 @@ impl QvmCgame {
             let frame = stack.last_mut().expect("stack never empties mid-drive");
             let exit = {
                 let (program, data) = self.module.program_and_data_mut();
-                let mut memory =
-                    GuestMemory::new(data).expect("module allocation is a power of two plus guard");
+                let mut memory = crate::GuestMemoryAccess::new(data)
+                    .expect("module allocation is a power of two plus guard");
                 frame
                     .activation
                     .run(program, &mut memory)
@@ -225,7 +214,7 @@ impl QvmCgame {
                 Exit::Return(value) => {
                     let done = stack.pop().expect("the returning frame");
                     {
-                        let memory = GuestMemory::new(self.module.data_mut())
+                        let memory = crate::GuestMemoryAccess::new(self.module.data_mut())
                             .expect("module allocation is a power of two plus guard");
                         sink.exit(done.call, value.as_i32(), &memory);
                     }
@@ -237,7 +226,7 @@ impl QvmCgame {
                         .take()
                         .expect("a frame below the top is suspended on a trap");
                     let step = {
-                        let mut memory = GuestMemory::new(self.module.data_mut())
+                        let mut memory = crate::GuestMemoryAccess::new(self.module.data_mut())
                             .expect("module allocation is a power of two plus guard");
                         sink.nested_done(done.call, Ok(value.as_i32()), &mut memory)?
                     };
@@ -245,7 +234,7 @@ impl QvmCgame {
                 }
                 Exit::Trap { args, stack_top } => {
                     let trap = {
-                        let memory = GuestMemory::new(self.module.data_mut())
+                        let memory = crate::GuestMemoryAccess::new(self.module.data_mut())
                             .expect("module allocation is a power of two plus guard");
                         let mut words = [0i32; abi::TRAP_ARGS];
                         for (i, word) in words.iter_mut().enumerate() {
@@ -254,7 +243,7 @@ impl QvmCgame {
                         Trap::new(words[0], &words[1..])
                     };
                     let step = {
-                        let mut memory = GuestMemory::new(self.module.data_mut())
+                        let mut memory = crate::GuestMemoryAccess::new(self.module.data_mut())
                             .expect("module allocation is a power of two plus guard");
                         sink.dispatch(&trap, &mut memory)?
                     };
@@ -274,7 +263,7 @@ impl QvmCgame {
         match step {
             CgameTrapStep::Answer(value) => {
                 let frame = stack.last_mut().expect("the suspended frame");
-                let memory = GuestMemory::new(self.module.data_mut())
+                let memory = crate::GuestMemoryAccess::new(self.module.data_mut())
                     .expect("module allocation is a power of two plus guard");
                 frame
                     .activation
@@ -284,7 +273,7 @@ impl QvmCgame {
             CgameTrapStep::Nested(call) => {
                 stack.last_mut().expect("the suspended frame").trap = Some((trap, stack_top));
                 {
-                    let memory = GuestMemory::new(self.module.data_mut())
+                    let memory = crate::GuestMemoryAccess::new(self.module.data_mut())
                         .expect("module allocation is a power of two plus guard");
                     sink.enter(call, &memory);
                 }
@@ -489,22 +478,22 @@ const GAMESTATE_SIZE: usize = 1024 * 4 + 16000 + 4;
 const SNAPSHOT_SIZE: usize = 12 + 32 + 117 * 4 + 4 + 256 * 52 * 4 + 8;
 
 /// Host trap dispatch sink: split borrows, ordered effects.
-pub struct Dispatch<'a, S: RetainedServices> {
+pub struct Dispatch<'a, S: RetainedServices + ?Sized> {
     pub core: &'a mut ClientCore,
     pub services: &'a mut S,
     pub effects: &'a mut Vec<Effect>,
     pub requests: &'a mut Vec<Request>,
-    pub transcript: &'a mut crate::observe::Record<CgameEvent>,
+    pub transcript: &'a mut engine::observe::Record<CgameEvent>,
     pub frame: FrameArgs,
     pub screen_facts: ScreenFacts,
     /// Screen calls after the nested cgame draw (CG_UPDATESCREEN).
     pub pending_screen: Vec<ScreenCall>,
     pub pending_trap: Option<Trap>,
-    pub actions: &'a mut Vec<super::HostAction>,
+    pub actions: &'a mut Vec<HostAction>,
     pub defer: bool,
 }
 
-impl<S: RetainedServices> Dispatch<'_, S> {
+impl<S: RetainedServices + ?Sized> Dispatch<'_, S> {
     fn record(&mut self, trap: &Trap, ret: i32) {
         self.transcript.record(|| CgameEvent::Trap {
             number: trap.number,
@@ -521,13 +510,12 @@ impl<S: RetainedServices> Dispatch<'_, S> {
             self.transcript.record(|| CgameEvent::Screen(*call));
             if self.defer {
                 if let ScreenCall::CgameDrawActiveFrame(stereo) = *call {
-                    self.actions.push(super::HostAction::DrawCgame {
+                    self.actions.push(HostAction::DrawCgame {
                         stereo,
                         server_time_ms: self.core.server_time_ms,
                     });
                 } else {
-                    self.actions
-                        .push(super::HostAction::Screen(*call, self.frame));
+                    self.actions.push(HostAction::Screen(*call, self.frame));
                 }
                 continue;
             }
@@ -574,14 +562,16 @@ impl<S: RetainedServices> Dispatch<'_, S> {
     }
 }
 
-impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
+impl<S: RetainedServices + ?Sized> CgameTrapSink for Dispatch<'_, S> {
     fn enter(&mut self, call: CgameCall, guest: &dyn GuestAccess) {
         self.transcript.record(|| CgameEvent::Enter(call));
-        self.services.cgame_call_hook(false, call, guest, 0);
+        self.services
+            .guest_call_hook(0, false, call.export(), guest, 0);
     }
     fn exit(&mut self, call: CgameCall, value: i32, guest: &dyn GuestAccess) {
         self.transcript.record(|| CgameEvent::Ret { call, value });
-        self.services.cgame_call_hook(true, call, guest, value);
+        self.services
+            .guest_call_hook(0, true, call.export(), guest, value);
     }
     fn nested_done(
         &mut self,
@@ -593,7 +583,7 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
         let pending = core::mem::take(&mut self.pending_screen);
         self.perform_screen(&pending);
         let trap = self.pending_trap.take().expect("updatescreen trap pending");
-        self.services.cgame_trap_hook(true, &trap, _guest, 0);
+        self.services.guest_trap_hook(0, true, &trap, _guest, 0);
         self.answer(&trap, 0)
     }
     fn dispatch(
@@ -601,16 +591,16 @@ impl<S: RetainedServices> CgameTrapSink for Dispatch<'_, S> {
         trap: &Trap,
         guest: &mut dyn GuestAccess,
     ) -> Result<CgameTrapStep, Fault> {
-        self.services.cgame_trap_hook(false, trap, guest, 0);
+        self.services.guest_trap_hook(0, false, trap, guest, 0);
         let result = self.dispatch_inner(trap, guest);
         if let Ok(CgameTrapStep::Answer(value)) = result {
-            self.services.cgame_trap_hook(true, trap, guest, value);
+            self.services.guest_trap_hook(0, true, trap, guest, value);
         }
         result
     }
 }
 
-impl<S: RetainedServices> Dispatch<'_, S> {
+impl<S: RetainedServices + ?Sized> Dispatch<'_, S> {
     fn dispatch_inner(
         &mut self,
         trap: &Trap,
@@ -720,10 +710,8 @@ impl<S: RetainedServices> Dispatch<'_, S> {
                                 *cmd = Default::default();
                             }
                             if self.defer {
-                                self.actions.push(super::HostAction::Screen(
-                                    ScreenCall::ConsoleDraw,
-                                    self.frame,
-                                ));
+                                self.actions
+                                    .push(HostAction::Screen(ScreenCall::ConsoleDraw, self.frame));
                             } else {
                                 self.services
                                     .screen_call(ScreenCall::ConsoleDraw, self.frame);
@@ -785,7 +773,7 @@ impl<S: RetainedServices> Dispatch<'_, S> {
                 // it after the trap answer returns to C.
                 if self.defer {
                     self.actions
-                        .push(super::HostAction::Effect(client::Effect::Lifecycle {
+                        .push(HostAction::Effect(client::Effect::Lifecycle {
                             call: client::LifecycleCall::SetKeyCatcher { catcher },
                         }));
                 } else {
@@ -962,350 +950,6 @@ fn floor_f32(x: f32) -> f32 {
         i as f32
     }
 }
-/// Host-side cgame operations on ClientHost. Implemented here so
-/// client_host.rs stays the session/transport composition.
-impl<T, G, S, I> super::ClientHost<T, G, S, I>
-where
-    T: netcode::transport::Transport,
-    G: CgameGuest,
-    S: RetainedServices,
-    I: super::InputService,
-{
-    fn call_cgame(&mut self, call: CgameCall) -> Result<(i32, Vec<Effect>), Fault> {
-        let mut effects = Vec::new();
-        let mut requests = Vec::new();
-        let mut actions = Vec::new();
-        let frame = FrameArgs {
-            now_ms: self.core.realtime_ms,
-            server_time_ms: self.core.server_time_ms,
-            snapshot_num: self.core.snap.summary.message_num,
-            usercmd_time_ms: self.core.cmd_at(self.core.cmd_number).server_time_ms,
-        };
-        let result = {
-            let mut sink = Dispatch {
-                core: &mut self.core,
-                services: &mut self.services,
-                effects: &mut effects,
-                requests: &mut requests,
-                transcript: &mut self.cgame_transcript,
-                frame,
-                screen_facts: self.screen_facts,
-                pending_screen: Vec::new(),
-                pending_trap: None,
-                actions: &mut actions,
-                defer: self.defer_host_actions,
-            };
-            self.cgame.call(&mut sink, call)
-        };
-        self.requests.extend(requests);
-        self.pending_actions.extend(actions);
-        result.map(|value| (value, effects))
-    }
-
-    /// Trap re-entry outside a host guest call (retained
-    /// CL_InitCGame runs CG_INIT through VM_Call): dispatch with
-    /// the same sink call_cgame builds. Nested steps return to
-    /// the caller, which performs the guest call and reports
-    /// through nested_external_trap.
-    pub fn dispatch_external_trap(
-        &mut self,
-        trap: &Trap,
-        guest: &mut dyn GuestAccess,
-    ) -> ExternalTrapResult {
-        let mut effects = Vec::new();
-        let mut requests = Vec::new();
-        let mut actions = Vec::new();
-        let frame = FrameArgs {
-            now_ms: self.core.realtime_ms,
-            server_time_ms: self.core.server_time_ms,
-            snapshot_num: self.core.snap.summary.message_num,
-            usercmd_time_ms: self.core.cmd_at(self.core.cmd_number).server_time_ms,
-        };
-        let mut sink = Dispatch {
-            core: &mut self.core,
-            services: &mut self.services,
-            effects: &mut effects,
-            requests: &mut requests,
-            transcript: &mut self.cgame_transcript,
-            frame,
-            screen_facts: self.screen_facts,
-            pending_screen: Vec::new(),
-            pending_trap: None,
-            actions: &mut actions,
-            defer: self.defer_host_actions,
-        };
-        let step = sink.dispatch(trap, guest)?;
-        // Pending screen/trap state for a nested step rides the
-        // sink; stash it on the host stack for nested_external_trap.
-        // Inner traps during the nested call dispatch externally
-        // too and must not clobber the outer pending state.
-        if matches!(step, CgameTrapStep::Nested(_)) {
-            self.pending_screen
-                .push((sink.pending_screen, sink.pending_trap));
-        }
-        Ok((step, effects, requests, actions))
-    }
-
-    pub fn nested_external_trap(
-        &mut self,
-        call: CgameCall,
-        answer: Result<i32, Fault>,
-        guest: &mut dyn GuestAccess,
-    ) -> ExternalTrapResult {
-        let mut effects = Vec::new();
-        let mut requests = Vec::new();
-        let mut actions = Vec::new();
-        let frame = FrameArgs {
-            now_ms: self.core.realtime_ms,
-            server_time_ms: self.core.server_time_ms,
-            snapshot_num: self.core.snap.summary.message_num,
-            usercmd_time_ms: self.core.cmd_at(self.core.cmd_number).server_time_ms,
-        };
-        let (pending_screen, pending_trap) = self.pending_screen.pop().unwrap_or_default();
-        let mut sink = Dispatch {
-            core: &mut self.core,
-            services: &mut self.services,
-            effects: &mut effects,
-            requests: &mut requests,
-            transcript: &mut self.cgame_transcript,
-            frame,
-            screen_facts: self.screen_facts,
-            pending_screen,
-            pending_trap,
-            actions: &mut actions,
-            defer: self.defer_host_actions,
-        };
-        let step = sink.nested_done(call, answer, guest)?;
-        Ok((step, effects, requests, actions))
-    }
-
-    fn host_step(&mut self, effects: Vec<Effect>) -> super::HostStep {
-        let requests = core::mem::take(&mut self.requests);
-        let actions = core::mem::take(&mut self.pending_actions);
-        super::HostStep {
-            effects: Effects {
-                effects,
-                step: Some(Step::Done),
-            },
-            requests,
-            actions,
-        }
-    }
-
-    /// CL_InitCGame: load guest image, CG_INIT with C arguments,
-    /// state Loading -> Primed. Load failure is the C drop wording.
-    pub fn init_cgame(&mut self, image: Option<&[u8]>) -> Result<super::HostStep, Fault> {
-        if let Some(image) = image {
-            self.cgame.load(image)?;
-            let data = self.cgame.guest_data().to_vec();
-            let stack = data.len() as i32;
-            self.services
-                .guest_load_hook(0, &data, false, self.cgame.code_length(), stack);
-        }
-        let (message_num, last_command, client_num) = self.core.begin_cgame_init();
-        let (_, mut effects) = self.call_cgame(CgameCall::Init {
-            server_message_num: message_num,
-            last_executed_server_command: last_command,
-            client_num,
-        })?;
-        self.core.finish_cgame_init();
-        // CL_DownloadsComplete host leg (cl_main.c:2159-2164):
-        // cp with fresh facts, then three writes.
-        if let Some(last) = self.last_paks.clone() {
-            // The packet's facts predate this load: they miss
-            // the packs the cgame came from and read during
-            // init, and the gamestate's server id and feed.
-            let mut paks = self.services.pak_facts().unwrap_or(last);
-            paks.server_id = self.core.server_id;
-            paks.checksum_feed = self.core.checksum_feed;
-            effects.extend(self.core.send_pure_checksums(&paks).effects);
-        }
-        for _ in 0..3 {
-            effects.extend(self.core.write_packet().effects);
-        }
-        for effect in &effects {
-            if let Effect::Send { to, bytes } = effect {
-                let _ = self.transport.send(*to, bytes);
-            }
-        }
-        Ok(self.host_step(effects))
-    }
-
-    /// CL_ShutdownCGame: catcher/started cleared first, CG_SHUTDOWN
-    /// only when a guest is loaded, then unload. Safe unloaded.
-    pub fn shutdown_cgame(&mut self) -> Result<super::HostStep, Fault> {
-        self.core.shutdown_cgame_state();
-        let effects = if self.cgame.loaded() {
-            self.call_cgame(CgameCall::Shutdown)?.1
-        } else {
-            Vec::new()
-        };
-        if self.cgame.loaded() {
-            let data = self.cgame.guest_data().to_vec();
-            self.services.guest_free_hook(0, &data);
-        }
-        self.cgame.unload();
-        Ok(self.host_step(effects))
-    }
-
-    /// CL_CGameRendering: CG_DRAW_ACTIVE_FRAME at cgame time.
-    pub fn cgame_rendering(&mut self, stereo: StereoFrame) -> Result<super::HostStep, Fault> {
-        let (_, effects) = self.call_cgame(CgameCall::DrawActiveFrame {
-            server_time_ms: self.core.server_time_ms,
-            stereo,
-            demo_playing: self.core.demo_playing,
-        })?;
-        Ok(self.host_step(effects))
-    }
-
-    /// CL_GameCommand: cgame claims or not; no guest, no claim.
-    pub fn cgame_console_command(
-        &mut self,
-        argv: Vec<Vec<u8>>,
-    ) -> Result<(bool, super::HostStep), Fault> {
-        if !self.cgame.loaded() {
-            return Ok((false, self.host_step(Vec::new())));
-        }
-        self.core.set_command_argv(argv);
-        let (value, effects) = self.call_cgame(CgameCall::ConsoleCommand)?;
-        Ok((value != 0, self.host_step(effects)))
-    }
-
-    /// CG_CROSSHAIR_PLAYER: the client under the crosshair.
-    pub fn cgame_crosshair_player(&mut self) -> Result<(Option<i32>, super::HostStep), Fault> {
-        self.cgame_client_query(CgameCall::CrosshairPlayer)
-    }
-
-    /// CG_LAST_ATTACKER: the client that last hurt the player.
-    pub fn cgame_last_attacker(&mut self) -> Result<(Option<i32>, super::HostStep), Fault> {
-        self.cgame_client_query(CgameCall::LastAttacker)
-    }
-
-    fn cgame_client_query(
-        &mut self,
-        call: CgameCall,
-    ) -> Result<(Option<i32>, super::HostStep), Fault> {
-        // MAX_CLIENTS is 64 (q_shared.h).
-        const MAX_CLIENTS: i32 = 64;
-        if !self.cgame.loaded() {
-            return Ok((None, self.host_step(Vec::new())));
-        }
-        let (client, effects) = self.call_cgame(call)?;
-        let client = (0..MAX_CLIENTS).contains(&client).then_some(client);
-        Ok((client, self.host_step(effects)))
-    }
-
-    pub fn cgame_key_event(&mut self, key: i32, down: bool) -> Result<super::HostStep, Fault> {
-        // Key delivery to cgame only under its catcher (cl_keys.c);
-        // domain key state already recorded by key_event.
-        if self.core.input.catcher & client::KEYCATCH_CGAME == 0 || !self.cgame.loaded() {
-            return Ok(self.host_step(Vec::new()));
-        }
-        let (_, effects) = self.call_cgame(CgameCall::KeyEvent { key, down })?;
-        Ok(self.host_step(effects))
-    }
-
-    pub fn cgame_mouse_event(&mut self, dx: i32, dy: i32) -> Result<super::HostStep, Fault> {
-        if self.core.input.catcher & client::KEYCATCH_CGAME == 0 || !self.cgame.loaded() {
-            return Ok(self.host_step(Vec::new()));
-        }
-        let (_, effects) = self.call_cgame(CgameCall::MouseEvent { dx, dy })?;
-        Ok(self.host_step(effects))
-    }
-
-    pub fn cgame_event_handling(&mut self, kind: i32) -> Result<super::HostStep, Fault> {
-        if !self.cgame.loaded() {
-            return Ok(self.host_step(Vec::new()));
-        }
-        let (_, effects) = self.call_cgame(CgameCall::EventHandling { kind })?;
-        Ok(self.host_step(effects))
-    }
-
-    /// SCR_UpdateScreen through the host: ordered screen calls,
-    /// cgame draw at its field position, retained UI/console order.
-    pub fn update_screen(&mut self) -> Result<super::HostStep, Fault> {
-        if self.screen_suppressed {
-            return Ok(super::HostStep::default());
-        }
-        let mut effects = Vec::new();
-        let requests = Vec::new();
-        // Reuse dispatch screen performance without a guest trap:
-        // perform calls in order, entering the guest at the draw.
-        // C queries UI fullscreen before the state switch
-        // (cl_scrn.c SCR_DrawScreenField); decide with fresh fact.
-        if self.screen_facts.ui_present && !self.defer_host_actions {
-            self.screen_facts.ui_fullscreen = self.services.ui_is_fullscreen();
-        }
-        let (calls, screen_effects) = self.core.update_screen(&self.screen_facts);
-        effects.extend(screen_effects.effects);
-        for call in calls {
-            self.cgame_transcript.record(|| CgameEvent::Screen(call));
-            if self.defer_host_actions {
-                if let ScreenCall::CgameDrawActiveFrame(stereo) = call {
-                    self.pending_actions.push(super::HostAction::DrawCgame {
-                        stereo,
-                        server_time_ms: self.core.server_time_ms,
-                    });
-                } else {
-                    self.pending_actions.push(super::HostAction::Screen(
-                        call,
-                        FrameArgs {
-                            now_ms: self.core.realtime_ms,
-                            server_time_ms: self.core.server_time_ms,
-                            ..FrameArgs::default()
-                        },
-                    ));
-                }
-                continue;
-            }
-            match call {
-                ScreenCall::CgameDrawActiveFrame(stereo) => {
-                    let (_, draw_effects) = self.call_cgame(CgameCall::DrawActiveFrame {
-                        server_time_ms: self.core.server_time_ms,
-                        stereo,
-                        demo_playing: self.core.demo_playing,
-                    })?;
-                    effects.extend(draw_effects);
-                }
-                ScreenCall::UiIsFullscreen => {
-                    self.screen_facts.ui_fullscreen = self.services.ui_is_fullscreen();
-                    self.services.screen_call(
-                        call,
-                        FrameArgs {
-                            now_ms: self.core.realtime_ms,
-                            ..FrameArgs::default()
-                        },
-                    );
-                }
-                other => {
-                    self.services.screen_call(
-                        other,
-                        FrameArgs {
-                            now_ms: self.core.realtime_ms,
-                            server_time_ms: self.core.server_time_ms,
-                            ..FrameArgs::default()
-                        },
-                    );
-                }
-            }
-        }
-        self.requests.extend(requests);
-        Ok(self.host_step(effects))
-    }
-
-    /// Set cgame time then render one screen update: the M6.4
-    /// frame leg (full frame order with server is M6.5).
-    pub fn cgame_frame(&mut self, now_ms: i32) -> Result<super::HostStep, Fault> {
-        let now_ms = self.core.observe_time(now_ms);
-        let time_effects = self.core.set_cgame_time(now_ms);
-        let mut step = self.update_screen()?;
-        let mut effects = time_effects.effects;
-        effects.extend(step.effects.effects);
-        step.effects.effects = effects;
-        Ok(step)
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {

@@ -36,6 +36,18 @@ impl LoadingState {
         }
     }
 
+    /// The machine at a named stage (the host syncs it to the
+    /// core session state the packet legs drive).
+    pub fn at(stage: LoadingStage) -> Self {
+        LoadingState {
+            step: match stage {
+                LoadingStage::Connecting => LoadingStep::Connecting,
+                LoadingStage::Loading => LoadingStep::Loading,
+                LoadingStage::Primed => LoadingStep::Primed,
+            },
+        }
+    }
+
     pub fn step(&self) -> LoadingStep {
         self.step
     }

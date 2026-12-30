@@ -28,7 +28,12 @@ mod tests {
 
     #[test]
     fn reaches_the_typed_host_state_only() {
-        let mut state = ClientState::new();
+        let mut state = ClientState::new(
+            client::ClientCore::new(client::ClientSettings::default()),
+            alloc::boxed::Box::new(engine::client::NoTransport),
+            alloc::boxed::Box::new(engine::client::NoServices),
+            alloc::boxed::Box::new(engine::client::NoInput),
+        );
         let mut ctx = ClientCtx::new(&mut state);
         assert!(reach(&mut ctx).is_ok());
     }

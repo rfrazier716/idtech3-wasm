@@ -23,9 +23,13 @@ pub mod completion;
 mod composition;
 pub mod console;
 pub mod cvars;
+pub mod guest;
 pub mod number;
+pub mod observe;
 pub mod output;
 pub mod server;
 pub mod tokens;
 
 pub use composition::Composition;
+pub use contracts;
+pub use cvars::flag;

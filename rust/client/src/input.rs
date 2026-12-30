@@ -1036,6 +1036,315 @@ fn lower(s: &[u8]) -> Vec<u8> {
     s.iter().map(|b| b.to_ascii_lowercase()).collect()
 }
 
+/// `Key_KeynumToString` (cl_retained.c:1049-1078): printable
+/// ASCII as itself except quote and semicolon, then the
+/// keynames table, then the hex fallback with C's nibble
+/// arithmetic, quirk included for keys above 255.
+pub fn keynum_to_string(keynum: i32) -> Vec<u8> {
+    if keynum == -1 {
+        return b"<KEY NOT FOUND>".to_vec();
+    }
+    if !(0..372).contains(&keynum) {
+        return b"<OUT OF RANGE>".to_vec();
+    }
+    if keynum > 32 && keynum < 127 && keynum != b'"' as i32 && keynum != b';' as i32 {
+        return alloc::vec![keynum as u8];
+    }
+    for &(num, name) in KEYNAMES {
+        if num == keynum {
+            return name.as_bytes().to_vec();
+        }
+    }
+    let i = keynum >> 4;
+    let j = keynum & 15;
+    let hi = if i > 9 {
+        (i - 10) as u8 + b'a'
+    } else {
+        i as u8 + b'0'
+    };
+    let lo = if j > 9 {
+        (j - 10) as u8 + b'a'
+    } else {
+        j as u8 + b'0'
+    };
+    alloc::vec![b'0', b'x', hi, lo]
+}
+
+/// `Key_StringToKeynum` (cl_keys.c:833): one character is its own
+/// lowercased byte, then a `0x` hex number, then a key name in any
+/// case.
+pub fn key_for_name(name: &[u8]) -> Option<i32> {
+    if let [byte] = name {
+        return Some(i32::from(byte.to_ascii_lowercase()));
+    }
+    let hex = name
+        .strip_prefix(b"0x")
+        .and_then(|digits| core::str::from_utf8(digits).ok())
+        .filter(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|digits| i32::from_str_radix(digits, 16).ok())
+        .filter(|key| (0..MAX_KEYS as i32).contains(key));
+    hex.or_else(|| {
+        KEYNAMES
+            .iter()
+            .find(|(_, known)| known.as_bytes().eq_ignore_ascii_case(name))
+            .map(|&(key, _)| key)
+    })
+}
+
+/// keynames (cl_retained.c:226-475) with keycodes.h values,
+/// generated once and pinned by test below.
+pub const KEYNAMES: &[(i32, &str)] = &[
+    (9, "TAB"),
+    (13, "ENTER"),
+    (27, "ESCAPE"),
+    (32, "SPACE"),
+    (127, "BACKSPACE"),
+    (132, "UPARROW"),
+    (133, "DOWNARROW"),
+    (134, "LEFTARROW"),
+    (135, "RIGHTARROW"),
+    (136, "ALT"),
+    (137, "CTRL"),
+    (138, "SHIFT"),
+    (128, "COMMAND"),
+    (129, "CAPSLOCK"),
+    (145, "F1"),
+    (146, "F2"),
+    (147, "F3"),
+    (148, "F4"),
+    (149, "F5"),
+    (150, "F6"),
+    (151, "F7"),
+    (152, "F8"),
+    (153, "F9"),
+    (154, "F10"),
+    (155, "F11"),
+    (156, "F12"),
+    (157, "F13"),
+    (158, "F14"),
+    (159, "F15"),
+    (139, "INS"),
+    (140, "DEL"),
+    (141, "PGDN"),
+    (142, "PGUP"),
+    (143, "HOME"),
+    (144, "END"),
+    (178, "MOUSE1"),
+    (179, "MOUSE2"),
+    (180, "MOUSE3"),
+    (181, "MOUSE4"),
+    (182, "MOUSE5"),
+    (184, "MWHEELUP"),
+    (183, "MWHEELDOWN"),
+    (185, "JOY1"),
+    (186, "JOY2"),
+    (187, "JOY3"),
+    (188, "JOY4"),
+    (189, "JOY5"),
+    (190, "JOY6"),
+    (191, "JOY7"),
+    (192, "JOY8"),
+    (193, "JOY9"),
+    (194, "JOY10"),
+    (195, "JOY11"),
+    (196, "JOY12"),
+    (197, "JOY13"),
+    (198, "JOY14"),
+    (199, "JOY15"),
+    (200, "JOY16"),
+    (201, "JOY17"),
+    (202, "JOY18"),
+    (203, "JOY19"),
+    (204, "JOY20"),
+    (205, "JOY21"),
+    (206, "JOY22"),
+    (207, "JOY23"),
+    (208, "JOY24"),
+    (209, "JOY25"),
+    (210, "JOY26"),
+    (211, "JOY27"),
+    (212, "JOY28"),
+    (213, "JOY29"),
+    (214, "JOY30"),
+    (215, "JOY31"),
+    (216, "JOY32"),
+    (217, "AUX1"),
+    (218, "AUX2"),
+    (219, "AUX3"),
+    (220, "AUX4"),
+    (221, "AUX5"),
+    (222, "AUX6"),
+    (223, "AUX7"),
+    (224, "AUX8"),
+    (225, "AUX9"),
+    (226, "AUX10"),
+    (227, "AUX11"),
+    (228, "AUX12"),
+    (229, "AUX13"),
+    (230, "AUX14"),
+    (231, "AUX15"),
+    (232, "AUX16"),
+    (160, "KP_HOME"),
+    (161, "KP_UPARROW"),
+    (162, "KP_PGUP"),
+    (163, "KP_LEFTARROW"),
+    (164, "KP_5"),
+    (165, "KP_RIGHTARROW"),
+    (166, "KP_END"),
+    (167, "KP_DOWNARROW"),
+    (168, "KP_PGDN"),
+    (169, "KP_ENTER"),
+    (170, "KP_INS"),
+    (171, "KP_DEL"),
+    (172, "KP_SLASH"),
+    (173, "KP_MINUS"),
+    (174, "KP_PLUS"),
+    (175, "KP_NUMLOCK"),
+    (176, "KP_STAR"),
+    (177, "KP_EQUALS"),
+    (131, "PAUSE"),
+    (59, "SEMICOLON"),
+    (233, "WORLD_0"),
+    (234, "WORLD_1"),
+    (235, "WORLD_2"),
+    (236, "WORLD_3"),
+    (237, "WORLD_4"),
+    (238, "WORLD_5"),
+    (239, "WORLD_6"),
+    (240, "WORLD_7"),
+    (241, "WORLD_8"),
+    (242, "WORLD_9"),
+    (243, "WORLD_10"),
+    (244, "WORLD_11"),
+    (245, "WORLD_12"),
+    (246, "WORLD_13"),
+    (247, "WORLD_14"),
+    (248, "WORLD_15"),
+    (249, "WORLD_16"),
+    (250, "WORLD_17"),
+    (251, "WORLD_18"),
+    (252, "WORLD_19"),
+    (253, "WORLD_20"),
+    (254, "WORLD_21"),
+    (255, "WORLD_22"),
+    (256, "WORLD_23"),
+    (257, "WORLD_24"),
+    (258, "WORLD_25"),
+    (259, "WORLD_26"),
+    (260, "WORLD_27"),
+    (261, "WORLD_28"),
+    (262, "WORLD_29"),
+    (263, "WORLD_30"),
+    (264, "WORLD_31"),
+    (265, "WORLD_32"),
+    (266, "WORLD_33"),
+    (267, "WORLD_34"),
+    (268, "WORLD_35"),
+    (269, "WORLD_36"),
+    (270, "WORLD_37"),
+    (271, "WORLD_38"),
+    (272, "WORLD_39"),
+    (273, "WORLD_40"),
+    (274, "WORLD_41"),
+    (275, "WORLD_42"),
+    (276, "WORLD_43"),
+    (277, "WORLD_44"),
+    (278, "WORLD_45"),
+    (279, "WORLD_46"),
+    (280, "WORLD_47"),
+    (281, "WORLD_48"),
+    (282, "WORLD_49"),
+    (283, "WORLD_50"),
+    (284, "WORLD_51"),
+    (285, "WORLD_52"),
+    (286, "WORLD_53"),
+    (287, "WORLD_54"),
+    (288, "WORLD_55"),
+    (289, "WORLD_56"),
+    (290, "WORLD_57"),
+    (291, "WORLD_58"),
+    (292, "WORLD_59"),
+    (293, "WORLD_60"),
+    (294, "WORLD_61"),
+    (295, "WORLD_62"),
+    (296, "WORLD_63"),
+    (297, "WORLD_64"),
+    (298, "WORLD_65"),
+    (299, "WORLD_66"),
+    (300, "WORLD_67"),
+    (301, "WORLD_68"),
+    (302, "WORLD_69"),
+    (303, "WORLD_70"),
+    (304, "WORLD_71"),
+    (305, "WORLD_72"),
+    (306, "WORLD_73"),
+    (307, "WORLD_74"),
+    (308, "WORLD_75"),
+    (309, "WORLD_76"),
+    (310, "WORLD_77"),
+    (311, "WORLD_78"),
+    (312, "WORLD_79"),
+    (313, "WORLD_80"),
+    (314, "WORLD_81"),
+    (315, "WORLD_82"),
+    (316, "WORLD_83"),
+    (317, "WORLD_84"),
+    (318, "WORLD_85"),
+    (319, "WORLD_86"),
+    (320, "WORLD_87"),
+    (321, "WORLD_88"),
+    (322, "WORLD_89"),
+    (323, "WORLD_90"),
+    (324, "WORLD_91"),
+    (325, "WORLD_92"),
+    (326, "WORLD_93"),
+    (327, "WORLD_94"),
+    (328, "WORLD_95"),
+    (329, "WINDOWS"),
+    (330, "COMPOSE"),
+    (331, "MODE"),
+    (332, "HELP"),
+    (333, "PRINT"),
+    (334, "SYSREQ"),
+    (335, "SCROLLOCK"),
+    (336, "BREAK"),
+    (337, "MENU"),
+    (130, "POWER"),
+    (338, "EURO"),
+    (339, "UNDO"),
+    (340, "PAD0_A"),
+    (341, "PAD0_B"),
+    (342, "PAD0_X"),
+    (343, "PAD0_Y"),
+    (344, "PAD0_BACK"),
+    (345, "PAD0_GUIDE"),
+    (346, "PAD0_START"),
+    (347, "PAD0_LEFTSTICK_CLICK"),
+    (348, "PAD0_RIGHTSTICK_CLICK"),
+    (349, "PAD0_LEFTSHOULDER"),
+    (350, "PAD0_RIGHTSHOULDER"),
+    (351, "PAD0_DPAD_UP"),
+    (352, "PAD0_DPAD_DOWN"),
+    (353, "PAD0_DPAD_LEFT"),
+    (354, "PAD0_DPAD_RIGHT"),
+    (355, "PAD0_LEFTSTICK_LEFT"),
+    (356, "PAD0_LEFTSTICK_RIGHT"),
+    (357, "PAD0_LEFTSTICK_UP"),
+    (358, "PAD0_LEFTSTICK_DOWN"),
+    (359, "PAD0_RIGHTSTICK_LEFT"),
+    (360, "PAD0_RIGHTSTICK_RIGHT"),
+    (361, "PAD0_RIGHTSTICK_UP"),
+    (362, "PAD0_RIGHTSTICK_DOWN"),
+    (363, "PAD0_LEFTTRIGGER"),
+    (364, "PAD0_RIGHTTRIGGER"),
+    (365, "PAD0_MISC1"),
+    (366, "PAD0_PADDLE1"),
+    (367, "PAD0_PADDLE2"),
+    (368, "PAD0_PADDLE3"),
+    (369, "PAD0_PADDLE4"),
+    (370, "PAD0_TOUCHPAD"),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

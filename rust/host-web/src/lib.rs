@@ -116,6 +116,14 @@ impl CallbackTransport {
 }
 
 impl Transport for CallbackTransport {
+    fn as_any_mut(&mut self) -> &mut dyn core::any::Any {
+        self
+    }
+
+    fn set_endpoint(&mut self, facts: EndpointFacts) {
+        self.endpoints.insert(facts.id, facts);
+    }
+
     fn capabilities(&self) -> Capabilities {
         self.capabilities
     }

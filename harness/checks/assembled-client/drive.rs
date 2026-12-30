@@ -1,6 +1,6 @@
 //! Assembled client drive (M6.6).
 //!
-//! One local and four remote full `runtime::ClientHost` instances plus
+//! One local and four remote full `ClientHost` instances plus
 //! two bot seats against the Rust `ServerHost`, over the in-memory
 //! transport and native UDP loopback (driver impairment proxy), under
 //! a virtual clock. Impairment, reconnect, pure refusal,
@@ -27,10 +27,11 @@ use netcode::transport::{
     AdapterError, Capabilities, Destination, EndpointFacts, EndpointId, InMemoryTransport, Inbound,
     IpFacts, Locality, ResolveError, SendOutcome, Transport,
 };
-use runtime::client_host::{
-    CgameCall, CgameGuest, CgameTrapSink, CgameTrapStep, FrameArgs, HostStep, InputService,
-    QvmCgame, RetainedServices,
+use runtime::client_game::{
+    CgameCall, CgameGuest, CgameTrapSink, CgameTrapStep, QvmCgame, QvmClient, QvmUi,
 };
+use runtime::engine::client::services::{FrameArgs, HostStep, InputService, RetainedServices};
+use runtime::engine::client::ClientHost;
 use runtime::engine::Composition;
 use runtime::engine::server::{
     Address, AddressKind, BotTrapAnswer, BotWorld, Engine, FileHandle, FsSeek, FsWriteMode,
@@ -208,6 +209,10 @@ enum TransportKind {
 }
 
 impl Transport for TransportKind {
+    fn as_any_mut(&mut self) -> &mut dyn core::any::Any {
+        self
+    }
+
     fn capabilities(&self) -> Capabilities {
         match self {
             TransportKind::Memory(t) => t.capabilities(),
@@ -243,12 +248,17 @@ impl Transport for TransportKind {
 /// Scripted cgame: init registers a command and reads gamestate/
 /// glconfig; draw reads the current snapshot and updates the screen
 /// once (nested draw). The qvm fault suppresses draws.
-struct FakeCgame {
-    guest: GuestBytes,
-    depth: usize,
+#[derive(Default)]
+struct FakeStats {
     draws: usize,
     inits: usize,
     server_commands: Vec<Vec<u8>>,
+}
+
+struct FakeCgame {
+    guest: GuestBytes,
+    depth: usize,
+    stats: Rc<RefCell<FakeStats>>,
     next_server_command: i32,
     suppress_draw: bool,
 }
@@ -258,9 +268,7 @@ impl FakeCgame {
         Self {
             guest: GuestBytes::new(65536),
             depth: 0,
-            draws: 0,
-            inits: 0,
-            server_commands: Vec::new(),
+            stats: Rc::new(RefCell::new(FakeStats::default())),
             next_server_command: 1,
             suppress_draw,
         }
@@ -292,7 +300,7 @@ impl CgameGuest for FakeCgame {
         let result = (|| {
             match call {
                 CgameCall::Init { .. } => {
-                    self.inits += 1;
+                    self.stats.borrow_mut().inits += 1;
                     self.guest.write_bytes(100, b"scores\0");
                     self.trap(sink, 15, &[100])?; // CG_ADDCOMMAND
                     self.trap(sink, 50, &[1000])?; // CG_GETGAMESTATE
@@ -303,7 +311,7 @@ impl CgameGuest for FakeCgame {
                     if self.suppress_draw {
                         return Ok(0);
                     }
-                    self.draws += 1;
+                    self.stats.borrow_mut().draws += 1;
                     if self.depth == 1 {
                         // Poll reliable server commands as a real
                         // cgame does: snapshot serverCommandSequence
@@ -328,7 +336,7 @@ impl CgameGuest for FakeCgame {
                                         .iter()
                                         .position(|&b| b == 0)
                                         .unwrap_or(512);
-                                    self.server_commands.push(data[2000..2000 + end].to_vec());
+                                    self.stats.borrow_mut().server_commands.push(data[2000..2000 + end].to_vec());
                                 }
                                 self.next_server_command += 1;
                             }
@@ -398,6 +406,12 @@ struct Services {
 }
 
 impl RetainedServices for Services {
+    fn as_any_mut(&mut self) -> &mut dyn core::any::Any {
+        self
+    }
+    fn as_any(&self) -> &dyn core::any::Any {
+        self
+    }
     fn render_frame(&mut self, _a: FrameArgs) -> client::Step {
         self.frame_calls += 1;
         client::Step::Done
@@ -452,7 +466,7 @@ impl InputService for Input {
     }
 }
 
-type Host = runtime::ClientHost<TransportKind, GuestKind, Services, Input>;
+type Host = ClientHost;
 
 #[derive(Clone, Copy)]
 struct Spec {
@@ -512,6 +526,8 @@ struct ClientWrap {
     snap_times: BTreeSet<i32>,
     cgame_started: bool,
     seat: Option<usize>,
+    fake_stats: Option<Rc<RefCell<FakeStats>>>,
+    real_guest: bool,
 }
 
 impl ClientWrap {
@@ -533,9 +549,9 @@ impl ClientWrap {
         }
     }
     fn observe_snap(&mut self) {
-        if self.host.core.snap.summary.valid {
+        if self.host.state.core.snap.summary.valid {
             self.snap_times
-                .insert(self.host.core.snap.summary.server_time_ms);
+                .insert(self.host.state.core.snap.summary.server_time_ms);
         }
     }
     fn console_contains(&self, needle: &[u8]) -> bool {
@@ -1074,22 +1090,48 @@ impl Scenario {
                 .into_bytes(),
                 ..ClientSettings::default()
             };
-            let guest = if index == 0 && assets.cgame.is_some() {
-                GuestKind::Real(QvmCgame::empty())
-            } else {
-                GuestKind::Fake(FakeCgame::new(fault == FaultKind::Qvm))
-            };
-            let mut host = runtime::ClientHost::new(
+            let (guest, fake_stats, real_guest, image) =
+                if index == 0 && assets.cgame.is_some() {
+                    let image = match (&assets.cgame, fault) {
+                        (Some(image), FaultKind::Qvm) => {
+                            let mut spoiled = image.clone();
+                            for byte in spoiled.iter_mut().take(64) {
+                                *byte = 0;
+                            }
+                            Some(spoiled)
+                        }
+                        (Some(image), _) => Some(image.clone()),
+                        _ => None,
+                    };
+                    (GuestKind::Real(QvmCgame::empty()), None, true, image)
+                } else {
+                    let fake = FakeCgame::new(fault == FaultKind::Qvm);
+                    let stats = Rc::clone(&fake.stats);
+                    (GuestKind::Fake(fake), Some(stats), false, None)
+                };
+            fn no_server() -> Box<dyn contracts::ServerGame> {
+                unreachable!("assembled client never builds the server game")
+            }
+            let mut host = ClientHost::new(
+                Composition {
+                    server: no_server,
+                    client: None,
+                },
                 ClientCore::new(settings),
-                transport,
-                guest,
-                Services::default(),
-                Input::default(),
+                Box::new(transport),
+                Box::new(Services::default()),
+                Box::new(Input::default()),
             );
+            host.build_game_with(Box::new(QvmClient::with_guests(
+                Box::new(QvmUi::empty()),
+                Box::new(guest),
+                image,
+            )))
+            .unwrap();
             let _ = host.client_init();
-            host.core.cgame.screen_initialized = true;
+            host.state.core.cgame.screen_initialized = true;
             if index == 0 {
-                host.core.lifecycle.local_server_running = true;
+                host.state.core.lifecycle.local_server_running = true;
             }
             clients.push(ClientWrap {
                 spec: *spec,
@@ -1102,6 +1144,8 @@ impl Scenario {
                 snap_times: BTreeSet::new(),
                 cgame_started: false,
                 seat: None,
+                fake_stats,
+                real_guest,
             });
         }
         let _ = server_addr;
@@ -1138,6 +1182,7 @@ impl Scenario {
         let mut host = ServerHost::new(
             Composition {
                 server: runtime::qagame::new,
+                client: Some(runtime::client_game::new),
             },
             Box::new(engine),
         );
@@ -1318,7 +1363,13 @@ impl Scenario {
                 }
             } else {
                 let mut sent = Vec::new();
-                if let TransportKind::Memory(transport) = &mut self.clients[index].host.transport {
+                if let Some(TransportKind::Memory(transport)) = self.clients[index]
+                    .host
+                    .state
+                    .transport
+                    .as_any_mut()
+                    .downcast_mut::<TransportKind>()
+                {
                     while let Some((_, bytes)) = transport.take_sent() {
                         sent.push(bytes);
                     }
@@ -1438,31 +1489,16 @@ impl Scenario {
 
     fn maybe_init_cgame(&mut self, index: usize) {
         let client = &mut self.clients[index];
-        if client.cgame_started || client.host.core.mapname.is_empty() {
+        if client.cgame_started || client.host.state.core.mapname.is_empty() {
             return;
         }
         if !matches!(
-            client.host.core.state,
+            client.host.state.core.state,
             SessionState::Connected | SessionState::Loading | SessionState::Primed
         ) {
             return;
         }
-        let image = if index == 0 {
-            match (&self.cgame_image, self.fault) {
-                (Some(image), FaultKind::Qvm) => {
-                    let mut spoiled = image.clone();
-                    for byte in spoiled.iter_mut().take(64) {
-                        *byte = 0;
-                    }
-                    Some(spoiled)
-                }
-                (Some(image), _) => Some(image.clone()),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        match client.host.init_cgame(image.as_deref()) {
+        match client.host.begin_session() {
             Ok(step) => {
                 client.cgame_started = true;
                 client.capture(step);
@@ -1716,7 +1752,7 @@ impl Scenario {
             if self
                 .clients
                 .iter()
-                .all(|client| client.host.core.state == SessionState::Active)
+                .all(|client| client.host.state.core.state == SessionState::Active)
             {
                 break;
             }
@@ -1729,7 +1765,7 @@ impl Scenario {
             .map(|client| {
                 format!(
                     "{}:{:?}:seat{:?}",
-                    client.spec.name, client.host.core.state, client.seat
+                    client.spec.name, client.host.state.core.state, client.seat
                 )
             })
             .collect()
@@ -1737,7 +1773,7 @@ impl Scenario {
 
     fn press_forward(&mut self) {
         for client in &mut self.clients {
-            let step = client.host.key_event(b'w' as i32, true, self.now as u32);
+            let step = client.host.input_key_event(b'w' as i32, true, self.now as u32);
             client.capture(step);
             client.host.mouse_event(24, -8);
         }
@@ -1793,7 +1829,7 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
     let active_at_bound = scenario
         .clients
         .iter()
-        .all(|client| client.host.core.state == SessionState::Active);
+        .all(|client| client.host.state.core.state == SessionState::Active);
     scenario.ticks(20);
     let states = scenario.client_states();
     let seats: BTreeSet<usize> = scenario.clients.iter().filter_map(|c| c.seat).collect();
@@ -1898,13 +1934,14 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
                 .iter()
                 .filter(|line| contains(line, b"assembled-check"))
                 .count();
-            let guest = match &client.host.cgame {
-                GuestKind::Fake(fake) => fake
+            let guest = match &client.fake_stats {
+                Some(stats) => stats
+                    .borrow()
                     .server_commands
                     .iter()
                     .filter(|line| contains(line, b"assembled-check"))
                     .count(),
-                GuestKind::Real(_) => 0,
+                None => 0,
             };
             console + guest
         })
@@ -1936,7 +1973,7 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
     let alpha_errors_before = scenario.clients[1].errors.len();
     for name in [&b"baseq3/pak0.pk3"[..], b"missionpack/pak2.pk3"] {
         {
-            let core = &mut scenario.clients[1].host.core;
+            let core = &mut scenario.clients[1].host.state.core;
             core.download_name = name.to_vec();
             core.download_temp_name = name.to_vec();
             core.download_temp_name.extend_from_slice(b".tmp");
@@ -1968,7 +2005,7 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
                 && contains(line, name)
         })
     });
-    let served = scenario.clients[1].host.core.download_open;
+    let served = scenario.clients[1].host.state.core.download_open;
     legs.insert(
         "packet-external-paks",
         (
@@ -1988,11 +2025,11 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
             .host
             .start_record(Some(b"demos/assembled.dm_71"), &paks);
         scenario.clients[0].capture(step);
-        scenario.clients[0].host.core.demo_recording
+        scenario.clients[0].host.state.core.demo_recording
     };
     scenario.ticks(10);
-    let recorded_hash = client_state_hash(&scenario.clients[0].host.core);
-    let recorded_map = scenario.clients[0].host.core.mapname.clone();
+    let recorded_hash = client_state_hash(&scenario.clients[0].host.state.core);
+    let recorded_map = scenario.clients[0].host.state.core.mapname.clone();
     let stop_step = scenario.clients[0].host.stop_record();
     scenario.clients[0].capture(stop_step);
     let mut demo_bytes = scenario.clients[0].demo_bytes.clone();
@@ -2012,18 +2049,32 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
             locality: Locality::Remote,
             ip: None,
         }];
-        let mut host = runtime::ClientHost::new(
+        fn no_server() -> Box<dyn contracts::ServerGame> {
+            unreachable!("demo playback never builds the server game")
+        }
+        let mut host = ClientHost::new(
+            Composition {
+                server: no_server,
+                client: None,
+            },
             ClientCore::new(settings),
-            TransportKind::Memory(InMemoryTransport::new(capabilities(), endpoints)),
-            GuestKind::Fake(FakeCgame::new(false)),
-            Services::default(),
-            Input::default(),
+            Box::new(TransportKind::Memory(InMemoryTransport::new(
+                capabilities(),
+                endpoints,
+            ))),
+            Box::new(Services::default()),
+            Box::new(Input::default()),
         );
+        host.build_game_with(Box::new(QvmClient::with_guests(
+            Box::new(QvmUi::empty()),
+            Box::new(GuestKind::Fake(FakeCgame::new(false))),
+            None,
+        )))
+        .unwrap();
         let paks = honest_paks();
         let mut console = Vec::new();
         let mut errors = Vec::new();
-        let step = host
-            .core
+        let step = host.state.core
             .start_demo_playback(b"demos/assembled.dm_71", true, 71);
         for effect in step.effects {
             if let Effect::Console { line, .. } = effect {
@@ -2053,10 +2104,10 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
                     _ => {}
                 }
             }
-            if host.core.snap.summary.valid {
-                final_hash = client_state_hash(&host.core);
+            if host.state.core.snap.summary.valid {
+                final_hash = client_state_hash(&host.state.core);
                 final_valid = true;
-                final_map = host.core.mapname.clone();
+                final_map = host.state.core.mapname.clone();
             }
             offset += 8 + len;
         }
@@ -2093,8 +2144,7 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
         b"cp 30 111 -222 @ 999 888".to_vec()
     };
     let _ = scenario.clients[4]
-        .host
-        .core
+        .host.state.core
         .add_reliable_command(&report, false);
     scenario.ticks(6);
     let delta_dropped = delta_seat
@@ -2129,14 +2179,14 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
         scenario.pump();
         for _ in 0..40 {
             scenario.tick();
-            if scenario.clients[4].host.core.state == SessionState::Active {
+            if scenario.clients[4].host.state.core.state == SessionState::Active {
                 break;
             }
         }
         scenario.ticks(4);
     }
-    let reconnected = scenario.clients[4].host.core.state == SessionState::Active
-        && !scenario.clients[4].host.core.mapname.is_empty()
+    let reconnected = scenario.clients[4].host.state.core.state == SessionState::Active
+        && !scenario.clients[4].host.state.core.mapname.is_empty()
         && scenario.clients[4].snap_times.len() > snaps_delta_before;
     legs.insert(
         "reconnect",
@@ -2144,8 +2194,8 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
             reconnected,
             format!(
                 "{label} state={:?} mapname={} snaps={snaps_delta_before}->{}",
-                scenario.clients[4].host.core.state,
-                String::from_utf8_lossy(&scenario.clients[4].host.core.mapname),
+                scenario.clients[4].host.state.core.state,
+                String::from_utf8_lossy(&scenario.clients[4].host.state.core.mapname),
                 scenario.clients[4].snap_times.len()
             ),
         ),
@@ -2156,17 +2206,23 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
     let draws: Vec<String> = scenario
         .clients
         .iter()
-        .map(|client| match &client.host.cgame {
-            GuestKind::Fake(fake) => format!("fake:{}/{}", fake.inits, fake.draws),
-            GuestKind::Real(_) => format!("real:traps={}", client.host.cgame_transcript.len()),
+        .map(|client| match &client.fake_stats {
+            Some(stats) => {
+                let stats = stats.borrow();
+                format!("fake:{}/{}", stats.inits, stats.draws)
+            }
+            None => format!("real:traps={}", client.host.state.cgame_events),
         })
         .collect();
     let guests_ok = scenario
         .clients
         .iter()
-        .all(|client| match &client.host.cgame {
-            GuestKind::Fake(fake) => fake.inits >= 1 && fake.draws >= 1,
-            GuestKind::Real(real) => real.loaded() && !client.host.cgame_transcript.is_empty(),
+        .all(|client| match &client.fake_stats {
+            Some(stats) => {
+                let stats = stats.borrow();
+                stats.inits >= 1 && stats.draws >= 1
+            }
+            None => client.real_guest && client.host.state.cgame_loaded && client.host.state.cgame_events > 0,
         });
     legs.insert(
         "qvm-guests",
@@ -2253,6 +2309,7 @@ fn real_qagame_leg(assets: &Assets) -> Option<(bool, String)> {
     let mut host = ServerHost::new(
         Composition {
             server: runtime::qagame::new,
+            client: Some(runtime::client_game::new),
         },
         Box::new(engine),
     );

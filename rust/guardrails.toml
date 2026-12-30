@@ -133,7 +133,7 @@ deps = ["abi", "formats", "netcode", "script"]
 [crate.engine]
 path = "rust/engine"
 tier = "core"
-deps = ["abi", "collision", "contracts", "formats", "netcode", "server", "vfs"]
+deps = ["abi", "client", "collision", "contracts", "formats", "netcode", "script", "server", "vfs"]
 
 # Legacy, not core: runtime routes QVM traps and depends on qvm, and
 # core may not depend on legacy. The console, frame order and

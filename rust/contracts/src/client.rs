@@ -1,9 +1,10 @@
 //! The client side: [`ClientGame`], [`ClientCtx`] with its phase
 //! views ([`ShellCtx`], [`SessionCtx`]) and the client capability
-//! contexts. S3 scaffold (#199, campaign #127): compiling shapes
-//! only; nothing in the product drives them yet, and the fill trims
-//! any method neither the cgame+ui adapter nor the native proof
-//! calls.
+//! contexts. S3 (#199, campaign #127): the typed host drives the
+//! cgame+ui adapter through these entry points in the product;
+//! capability bodies live in core over renderer/audio/console/
+//! packs/input, and the adapter's trap dispatch reaches the
+//! legacy set for the trap families no native capability names.
 //!
 //! Verdict V1 (Dec 29, 2026): two sides, one application-lifetime
 //! `ClientGame`, no separate `UiGame` slot. The game is constructed
@@ -24,7 +25,14 @@
 //! the campaign requires: the `cgameImport_t` / `uiImport_t` trap or
 //! export the adapter maps onto it, and whether the native proof
 //! game (push-cube, S4) needs it. A method with neither caller is
-//! removed before merge.
+//! removed before merge. Fill count: 77 new game-facing methods
+//! (11 entry points including `query`, 14 context accessors, 52
+//! capability methods), plus 11 reused shared methods (cvars 6,
+//! vfs 2, clock 2, log 1). No capability method was trimmed at
+//! fill: each maps a named adapter trap onto the same service
+//! body the capability implementation forwards to, and the
+//! native surface is exercised by the engine contract test;
+//! flagged for frontier review on #199.
 //!
 //! Deliberately not capabilities (adapter-only legacy set, see
 //! [`ClientCtx::legacy`]): client collision traces (`CG_CM_*`),
@@ -39,9 +47,9 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::any::Any;
 
-use abi::UserCmd;
+use abi::{EntityState, PlayerState, UserCmd};
 
-use crate::{Clock, Cvars, EntityWords, GameFault, Log, PlayerWords, Vec3, Vfs};
+use crate::{Clock, Cvars, GameFault, Log, Vec3, Vfs};
 
 /// A client game: menus and the in-session view in one
 /// application-lifetime object. The typed host drives it only
@@ -133,6 +141,31 @@ pub trait ClientGame {
     /// The application ends, after the final session. Caller:
     /// `UI_SHUTDOWN` (adapter); proof.
     fn shutdown(&mut self, ctx: &mut ShellCtx<'_>) -> Result<(), GameFault>;
+
+    /// A host query the session side answers with a client
+    /// number or nothing. Added in the S3 fill: the host's
+    /// messagemode/escape legs need these answers and no other
+    /// entry point carries a return value for them. Caller:
+    /// `CG_CROSSHAIR_PLAYER`, `CG_LAST_ATTACKER`,
+    /// `CG_EVENT_HANDLING` (adapter). Flagged for frontier
+    /// review on #199 as an eleventh entry point.
+    fn query(
+        &mut self,
+        ctx: &mut ClientCtx<'_>,
+        query: ClientQuery,
+    ) -> Result<Option<i32>, GameFault>;
+}
+
+/// What [`ClientGame::query`] asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientQuery {
+    /// Client under the crosshair (`CG_CROSSHAIR_PLAYER`).
+    CrosshairPlayer,
+    /// Client that last hurt the player (`CG_LAST_ATTACKER`).
+    LastAttacker,
+    /// Cgame event handling, stock kind word
+    /// (`CG_EVENT_HANDLING`).
+    EventHandling { kind: i32 },
 }
 
 /// One shell frame.
@@ -441,10 +474,14 @@ pub struct SnapshotView<'a> {
     pub snap_flags: i32,
     /// Round-trip ping the host measured for this snapshot.
     pub ping: i32,
-    /// The local player's state words.
-    pub player: &'a PlayerWords,
-    /// Entity state words, in snapshot order.
-    pub entities: &'a [EntityWords],
+    /// The local player's state words (stock `playerState_t`
+    /// layout, borrowed from the host ring without a copy; the
+    /// fill changed this from the scaffold's wrapper type so the
+    /// view is genuinely zero-copy).
+    pub player: &'a PlayerState,
+    /// Entity state words (stock `entityState_t` layout), in
+    /// snapshot order.
+    pub entities: &'a [EntityState],
     /// Area visibility mask bytes (`areamask`).
     pub areamask: &'a [u8],
 }
@@ -556,7 +593,7 @@ pub trait Assets {
 
 /// One entity submitted to the scene (stock `refEntity_t` fields,
 /// typed handles; raw flag words keep their stock bit meanings).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SceneEntity {
     /// Stock `reType`.
     pub kind: i32,
@@ -584,7 +621,7 @@ pub struct SceneEntity {
 }
 
 /// The scene camera and frame parameters (stock `refdef_t`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SceneView {
     pub x: i32,
     pub y: i32,
@@ -598,6 +635,8 @@ pub struct SceneView {
     /// Stock `rdflags` bits.
     pub flags: i32,
     pub areamask: [u8; 32],
+    /// Stock `refdef_t` text rows, zeroed when unused.
+    pub text: [[u8; 32]; 8],
 }
 
 /// One scene polygon vertex (stock `polyVert_t`).
@@ -669,10 +708,11 @@ pub trait Draw2d {
     /// `UI_R_SETCOLOR` (adapter); proof.
     fn set_color(&mut self, color: Option<[f32; 4]>);
 
-    /// Draws `shader` stretched over the rectangle, in the
-    /// current color. Caller: `CG_R_DRAWSTRETCHPIC` /
-    /// `UI_R_DRAWSTRETCHPIC` (adapter); proof.
-    fn draw_pic(&mut self, x: f32, y: f32, w: f32, h: f32, shader: ShaderHandle);
+    /// Draws `shader` stretched over the rectangle with texture
+    /// coordinates `st` (s1, t1, s2, t2), in the current color.
+    /// Caller: `CG_R_DRAWSTRETCHPIC` / `UI_R_DRAWSTRETCHPIC`
+    /// (adapter); proof.
+    fn draw_pic(&mut self, x: f32, y: f32, w: f32, h: f32, st: [f32; 4], shader: ShaderHandle);
 
     /// Caller: `CG_GETGLCONFIG` / `UI_GETGLCONFIG` (adapter);
     /// proof (HUD layout).

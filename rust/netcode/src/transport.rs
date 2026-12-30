@@ -158,6 +158,16 @@ pub trait Transport {
     fn send(&mut self, to: Destination, bytes: &[u8]) -> SendOutcome;
 
     fn recv(&mut self) -> Result<Option<Inbound>, AdapterError>;
+
+    /// Registers or replaces endpoint facts supplied by the
+    /// embedder. Adapters with fixed endpoint tables ignore
+    /// it; the callback adapter records them so sends to a
+    /// browser-resolved endpoint route.
+    fn set_endpoint(&mut self, _facts: EndpointFacts) {}
+
+    /// Downcast for the composition root that lent this
+    /// adapter (test drivers read the in-memory outbox).
+    fn as_any_mut(&mut self) -> &mut dyn core::any::Any;
 }
 
 /// Deterministic in-memory adapter for lockstep tests.
@@ -196,6 +206,10 @@ impl InMemoryTransport {
 }
 
 impl Transport for InMemoryTransport {
+    fn as_any_mut(&mut self) -> &mut dyn core::any::Any {
+        self
+    }
+
     fn capabilities(&self) -> Capabilities {
         self.capabilities
     }

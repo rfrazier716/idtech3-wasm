@@ -213,6 +213,10 @@ fn adapter_error(error: &std::io::Error) -> AdapterError {
 }
 
 impl Transport for UdpTransport {
+    fn as_any_mut(&mut self) -> &mut dyn core::any::Any {
+        self
+    }
+
     fn capabilities(&self) -> Capabilities {
         self.effective_capabilities()
     }
@@ -639,10 +643,11 @@ mod tests {
         if !udp_send_permitted() {
             return;
         }
-        use runtime::client_host::{
-            CgameCall, CgameGuest, CgameTrapSink, FrameArgs, InputService, RetainedServices,
-        };
-        use runtime::{ClientCore, ClientHost, ClientSettings, PakFacts, SessionState, Step};
+        use runtime::client_game::{CgameCall, CgameGuest, CgameTrapSink, QvmClient, QvmUi};
+        use runtime::engine::Composition;
+        use runtime::engine::client::ClientHost;
+        use runtime::engine::client::services::{FrameArgs, InputService, RetainedServices};
+        use runtime::{ClientCore, ClientSettings, PakFacts, SessionState, Step};
         struct Fake;
         impl CgameGuest for Fake {
             fn call(
@@ -654,6 +659,12 @@ mod tests {
             }
         }
         impl RetainedServices for Fake {
+            fn as_any_mut(&mut self) -> &mut dyn core::any::Any {
+                self
+            }
+            fn as_any(&self) -> &dyn core::any::Any {
+                self
+            }
             fn render_frame(&mut self, _a: FrameArgs) -> Step {
                 Step::Done
             }
@@ -692,15 +703,34 @@ mod tests {
             userinfo: br"\name\Tester\rate\25000\snaps\20\model\sarge/default".to_vec(),
             ..ClientSettings::default()
         };
-        let mut host = ClientHost::new(ClientCore::new(settings), transport, Fake, Fake, Fake);
+        fn no_server() -> Box<dyn runtime::engine::contracts::ServerGame> {
+            unreachable!("client scenario never builds the server game")
+        }
+        let mut host = ClientHost::new(
+            Composition {
+                server: no_server,
+                client: None,
+            },
+            ClientCore::new(settings),
+            Box::new(transport),
+            Box::new(Fake),
+            Box::new(Fake),
+        );
+        host.build_game_with(Box::new(QvmClient::with_guests(
+            Box::new(QvmUi::empty()),
+            Box::new(Fake),
+            None,
+        )))
+        .unwrap();
         let mut facts = host
+            .state
             .transport
             .resolve(server_addr.to_string().as_bytes())
             .expect("resolve server");
         facts.locality = Locality::Remote;
         host.client_init();
         host.connect_to(facts, 10_000);
-        assert_eq!(host.core.state, SessionState::Connecting);
+        assert_eq!(host.state.core.state, SessionState::Connecting);
         // Server receives getchallenge over real UDP.
         let mut buffer = [0u8; 2048];
         let mut received = Vec::new();
@@ -724,12 +754,12 @@ mod tests {
         // bounded instead of assuming one poll sees the response.
         for _ in 0..200 {
             host.poll_transport(10_100, &PakFacts::default());
-            if host.core.state == SessionState::Challenging {
+            if host.state.core.state == SessionState::Challenging {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert_eq!(host.core.state, SessionState::Challenging);
+        assert_eq!(host.state.core.state, SessionState::Challenging);
         // Server receives squeezed connect, replies connectResponse.
         // Frame like the real client: CL_CheckForResend retransmits
         // connect every 3000ms of frame time, so a lost datagram is
@@ -756,10 +786,10 @@ mod tests {
             connect_packet.starts_with(&[0xff, 0xff, 0xff, 0xff])
                 && connect_packet[4..].starts_with(b"connect "),
             "state {:?}, connect packet {connect_packet:?}",
-            host.core.state
+            host.state.core.state
         );
         host.poll_transport(10_200, &PakFacts::default());
-        assert_eq!(host.core.state, SessionState::Connected);
+        assert_eq!(host.state.core.state, SessionState::Connected);
         host.disconnect(b"quit");
         let mut sequences = Vec::new();
         for _ in 0..200 {

@@ -25,7 +25,7 @@
 
 use alloc::vec::Vec;
 
-use qvm::{Activation, Exit, GuestMemory, Module, ModuleError};
+use qvm::{Activation, Exit, Module, ModuleError};
 
 use super::protocol::{GameAnswer, GameCall, GameModule, TrapSink, TrapStep};
 use crate::guest::{GuestAccess, Trap};
@@ -166,7 +166,7 @@ impl QvmGame {
 
     /// Enters one activation below `stack_top`.
     fn enter(&mut self, call: GameCall, stack_top: u32) -> Result<Frame, Fault> {
-        let mut memory = GuestMemory::new(self.module.data_mut())
+        let mut memory = crate::GuestMemoryAccess::new(self.module.data_mut())
             .expect("module allocation is a power of two plus guard");
         let activation =
             Activation::enter(&mut memory, stack_top, &Self::words(call)).map_err(vm_fault)?;
@@ -189,8 +189,8 @@ impl QvmGame {
             let frame = stack.last_mut().expect("stack never empties mid-drive");
             let exit = {
                 let (program, data) = self.module.program_and_data_mut();
-                let mut memory =
-                    GuestMemory::new(data).expect("module allocation is a power of two plus guard");
+                let mut memory = crate::GuestMemoryAccess::new(data)
+                    .expect("module allocation is a power of two plus guard");
                 frame
                     .activation
                     .run(program, &mut memory)
@@ -200,7 +200,7 @@ impl QvmGame {
                 Exit::Return(value) => {
                     let done = stack.pop().expect("the returning frame");
                     {
-                        let memory = GuestMemory::new(self.module.data_mut())
+                        let memory = crate::GuestMemoryAccess::new(self.module.data_mut())
                             .expect("module allocation is a power of two plus guard");
                         if stack.is_empty() {
                             sink.top_exit(done.call, value.as_i32(), &memory);
@@ -221,7 +221,7 @@ impl QvmGame {
                         .take()
                         .expect("a frame below the top is suspended on a trap");
                     let step = {
-                        let mut memory = GuestMemory::new(self.module.data_mut())
+                        let mut memory = crate::GuestMemoryAccess::new(self.module.data_mut())
                             .expect("module allocation is a power of two plus guard");
                         sink.nested_done(done.call, Ok(answer), &mut memory)?
                     };
@@ -234,7 +234,7 @@ impl QvmGame {
                     // words past the allocation read zero, as
                     // `GuestAccess` masks them.
                     let trap = {
-                        let memory = GuestMemory::new(self.module.data_mut())
+                        let memory = crate::GuestMemoryAccess::new(self.module.data_mut())
                             .expect("module allocation is a power of two plus guard");
                         let mut words = [0i32; abi::TRAP_ARGS];
                         for (i, word) in words.iter_mut().enumerate() {
@@ -243,7 +243,7 @@ impl QvmGame {
                         Trap::new(words[0], &words[1..])
                     };
                     let step = {
-                        let mut memory = GuestMemory::new(self.module.data_mut())
+                        let mut memory = crate::GuestMemoryAccess::new(self.module.data_mut())
                             .expect("module allocation is a power of two plus guard");
                         sink.dispatch(&trap, &mut memory)?
                     };
@@ -267,7 +267,7 @@ impl QvmGame {
         match step {
             TrapStep::Answer(value) => {
                 let frame = stack.last_mut().expect("the suspended frame");
-                let memory = GuestMemory::new(self.module.data_mut())
+                let memory = crate::GuestMemoryAccess::new(self.module.data_mut())
                     .expect("module allocation is a power of two plus guard");
                 frame
                     .activation
@@ -277,7 +277,7 @@ impl QvmGame {
             TrapStep::Nested(call) => {
                 stack.last_mut().expect("the suspended frame").trap = Some((trap, stack_top));
                 {
-                    let memory = GuestMemory::new(self.module.data_mut())
+                    let memory = crate::GuestMemoryAccess::new(self.module.data_mut())
                         .expect("module allocation is a power of two plus guard");
                     _sink.nested_enter(call, stack.len() + 1, &memory);
                 }
@@ -295,7 +295,7 @@ impl QvmGame {
     fn answer(&mut self, call: GameCall, value: i32) -> GameAnswer {
         match call {
             GameCall::ClientConnect { .. } if value != 0 => {
-                let memory = GuestMemory::new(self.module.data_mut())
+                let memory = crate::GuestMemoryAccess::new(self.module.data_mut())
                     .expect("module allocation is a power of two plus guard");
                 let mut text = memory.string(value as u32);
                 text.truncate(DENIAL_LIMIT);

@@ -9,11 +9,18 @@ publish.workspace = true
 [lib]
 name = "engine"
 
+[features]
+# Test observation records (src/observe.rs), forwarded by
+# runtime's harness feature. Never a default feature.
+harness = []
+
 [dependencies]
 abi = { package = "idt3-abi", path = "../abi" }
+client = { package = "idt3-client", path = "../client" }
 collision = { package = "idt3-collision", path = "../collision" }
 contracts = { package = "idt3-contracts", path = "../contracts" }
 formats = { package = "idt3-formats", path = "../formats" }
 netcode = { package = "idt3-netcode", path = "../netcode" }
+script = { package = "idt3-script", path = "../script" }
 server = { package = "idt3-server", path = "../server" }
 vfs = { package = "idt3-vfs", path = "../vfs" }

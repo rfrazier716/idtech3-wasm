@@ -30,12 +30,12 @@ use runtime::audio::voip::{CaptureOutcome, VoipCapture, VoipPacket, VoipReceive,
 use runtime::audio::{MixSettings, Mixer, MixerConfig, OutputSpec, SampleFormat};
 use runtime::cinematics::{CinRequest, CinStatus, Cinematics};
 use runtime::client::{
-    ClientSettings, Effect, Effects, KEYCATCH_CGAME, KEYCATCH_MESSAGE, KEYCATCH_UI,
+    ClientSettings, Effect, Effects, KEYCATCH_CGAME, KEYCATCH_MESSAGE, KEYCATCH_UI, key_for_name,
+    keynum_to_string,
 };
-use runtime::client_host::ui::UiFileLoader;
-use runtime::client_host::{
-    FrameArgs, QvmCgame, Request as ClientRequest, UiCall, key_for_name, keynum_to_string,
-};
+use runtime::engine::client::ClientHost;
+use runtime::engine::client::services::{HostStep, Request as ClientRequest};
+use runtime::engine::contracts::{ClientQuery, KeyEvent, Menu, PointerEvent, StereoEye};
 use runtime::engine::server::{
     EngineRequest, FrameExternal, LifecycleFacts, LifecycleOutcome, PacketExternal, ResumeResult,
     ServerHost, SpawnKind, Step as ServerStep,
@@ -48,7 +48,7 @@ use runtime::render::host::{Host as RenderHost, LogLevel};
 use runtime::render::renderer::{RenderConfig, Renderer};
 use runtime::shim::{AviHandle, AviLeg, AviSession};
 use runtime::vfs::{Candidate, Directory, Listing, MountId, Mounts, Pack, Progress, Query};
-use runtime::{ClientHost, EngineWiring, Fault};
+use runtime::{EngineWiring, Fault};
 
 use crate::CallbackTransport;
 
@@ -60,6 +60,23 @@ fn composition_engine(host: &mut ServerHost) -> &mut CompositionEngine {
         .expect("the server host runs on the composition's services")
 }
 use crate::guests::{CompositionEngine, GuestServices, NoInput};
+
+/// The platform services the composition lent the client host.
+pub fn client_services<G: Gpu + 'static>(host: &mut ClientHost) -> &mut GuestServices<G> {
+    host.state
+        .services
+        .as_any_mut()
+        .downcast_mut::<GuestServices<G>>()
+        .expect("the client host runs on the composition's services")
+}
+
+pub fn client_services_ref<G: Gpu + 'static>(host: &ClientHost) -> &GuestServices<G> {
+    host.state
+        .services
+        .as_any()
+        .downcast_ref::<GuestServices<G>>()
+        .expect("the client host runs on the composition's services")
+}
 use crate::instrument::{self, Drained, Instrument, NS_CLIENT, NS_SERVER};
 use crate::settings::Settings;
 
@@ -690,7 +707,7 @@ enum ChatInput {
 /// The composed raw engine. `G` is the GPU leg: imported
 /// `gl.*` functions in the wasm module, a recording stub
 /// in native tests.
-pub struct EngineComposition<G: Gpu> {
+pub struct EngineComposition<G: Gpu + 'static> {
     pub wiring: EngineWiring,
     pub render_config: RenderConfig,
     pub dma_ring: Vec<u8>,
@@ -700,7 +717,7 @@ pub struct EngineComposition<G: Gpu> {
     /// dispatch, console, cinematics, script set, and
     /// the retained services that own renderer, host
     /// files and packs, and mixer.
-    pub client_host: Box<ClientHost<CallbackTransport, QvmCgame, GuestServices<G>, NoInput>>,
+    pub client_host: Box<ClientHost>,
     /// Server guest host: game QVM trap dispatch and bot
     /// dispatch over the composition engine services.
     pub server_host: Box<ServerHost>,
@@ -953,7 +970,7 @@ fn rest_after(line: &str, tokens: usize) -> String {
     String::from(rest)
 }
 
-impl<G: Gpu> EngineComposition<G> {
+impl<G: Gpu + 'static> EngineComposition<G> {
     pub fn new(make_gpu: fn() -> G) -> Self {
         let output = OutputSpec {
             sample_rate: 48_000,
@@ -965,7 +982,7 @@ impl<G: Gpu> EngineComposition<G> {
         let mut mixer = Mixer::new(output, MixerConfig::default());
         mixer.enable_session();
         let instruments = instrument::shared();
-        let services = GuestServices::with_instruments(
+        let services: GuestServices<G> = GuestServices::with_instruments(
             CompositionHost::default(),
             mixer,
             alloc::rc::Rc::clone(&instruments),
@@ -1006,17 +1023,19 @@ impl<G: Gpu> EngineComposition<G> {
             dma_pos_samples: 0,
             audio_open: None,
             client_host: Box::new(ClientHost::new(
+                runtime::engine::Composition {
+                    server: runtime::qagame::new,
+                    client: Some(runtime::client_game::new),
+                },
                 runtime::ClientCore::new(ClientSettings::default()),
-                transport,
-                QvmCgame::empty(),
-                services,
-                NoInput,
+                Box::new(transport),
+                Box::new(services),
+                Box::new(NoInput),
             )),
             server_host: Box::new(ServerHost::new(
                 runtime::engine::Composition {
                     server: runtime::qagame::new,
-                    // S3 scaffold: client loop not cut over yet.
-                    client: None,
+                    client: Some(runtime::client_game::new),
                 },
                 Box::new(CompositionEngine::with_instruments(alloc::rc::Rc::clone(
                     &instruments,
@@ -1132,9 +1151,9 @@ impl<G: Gpu> EngineComposition<G> {
             4.0 / 3.0
         };
         buf[11312..11316].copy_from_slice(&aspect.to_le_bytes());
-        self.client_host.core.glconfig = buf;
-        self.client_host.screen_facts.vid_width = w;
-        self.client_host.screen_facts.vid_height = h;
+        self.client_host.state.core.glconfig = buf;
+        self.client_host.state.screen_facts.vid_width = w;
+        self.client_host.state.screen_facts.vid_height = h;
     }
 
     fn storage_request(&mut self, mut request: StorageRequest) -> HostRequest {
@@ -1179,7 +1198,7 @@ impl<G: Gpu> EngineComposition<G> {
                             // (shared) for PackedFile supply.
                             // Bytes that are not a pack stay
                             // a loose cache entry.
-                            let host = &mut self.client_host.services.host;
+                            let host = &mut client_services::<G>(&mut self.client_host).host;
                             let length = bytes.len();
                             let shared = Rc::new(bytes);
                             let mounted = host.mount_pack(&request.path, shared.clone());
@@ -1197,8 +1216,7 @@ impl<G: Gpu> EngineComposition<G> {
                                 // the menu leg reopens it.
                                 self.renderer_stale = true;
                             }
-                            self.client_host
-                                .services
+                            client_services::<G>(&mut self.client_host)
                                 .host
                                 .requests
                                 .push(HostRequest::Log {
@@ -1214,8 +1232,7 @@ impl<G: Gpu> EngineComposition<G> {
                                     ),
                                 });
                         } else {
-                            self.client_host
-                                .services
+                            client_services::<G>(&mut self.client_host)
                                 .host
                                 .files
                                 .insert(request.path.clone(), bytes);
@@ -1223,9 +1240,7 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                     StorageValue::Written { .. } => {
                         if matches!(request.kind, StorageKind::Write | StorageKind::Append) {
-                            let entry = self
-                                .client_host
-                                .services
+                            let entry = client_services::<G>(&mut self.client_host)
                                 .host
                                 .files
                                 .entry(request.path.clone())
@@ -1244,8 +1259,7 @@ impl<G: Gpu> EngineComposition<G> {
                 if request.path == SAVED_CONFIG && request.kind == StorageKind::Read {
                     continue;
                 }
-                self.client_host
-                    .services
+                client_services::<G>(&mut self.client_host)
                     .host
                     .requests
                     .push(HostRequest::Log {
@@ -1312,15 +1326,12 @@ impl<G: Gpu> EngineComposition<G> {
                     // the same request order.
                     let from = String::from_utf8_lossy(&from).into_owned();
                     let to = String::from_utf8_lossy(&to).into_owned();
-                    let bytes = self
-                        .client_host
-                        .services
+                    let bytes = client_services::<G>(&mut self.client_host)
                         .host
                         .files
                         .remove(&from)
                         .unwrap_or_default();
-                    self.client_host
-                        .services
+                    client_services::<G>(&mut self.client_host)
                         .host
                         .files
                         .insert(to.clone(), bytes.clone());
@@ -1349,7 +1360,11 @@ impl<G: Gpu> EngineComposition<G> {
                     // only learns of a write when it completes,
                     // so replay the ones still pending.
                     let path = String::from_utf8_lossy(&path).into_owned();
-                    let mut bytes = self.client_host.services.host.files.get(&path).cloned();
+                    let mut bytes = client_services::<G>(&mut self.client_host)
+                        .host
+                        .files
+                        .get(&path)
+                        .cloned();
                     // Ids ascend in request order.
                     for pending in self.pending_storage.values() {
                         if pending.path != path {
@@ -1398,7 +1413,9 @@ impl<G: Gpu> EngineComposition<G> {
                     // gamestate: remount under the feed (the
                     // spawn restart already did, so this is
                     // the same generation), re-sync server.
-                    self.client_host.services.host.restart_packs(checksum_feed);
+                    client_services::<G>(&mut self.client_host)
+                        .host
+                        .restart_packs(checksum_feed);
                     self.sync_server_files();
                     requests.push(HostRequest::Log {
                         text: alloc::format!("raw: filesystem restart feed {checksum_feed}"),
@@ -1413,7 +1430,7 @@ impl<G: Gpu> EngineComposition<G> {
                     data,
                 } => {
                     self.voip_receive
-                        .set_demo_playing(self.client_host.core.demo_playing);
+                        .set_demo_playing(self.client_host.state.core.demo_playing);
                     let legs = self
                         .voip_receive
                         .receive(sender, generation, sequence, frames, flags, &data);
@@ -1422,17 +1439,19 @@ impl<G: Gpu> EngineComposition<G> {
                         for sample in &leg.samples {
                             bytes.extend_from_slice(&sample.to_le_bytes());
                         }
-                        self.client_host.services.mixer.push_raw_samples(
-                            leg.stream,
-                            leg.samples.len(),
-                            leg.sample_rate,
-                            2,
-                            1,
-                            &bytes,
-                            leg.gain,
-                            leg.entity,
-                            &MixSettings::default(),
-                        );
+                        client_services::<G>(&mut self.client_host)
+                            .mixer
+                            .push_raw_samples(
+                                leg.stream,
+                                leg.samples.len(),
+                                leg.sample_rate,
+                                2,
+                                1,
+                                &bytes,
+                                leg.gain,
+                                leg.entity,
+                                &MixSettings::default(),
+                            );
                     }
                 }
                 Effect::Send { to, bytes } => {
@@ -1546,7 +1565,7 @@ impl<G: Gpu> EngineComposition<G> {
         };
         if seed != 0 && self.harness_seed != seed {
             self.harness_seed = seed;
-            let host = &mut self.client_host.services.host;
+            let host = &mut client_services::<G>(&mut self.client_host).host;
             host.seed_rng(seed);
             // Com_Init qport: Com_RandomBytes into an int,
             // then Netchan_Init(qport & 0xffff) registers
@@ -1558,7 +1577,7 @@ impl<G: Gpu> EngineComposition<G> {
             for i in 0..4 {
                 qport |= ((host.rand_next() % 256) as i32) << (i * 8);
             }
-            self.client_host.core.settings.qport = qport & 0xffff;
+            self.client_host.state.core.settings.qport = qport & 0xffff;
             self.pending_qkey_draws = true;
         }
     }
@@ -1610,7 +1629,7 @@ impl<G: Gpu> EngineComposition<G> {
             // dominated the raw bot-match wall time. The
             // first chunk truncates, later chunks append,
             // in request order before DONE markers.
-            let files = &mut self.client_host.services.host.files;
+            let files = &mut client_services::<G>(&mut self.client_host).host.files;
             if first {
                 files.insert(path.clone(), text.clone().into_bytes());
             } else {
@@ -1641,7 +1660,7 @@ impl<G: Gpu> EngineComposition<G> {
     fn refresh_client_net(&mut self) {
         self.instruments
             .borrow_mut()
-            .observe_client(&self.client_host.core);
+            .observe_client(&self.client_host.state.core);
     }
 
     fn sync_server_cvars(&mut self) {
@@ -1694,13 +1713,13 @@ impl<G: Gpu> EngineComposition<G> {
     /// gates it. The log leg stays beside this; print
     /// here is the in-game console, not the host log.
     fn console_print(&mut self, text: &str) {
-        let services = &self.client_host.services;
+        let services = client_services_ref::<G>(&self.client_host);
         if services.cvars.integer(b"cl_noprint") != 0 {
             return;
         }
         let now_ms = services.host.clock_ms;
         let width = (self.render_config.vid_width / 8 - 2).max(1) as usize;
-        self.client_host.console.print(text, now_ms, width);
+        self.client_host.state.console.print(text, now_ms, width);
     }
 
     /// One line a console command prints: the in-game console
@@ -1730,7 +1749,7 @@ impl<G: Gpu> EngineComposition<G> {
             ("r_dynamiclight", "1", ARCHIVE),
             ("con_notifytime", "3", ARCHIVE),
         ];
-        let services = &mut self.client_host.services;
+        let services = client_services::<G>(&mut self.client_host);
         for (name, value, flags) in userinfo.into_iter().chain(engine) {
             // Cvar_Get refuses only a bad name or a full
             // table, neither possible for these at startup.
@@ -1744,22 +1763,31 @@ impl<G: Gpu> EngineComposition<G> {
     fn exec_configs(&mut self, requests: &mut Vec<HostRequest>) {
         self.register_engine_cvars();
         let startup = self.settings.clone();
-        match self.client_host.services.host.read_named("default.cfg") {
+        match client_services::<G>(&mut self.client_host)
+            .host
+            .read_named("default.cfg")
+        {
             Some(bytes) => self.exec_config(&bytes, &startup, requests),
             None => Self::log_req(requests, String::from("Couldn't load default.cfg")),
         }
-        if let Some(bytes) = self.client_host.services.host.files.get(SAVED_CONFIG) {
+        if let Some(bytes) = client_services::<G>(&mut self.client_host)
+            .host
+            .files
+            .get(SAVED_CONFIG)
+        {
             let bytes = bytes.clone();
             self.exec_config(&bytes, &startup, requests);
         }
         // Running them is not a change to save.
-        self.client_host.services.cvars.modified_flags &= !runtime::flag::ARCHIVE;
-        self.client_host.core.input.bindings_modified = false;
+        client_services::<G>(&mut self.client_host)
+            .cvars
+            .modified_flags &= !runtime::flag::ARCHIVE;
+        self.client_host.state.core.input.bindings_modified = false;
         self.saved_config = self.config_text();
     }
 
     fn exec_config(&mut self, bytes: &[u8], startup: &Settings, requests: &mut Vec<HostRequest>) {
-        let now_ms = self.client_host.services.host.clock_ms;
+        let now_ms = client_services::<G>(&mut self.client_host).host.clock_ms;
         for line in split_commands(&String::from_utf8_lossy(bytes)) {
             let toks = tokenize(&line);
             let is_set = toks.first().is_some_and(|cmd| {
@@ -1776,7 +1804,7 @@ impl<G: Gpu> EngineComposition<G> {
 
     fn config_text(&mut self) -> Vec<u8> {
         let mut text = self.client_host.write_bindings();
-        let services = &mut self.client_host.services;
+        let services = client_services::<G>(&mut self.client_host);
         text.extend(services.cvars.archive(&mut services.out));
         services.out.take();
         text
@@ -1785,15 +1813,20 @@ impl<G: Gpu> EngineComposition<G> {
     /// Com_WriteConfiguration: save when an archived variable or
     /// a binding changed.
     fn save_config(&mut self, requests: &mut Vec<HostRequest>) {
-        let cvars_changed =
-            self.client_host.services.cvars.modified_flags & runtime::flag::ARCHIVE != 0;
+        let cvars_changed = client_services::<G>(&mut self.client_host)
+            .cvars
+            .modified_flags
+            & runtime::flag::ARCHIVE
+            != 0;
         if !self.default_config_run
-            || !(cvars_changed || self.client_host.core.input.bindings_modified)
+            || !(cvars_changed || self.client_host.state.core.input.bindings_modified)
         {
             return;
         }
-        self.client_host.services.cvars.modified_flags &= !runtime::flag::ARCHIVE;
-        self.client_host.core.input.bindings_modified = false;
+        client_services::<G>(&mut self.client_host)
+            .cvars
+            .modified_flags &= !runtime::flag::ARCHIVE;
+        self.client_host.state.core.input.bindings_modified = false;
         let text = self.config_text();
         if text == self.saved_config {
             return;
@@ -1819,7 +1852,7 @@ impl<G: Gpu> EngineComposition<G> {
     fn draw_console_notify(&mut self, now_ms: i32) {
         // Refresh config from cvars, binder refresh shape.
         let (notify_ms, notify_lines, autoclear, autochat) = {
-            let cvars = &self.client_host.services.cvars;
+            let cvars = &client_services::<G>(&mut self.client_host).cvars;
             (
                 (cvars.value(b"con_notifytime") * 1000.0) as i32,
                 {
@@ -1831,6 +1864,7 @@ impl<G: Gpu> EngineComposition<G> {
             )
         };
         self.client_host
+            .state
             .console
             .set_config(runtime::console_ui::ConsoleConfig {
                 autoclear,
@@ -1841,7 +1875,7 @@ impl<G: Gpu> EngineComposition<G> {
         // Con_DrawConsole draws them over a running game only,
         // and Con_DrawNotify leaves them and the chat field off
         // a menu; the intermission scoreboard keeps the lines.
-        let core = &self.client_host.core;
+        let core = &self.client_host.state.core;
         let in_game = matches!(
             core.state,
             runtime::client::SessionState::Active | runtime::client::SessionState::Demo
@@ -1849,17 +1883,21 @@ impl<G: Gpu> EngineComposition<G> {
         let covered = core.input.catcher & (KEYCATCH_UI | KEYCATCH_CGAME) != 0;
         let intermission = core.snap.player[1].as_i32() == PM_INTERMISSION;
         let lines = if in_game && notify_ms > 0 && (!covered || intermission) {
-            self.client_host.console.notify_lines(now_ms)
+            self.client_host.state.console.notify_lines(now_ms)
         } else {
             Vec::new()
         };
         let chat = (in_game && !covered && core.input.catcher & KEYCATCH_MESSAGE != 0)
-            .then(|| self.client_host.console.draw(0, now_ms));
-        if (lines.is_empty() && chat.is_none()) || self.client_host.services.renderer.is_none() {
+            .then(|| self.client_host.state.console.draw(0, now_ms));
+        if (lines.is_empty() && chat.is_none())
+            || client_services::<G>(&mut self.client_host)
+                .renderer
+                .is_none()
+        {
             return;
         }
         if self.console_charset.is_none() {
-            let services = &mut self.client_host.services;
+            let services = client_services::<G>(&mut self.client_host);
             let renderer = services.renderer.as_mut().expect("checked");
             self.console_charset = renderer
                 .register_shader("gfx/2d/bigchars", false, &mut services.host)
@@ -1879,7 +1917,7 @@ impl<G: Gpu> EngineComposition<G> {
             [1.0, 0.0, 1.0, 1.0],
             [1.0, 1.0, 1.0, 1.0],
         ];
-        let services = &mut self.client_host.services;
+        let services = client_services::<G>(&mut self.client_host);
         let renderer = services.renderer.as_mut().expect("checked");
         let mut v = 0.0f32;
         for line in &lines {
@@ -2038,7 +2076,7 @@ impl<G: Gpu> EngineComposition<G> {
                     self.cmd_wait = if n < 0 { 1 } else { n };
                 }
                 "screenshotjpeg" | "screenshot" => {
-                    self.client_host.services.queue_screenshot(&arg);
+                    client_services::<G>(&mut self.client_host).queue_screenshot(&arg);
                     Self::log_req(
                         requests,
                         alloc::format!(
@@ -2067,7 +2105,7 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                     self.record_cvar(&name, &value);
                     if name == "timedemo" {
-                        self.client_host.core.settings.timedemo = value != "0";
+                        self.client_host.state.core.settings.timedemo = value != "0";
                     }
                     if instrument::Instruments::ON
                         && name == "harness_seed"
@@ -2081,7 +2119,7 @@ impl<G: Gpu> EngineComposition<G> {
                         // C reads harness_seed once in
                         // Com_Init, before startup commands.
                         self.harness_seed = seed;
-                        let host = &mut self.client_host.services.host;
+                        let host = &mut client_services::<G>(&mut self.client_host).host;
                         host.seed_rng(seed);
                         for _ in 0..(4 + 2048) {
                             let _ = host.rand_next();
@@ -2126,13 +2164,13 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                     {
                         let config = self.render_config.clone();
-                        let services = &mut self.client_host.services;
+                        let services = client_services::<G>(&mut self.client_host);
                         if let Some(renderer) = services.renderer.as_mut() {
                             renderer.sync_runtime_config(config, &mut services.host);
                         }
                     }
                     {
-                        let services = &mut self.client_host.services;
+                        let services = client_services::<G>(&mut self.client_host);
                         let _ = services.cvars.set_safe(
                             name.as_bytes(),
                             Some(value.as_bytes()),
@@ -2157,12 +2195,14 @@ impl<G: Gpu> EngineComposition<G> {
                     Self::log_req(requests, alloc::format!("raw exec: set {name} {value}"));
                 }
                 "exec" | "execq" => {
-                    match self.client_host.services.host.read_named(&arg).or_else(|| {
-                        self.client_host
-                            .services
-                            .host
-                            .read_named(&alloc::format!("{arg}.cfg"))
-                    }) {
+                    match client_services::<G>(&mut self.client_host)
+                        .host
+                        .read_named(&arg)
+                        .or_else(|| {
+                            client_services::<G>(&mut self.client_host)
+                                .host
+                                .read_named(&alloc::format!("{arg}.cfg"))
+                        }) {
                         Some(bytes) => {
                             let text = String::from_utf8_lossy(&bytes).into_owned();
                             // exec inserts ahead of remaining
@@ -2188,7 +2228,9 @@ impl<G: Gpu> EngineComposition<G> {
                         .get(&arg)
                         .map(String::from)
                         .or_else(|| {
-                            let v = self.client_host.services.cvars.string(arg.as_bytes());
+                            let v = client_services::<G>(&mut self.client_host)
+                                .cvars
+                                .string(arg.as_bytes());
                             if v.is_empty() {
                                 None
                             } else {
@@ -2264,9 +2306,10 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                 }
                 "toggleconsole" => {
-                    let catcher = self.client_host.core.input.catcher ^ 1;
+                    let catcher = self.client_host.state.core.input.catcher ^ 1;
                     let e = self
                         .client_host
+                        .state
                         .core
                         .set_key_catcher(catcher, now_ms as u32);
                     self.settle_effects(e, requests);
@@ -2282,11 +2325,11 @@ impl<G: Gpu> EngineComposition<G> {
                     self.settle_host_step(step, requests);
                 }
                 "configstrings" => {
-                    if self.client_host.core.state != runtime::client::SessionState::Active {
+                    if self.client_host.state.core.state != runtime::client::SessionState::Active {
                         Self::log_req(requests, String::from("Not connected to a server."));
                     } else {
                         for i in 0..1024 {
-                            if let Some(cs) = self.client_host.core.configstrings.get(i)
+                            if let Some(cs) = self.client_host.state.core.configstrings.get(i)
                                 && !cs.is_empty()
                             {
                                 Self::log_req(
@@ -2299,15 +2342,11 @@ impl<G: Gpu> EngineComposition<G> {
                 }
                 "demo" => {
                     if !self.ui_menu_active
-                        && self
-                            .client_host
-                            .services
+                        && client_services::<G>(&mut self.client_host)
                             .host
                             .read_named(&alloc::format!("demos/{arg}.dm_68"))
                             .is_none()
-                        && self
-                            .client_host
-                            .services
+                        && client_services::<G>(&mut self.client_host)
                             .host
                             .read_named(&alloc::format!("demos/{arg}"))
                             .is_none()
@@ -2317,27 +2356,26 @@ impl<G: Gpu> EngineComposition<G> {
                     let bytes = ["dm_71", "dm_68", "dm_67", "dm_66"]
                         .iter()
                         .find_map(|ext| {
-                            self.client_host
-                                .services
+                            client_services::<G>(&mut self.client_host)
                                 .host
                                 .read_named(&alloc::format!("demos/{arg}.{ext}"))
                         })
                         .or_else(|| {
-                            self.client_host
-                                .services
+                            client_services::<G>(&mut self.client_host)
                                 .host
                                 .read_named(&alloc::format!("demos/{arg}"))
                         });
                     match bytes {
                         Some(bytes) => {
-                            if !self.client_host.core.lifecycle.running {
-                                let e = self.client_host.core.client_init();
+                            if !self.client_host.state.core.lifecycle.running {
+                                let e = self.client_host.state.core.client_init();
                                 self.settle_effects(e, requests);
                             }
-                            let e =
-                                self.client_host
-                                    .core
-                                    .start_demo_playback(arg.as_bytes(), true, 71);
+                            let e = self.client_host.state.core.start_demo_playback(
+                                arg.as_bytes(),
+                                true,
+                                71,
+                            );
                             self.settle_effects(e, requests);
                             Self::log_req(
                                 requests,
@@ -2368,8 +2406,8 @@ impl<G: Gpu> EngineComposition<G> {
                         }
                         self.server_running = false;
                     }
-                    let in_session =
-                        self.client_host.core.state != runtime::client::SessionState::Disconnected;
+                    let in_session = self.client_host.state.core.state
+                        != runtime::client::SessionState::Disconnected;
                     self.demo_feed = None;
                     self.loopback_connected = false;
                     self.snapshot_reseeded = false;
@@ -2380,12 +2418,12 @@ impl<G: Gpu> EngineComposition<G> {
                     // (Leave Arena leaves its own open), then
                     // SCR_DrawScreenField shows the main one,
                     // as it does whenever no menu is up.
-                    let menu_up = self.client_host.core.input.catcher & KEYCATCH_UI != 0;
+                    let menu_up = self.client_host.state.core.input.catcher & KEYCATCH_UI != 0;
                     if self.ui_menu_active && (in_session || !menu_up) {
                         // UIMENU_NONE is 0, UIMENU_MAIN 1
                         // (ui_public.h).
-                        let _ = self.call_ui(UiCall::SetActiveMenu { menu: 0 });
-                        let _ = self.call_ui(UiCall::SetActiveMenu { menu: 1 });
+                        self.set_active_menu(Menu::None);
+                        self.set_active_menu(Menu::Main);
                     }
                 }
                 "connect" => {
@@ -2399,12 +2437,12 @@ impl<G: Gpu> EngineComposition<G> {
                             locality: runtime::transport::Locality::Local,
                             ip: None,
                         };
-                        if !self.client_host.core.lifecycle.running {
-                            let e = self.client_host.core.client_init();
+                        if !self.client_host.state.core.lifecycle.running {
+                            let e = self.client_host.state.core.client_init();
                             self.settle_effects(e, requests);
                         }
                         self.seed_userinfo(now_ms, requests);
-                        self.client_host.transport.set_endpoint(facts.clone());
+                        self.client_host.state.transport.set_endpoint(facts.clone());
                         self.snapshot_reseeded = false;
                         let step = self.client_host.connect_to(facts, now_ms);
                         self.settle_effects_performed(step.effects, requests, true, false);
@@ -2430,9 +2468,7 @@ impl<G: Gpu> EngineComposition<G> {
                     if !self.ui_menu_active || self.packs_pending() {
                         return false;
                     }
-                    let bsp = self
-                        .client_host
-                        .services
+                    let bsp = client_services::<G>(&mut self.client_host)
                         .host
                         .read_named(&alloc::format!("maps/{arg}.bsp"));
                     match bsp {
@@ -2444,17 +2480,16 @@ impl<G: Gpu> EngineComposition<G> {
                                 // SV_SpawnServer clears the pause
                                 // the menu it was started from set.
                                 let mut out = runtime::Output::default();
-                                self.client_host.services.cvars.set(
+                                client_services::<G>(&mut self.client_host).cvars.set(
                                     b"cl_paused",
                                     Some(b"0"),
                                     true,
                                     &mut out,
                                 );
                                 self.reopen_renderer(requests, false);
-                                let _ = self.client_host.services.load_collision(&bytes);
-                                let world = self
-                                    .client_host
-                                    .services
+                                let _ = client_services::<G>(&mut self.client_host)
+                                    .load_collision(&bytes);
+                                let world = client_services::<G>(&mut self.client_host)
                                     .load_world(&alloc::format!("maps/{arg}.bsp"));
                                 Self::log_req(
                                     requests,
@@ -2588,9 +2623,9 @@ impl<G: Gpu> EngineComposition<G> {
         // Input buttons; the rest (+scores, +zoom) are cgame's.
         if cmd.starts_with('+') || cmd.starts_with('-') {
             let bare = &cmd[1..];
-            if bare == "scores" || self.client_host.core.is_cgame_command(cmd.as_bytes()) {
+            if bare == "scores" || self.client_host.state.core.is_cgame_command(cmd.as_bytes()) {
                 let argv: Vec<Vec<u8>> = toks.iter().map(|t| t.clone().into_bytes()).collect();
-                match self.client_host.cgame_console_command(argv) {
+                match self.client_host.session_console_command(argv) {
                     Ok((_, step)) => self.settle_host_step(step, requests),
                     Err(f) => {
                         Self::log_req(requests, alloc::format!("raw cgame command fault {f:?}"))
@@ -2600,6 +2635,7 @@ impl<G: Gpu> EngineComposition<G> {
             }
             let e = self
                 .client_host
+                .state
                 .core
                 .input_command(cmd.as_bytes(), None, now_ms as u32);
             self.settle_effects(e, requests);
@@ -2608,15 +2644,16 @@ impl<G: Gpu> EngineComposition<G> {
         if cmd == "centerview" {
             let e = self
                 .client_host
+                .state
                 .core
                 .input_command(cmd.as_bytes(), None, now_ms as u32);
             self.settle_effects(e, requests);
             return true;
         }
         // Cgame registered commands.
-        if self.client_host.core.is_cgame_command(cmd.as_bytes()) {
+        if self.client_host.state.core.is_cgame_command(cmd.as_bytes()) {
             let argv: Vec<Vec<u8>> = toks.iter().map(|t| t.clone().into_bytes()).collect();
-            match self.client_host.cgame_console_command(argv) {
+            match self.client_host.session_console_command(argv) {
                 Ok((claimed, step)) => {
                     self.settle_host_step(step, requests);
                     if claimed {
@@ -2642,17 +2679,14 @@ impl<G: Gpu> EngineComposition<G> {
         if self.ui_menu_active {
             // UI argv traps read current console tokens in
             // C; runtime UI dispatch reads core argv.
-            self.client_host
-                .core
-                .set_command_argv(toks.iter().map(|t| t.clone().into_bytes()).collect());
-            match self.call_ui_requests(
-                UiCall::ConsoleCommand {
-                    real_time_ms: now_ms,
-                },
-                requests,
-            ) {
-                Ok(v) if v != 0 => return true,
-                Ok(_) => {}
+            let argv: Vec<Vec<u8>> = toks.iter().map(|t| t.clone().into_bytes()).collect();
+            self.stage_ui_loader();
+            match self.client_host.shell_console_command(argv) {
+                Ok((true, step)) => {
+                    self.settle_shell_step(step, requests);
+                    return true;
+                }
+                Ok((false, step)) => self.settle_shell_step(step, requests),
                 Err(fault) => {
                     let text = match fault {
                         Fault::Drop(text) | Fault::Fatal(text) => text,
@@ -2672,16 +2706,17 @@ impl<G: Gpu> EngineComposition<G> {
         }
         // Forward to server as reliable client command.
         let connected = matches!(
-            self.client_host.core.state,
+            self.client_host.state.core.state,
             runtime::client::SessionState::Connected
                 | runtime::client::SessionState::Loading
                 | runtime::client::SessionState::Primed
                 | runtime::client::SessionState::Active
         );
-        if connected && !self.client_host.core.demo_playing {
+        if connected && !self.client_host.state.core.demo_playing {
             let text = if toks.len() > 1 { part } else { &toks[0] };
             let e = self
                 .client_host
+                .state
                 .core
                 .add_reliable_command(text.as_bytes(), false);
             self.settle_effects(e, requests);
@@ -2735,11 +2770,7 @@ impl<G: Gpu> EngineComposition<G> {
     /// BSP into collision and inits the cgame guest (the
     /// CL_InitCGame leg), RunCommand queues, local server
     /// and restarts log as named remainders.
-    fn settle_host_step(
-        &mut self,
-        step: runtime::client_host::HostStep,
-        requests: &mut Vec<HostRequest>,
-    ) {
+    fn settle_host_step(&mut self, step: HostStep, requests: &mut Vec<HostRequest>) {
         // C CL_DownloadsComplete order: effects before
         // LoadLevel, CL_InitCGame with fresh cp and three
         // writes, then sends the gamestate step carried
@@ -2764,13 +2795,11 @@ impl<G: Gpu> EngineComposition<G> {
         self.settle_effects_performed(effects, requests, true, false);
         for mapname in load_maps {
             let map = String::from_utf8_lossy(&mapname).into_owned();
-            if let Some(bytes) = self
-                .client_host
-                .services
+            if let Some(bytes) = client_services::<G>(&mut self.client_host)
                 .host
                 .read_named(&alloc::format!("maps/{map}.bsp"))
             {
-                let _ = self.client_host.services.load_collision(&bytes);
+                let _ = client_services::<G>(&mut self.client_host).load_collision(&bytes);
             }
             match self.init_cgame_requests(requests) {
                 Ok(_) => Self::log_req(
@@ -2795,13 +2824,11 @@ impl<G: Gpu> EngineComposition<G> {
             match request {
                 ClientRequest::LoadMap { mapname } => {
                     let map = String::from_utf8_lossy(&mapname).into_owned();
-                    if let Some(bytes) = self
-                        .client_host
-                        .services
+                    if let Some(bytes) = client_services::<G>(&mut self.client_host)
                         .host
                         .read_named(&alloc::format!("maps/{map}.bsp"))
                     {
-                        let _ = self.client_host.services.load_collision(&bytes);
+                        let _ = client_services::<G>(&mut self.client_host).load_collision(&bytes);
                     }
                     match self.init_cgame_requests(requests) {
                         Ok(_) => Self::log_req(
@@ -2827,8 +2854,12 @@ impl<G: Gpu> EngineComposition<G> {
                     self.reopen_renderer(requests, true);
                 }
                 ClientRequest::RestartSound => {
-                    self.client_host.services.mixer.flush_playback();
-                    self.client_host.services.mixer.enable_session();
+                    client_services::<G>(&mut self.client_host)
+                        .mixer
+                        .flush_playback();
+                    client_services::<G>(&mut self.client_host)
+                        .mixer
+                        .enable_session();
                 }
                 ClientRequest::LocalServer { start, mapname } => {
                     if start {
@@ -2852,10 +2883,13 @@ impl<G: Gpu> EngineComposition<G> {
     /// CL_GenerateQKey does on a fresh home; without a
     /// GUID the game rejects the seat.
     fn seed_userinfo(&mut self, now_ms: i32, requests: &mut Vec<HostRequest>) {
-        if !self.client_host.core.settings.userinfo.is_empty() {
+        if !self.client_host.state.core.settings.userinfo.is_empty() {
             return;
         }
-        let qkey = match self.client_host.services.host.read_named("qkey") {
+        let qkey = match client_services::<G>(&mut self.client_host)
+            .host
+            .read_named("qkey")
+        {
             Some(bytes) if bytes.len() == 2048 => bytes,
             _ => {
                 // QKey bytes come off the host stream:
@@ -2872,8 +2906,7 @@ impl<G: Gpu> EngineComposition<G> {
                         (state >> 33) as u8
                     })
                     .collect();
-                self.client_host
-                    .services
+                client_services::<G>(&mut self.client_host)
                     .host
                     .files
                     .insert(String::from("qkey"), bytes.clone());
@@ -2907,7 +2940,7 @@ impl<G: Gpu> EngineComposition<G> {
             info.push(b'\\');
             info.extend_from_slice(value.as_bytes());
         }
-        self.client_host.core.settings.userinfo = info;
+        self.client_host.state.core.settings.userinfo = info;
     }
 
     /// What the client and cgame know of a server of their own
@@ -2915,9 +2948,9 @@ impl<G: Gpu> EngineComposition<G> {
     /// pause, and cgame draws no network lag graph.
     fn settle_local_server(&mut self) {
         let local = self.server_running;
-        self.client_host.core.settings.local_server = local;
+        self.client_host.state.core.settings.local_server = local;
         let mut out = runtime::Output::default();
-        self.client_host.services.cvars.set(
+        client_services::<G>(&mut self.client_host).cvars.set(
             b"sv_running",
             Some(if local { b"1" } else { b"0" }),
             true,
@@ -2931,10 +2964,13 @@ impl<G: Gpu> EngineComposition<G> {
     /// clock and commands.
     fn settle_pause(&mut self) {
         let paused = self.server_running
-            && self.client_host.services.cvars.integer(b"cl_paused") != 0
+            && client_services::<G>(&mut self.client_host)
+                .cvars
+                .integer(b"cl_paused")
+                != 0
             && self.server_host.console_mut().cvars.integer(b"sv_paused") != 0;
-        self.client_host.core.input.paused = paused;
-        self.client_host.core.settings.paused = paused;
+        self.client_host.state.core.input.paused = paused;
+        self.client_host.state.core.settings.paused = paused;
     }
 
     /// Puts an open menu's cursor under an unlocked pointer.
@@ -2944,7 +2980,7 @@ impl<G: Gpu> EngineComposition<G> {
     /// pixels, not menu units; a UI with the other clamp would
     /// sit off to the side on such a screen.
     fn point_menu_at(&mut self, x: i32, y: i32) {
-        if !self.ui_menu_active || self.client_host.core.input.catcher & KEYCATCH_UI == 0 {
+        if !self.ui_menu_active || self.client_host.state.core.input.catcher & KEYCATCH_UI == 0 {
             return;
         }
         let width = self.render_config.vid_width as f32;
@@ -2954,22 +2990,20 @@ impl<G: Gpu> EngineComposition<G> {
         let x_scale = if bar > 0.0 { y_scale } else { width / 640.0 };
         // Menu place from the clamp, which is `bar` left of 0.
         let right = (x as f32 - bar) / x_scale + bar;
-        let _ = self.call_ui(UiCall::MouseEvent {
-            dx: -10000,
-            dy: -10000,
-        });
-        let _ = self.call_ui(UiCall::MouseEvent {
-            dx: (right + 0.5) as i32,
-            dy: (y as f32 / y_scale + 0.5) as i32,
-        });
+        self.pointer_event(-10000, -10000);
+        self.pointer_event((right + 0.5) as i32, (y as f32 / y_scale + 0.5) as i32);
     }
 
     /// Key_SetCatcher: the UI traps read the console's copy of
     /// the catcher and the client core judges input by its own,
     /// so both are written.
     fn set_catcher(&mut self, catcher: i32, time_ms: u32, requests: &mut Vec<HostRequest>) {
-        self.client_host.console.set_catcher(catcher);
-        let effects = self.client_host.core.set_key_catcher(catcher, time_ms);
+        self.client_host.state.console.set_catcher(catcher);
+        let effects = self
+            .client_host
+            .state
+            .core
+            .set_key_catcher(catcher, time_ms);
         self.settle_effects(effects, requests);
     }
 
@@ -2982,8 +3016,8 @@ impl<G: Gpu> EngineComposition<G> {
         requests: &mut Vec<HostRequest>,
     ) -> Result<(), Fault> {
         let asked = match mode {
-            "messagemode3" => Some(self.client_host.cgame_crosshair_player()?),
-            "messagemode4" => Some(self.client_host.cgame_last_attacker()?),
+            "messagemode3" => Some(self.client_host.query(ClientQuery::CrosshairPlayer)?),
+            "messagemode4" => Some(self.client_host.query(ClientQuery::LastAttacker)?),
             _ => None,
         };
         let target = match asked {
@@ -2993,12 +3027,13 @@ impl<G: Gpu> EngineComposition<G> {
             }
             None => None,
         };
-        let catcher = self.client_host.core.input.catcher;
-        self.client_host.console.set_catcher(catcher);
+        let catcher = self.client_host.state.core.input.catcher;
+        self.client_host.state.console.set_catcher(catcher);
         self.client_host
+            .state
             .console
             .toggle_chat(mode == "messagemode2", target);
-        let catcher = self.client_host.console.catcher();
+        let catcher = self.client_host.state.console.catcher();
         self.set_catcher(catcher, now_ms as u32, requests);
         Ok(())
     }
@@ -3008,11 +3043,11 @@ impl<G: Gpu> EngineComposition<G> {
     fn chat_input(&mut self, input: ChatInput, time_ms: u32, requests: &mut Vec<HostRequest>) {
         use runtime::console_ui::{ConsoleEffect, ConsoleFacts};
         let facts = ConsoleFacts {
-            active: self.client_host.core.state == runtime::client::SessionState::Active,
+            active: self.client_host.state.core.state == runtime::client::SessionState::Active,
             ..ConsoleFacts::default()
         };
-        let catcher = self.client_host.core.input.catcher;
-        let console = &mut self.client_host.console;
+        let catcher = self.client_host.state.core.input.catcher;
+        let console = &mut self.client_host.state.console;
         console.set_catcher(catcher);
         let effects = match input {
             ChatInput::Key(key) => console.key_facts(key, None, true, &facts),
@@ -3028,6 +3063,7 @@ impl<G: Gpu> EngineComposition<G> {
                 };
                 let sent = self
                     .client_host
+                    .state
                     .core
                     .add_reliable_command(line.as_bytes(), false);
                 self.settle_effects(sent, requests);
@@ -3044,13 +3080,16 @@ impl<G: Gpu> EngineComposition<G> {
     /// playable. With a menu up it is the menu's.
     fn escape_key(&mut self, time_ms: u32, requests: &mut Vec<HostRequest>) {
         const K_ESCAPE: i32 = 27;
-        let catcher = self.client_host.core.input.catcher;
+        let catcher = self.client_host.state.core.input.catcher;
         if catcher & KEYCATCH_MESSAGE != 0 {
             self.chat_input(ChatInput::Key(K_ESCAPE), time_ms, requests);
         } else if catcher & KEYCATCH_CGAME != 0 {
             self.set_catcher(catcher & !KEYCATCH_CGAME, time_ms, requests);
-            match self.client_host.cgame_event_handling(0) {
-                Ok(step) => self.settle_host_step(step, requests),
+            match self
+                .client_host
+                .query(ClientQuery::EventHandling { kind: 0 })
+            {
+                Ok((_, step)) => self.settle_host_step(step, requests),
                 Err(fault) => Self::log_req(requests, alloc::format!("cgame: {fault:?}")),
             }
         } else if self.ui_menu_active {
@@ -3063,14 +3102,12 @@ impl<G: Gpu> EngineComposition<G> {
         use runtime::client::SessionState;
         const K_ESCAPE: i32 = 27;
         if catcher & KEYCATCH_UI != 0 {
-            let _ = self.call_ui(UiCall::KeyEvent {
-                key: K_ESCAPE,
-                down: true,
-            });
-        } else if self.client_host.core.state == SessionState::Active && self.demo_feed.is_none() {
-            // UIMENU_INGAME is 2 in ui_public.h.
-            let _ = self.call_ui(UiCall::SetActiveMenu { menu: 2 });
-        } else if self.client_host.core.state != SessionState::Disconnected {
+            self.shell_key_event(K_ESCAPE, true);
+        } else if self.client_host.state.core.state == SessionState::Active
+            && self.demo_feed.is_none()
+        {
+            self.set_active_menu(Menu::InGame);
+        } else if self.client_host.state.core.state != SessionState::Disconnected {
             self.queue_command("disconnect");
         }
     }
@@ -3090,8 +3127,8 @@ impl<G: Gpu> EngineComposition<G> {
     ) {
         const K_ESCAPE: i32 = 27;
         const K_BACKSPACE: i32 = 127;
-        let catcher = self.client_host.core.input.catcher;
-        let effects = self.client_host.core.key_event(key, down, time_ms);
+        let catcher = self.client_host.state.core.input.catcher;
+        let effects = self.client_host.state.core.key_event(key, down, time_ms);
         self.settle_effects(effects, requests);
         if down && key == K_ESCAPE {
             self.escape_key(time_ms, requests);
@@ -3101,7 +3138,7 @@ impl<G: Gpu> EngineComposition<G> {
                 self.chat_input(ChatInput::Key(key), time_ms, requests);
             }
         } else if self.ui_menu_active {
-            let _ = self.call_ui(UiCall::KeyEvent { key, down });
+            self.shell_key_event(key, down);
         }
     }
 
@@ -3109,7 +3146,7 @@ impl<G: Gpu> EngineComposition<G> {
         // SV_SpawnServer checksum feed draws two rand()
         // values (sv_init.c:589); they come from the host
         // stream in order, as the map leg drew them before.
-        let host = &mut self.client_host.services.host;
+        let host = &mut client_services::<G>(&mut self.client_host).host;
         let real_time = if self.instruments.borrow().clock_active() {
             1_700_000_000 + now_ms / 1000
         } else {
@@ -3165,9 +3202,7 @@ impl<G: Gpu> EngineComposition<G> {
                 ServerStep::Done => return Ok(()),
                 ServerStep::Request(EngineRequest::CmLoadMap { map }) => {
                     let name = String::from_utf8_lossy(&map).into_owned();
-                    let bytes = self
-                        .client_host
-                        .services
+                    let bytes = client_services::<G>(&mut self.client_host)
                         .host
                         .read_named(&alloc::format!("maps/{name}.bsp"))
                         .ok_or_else(|| alloc::format!("CM_LoadMap: no maps/{name}.bsp"))?;
@@ -3189,7 +3224,9 @@ impl<G: Gpu> EngineComposition<G> {
                     // remount packs under the feed so pure
                     // checksums name this generation, then
                     // re-sync the server view and checksums.
-                    self.client_host.services.host.restart_packs(checksum_feed);
+                    client_services::<G>(&mut self.client_host)
+                        .host
+                        .restart_packs(checksum_feed);
                     self.sync_server_files();
                     outcome = self.server_host.resume(ResumeResult::Completed);
                 }
@@ -3258,11 +3295,12 @@ impl<G: Gpu> EngineComposition<G> {
         let Some((name, scene_frame)) = self.harness_scene.clone() else {
             return false;
         };
-        match self.client_host.services.host.read_named(&name) {
+        match client_services::<G>(&mut self.client_host)
+            .host
+            .read_named(&name)
+        {
             Some(bytes) => {
-                match self
-                    .client_host
-                    .services
+                match client_services::<G>(&mut self.client_host)
                     .draw_harness_scene(&bytes, scene_frame)
                 {
                     Ok(pieces) => {
@@ -3351,20 +3389,22 @@ impl<G: Gpu> EngineComposition<G> {
     /// snapshot), pin the harness seed, CL_FirstSnapshot.
     fn note_snapshot_seat(&mut self, requests: &mut Vec<HostRequest>) {
         if self.snapshot_reseeded
-            || self.client_host.core.state != runtime::client::SessionState::Active
+            || self.client_host.state.core.state != runtime::client::SessionState::Active
         {
             return;
         }
         self.snapshot_reseeded = true;
         self.loopback_snapshots += 1;
         if self.harness_seed != 0 {
-            self.client_host.services.host.seed_rng(self.harness_seed);
+            client_services::<G>(&mut self.client_host)
+                .host
+                .seed_rng(self.harness_seed);
         }
         Self::log_req(
             requests,
             alloc::format!(
                 "raw: first snapshot seat active server_time {}",
-                self.client_host.core.server_time_ms
+                self.client_host.state.core.server_time_ms
             ),
         );
     }
@@ -3376,9 +3416,9 @@ impl<G: Gpu> EngineComposition<G> {
     /// snapshot arriving here is what activates play.
     fn pak_facts(&self) -> runtime::client::PakFacts {
         runtime::client::PakFacts {
-            server_id: self.client_host.core.server_id,
-            checksum_feed: self.client_host.core.checksum_feed,
-            ..self.client_host.services.host.pak_facts()
+            server_id: self.client_host.state.core.server_id,
+            checksum_feed: self.client_host.state.core.checksum_feed,
+            ..client_services_ref::<G>(&self.client_host).host.pak_facts()
         }
     }
 
@@ -3396,7 +3436,7 @@ impl<G: Gpu> EngineComposition<G> {
                 alloc::format!(
                     "raw loopback: client datagram {} bytes client state {:?}",
                     packet.len(),
-                    self.client_host.core.state
+                    self.client_host.state.core.state
                 ),
             );
         }
@@ -3447,7 +3487,7 @@ impl<G: Gpu> EngineComposition<G> {
             port: 0,
             scope: 0,
         };
-        let host = &mut self.client_host.services.host;
+        let host = &mut client_services::<G>(&mut self.client_host).host;
         match self
             .server_host
             .packet_entry(from, &packet, &ext, &mut || host.rand_next())
@@ -3599,7 +3639,7 @@ impl<G: Gpu> EngineComposition<G> {
                 requests,
                 alloc::format!(
                     "raw loopback: server datagram {size} bytes client state {:?}",
-                    self.client_host.core.state
+                    self.client_host.state.core.state
                 ),
             );
         }
@@ -3647,7 +3687,7 @@ impl<G: Gpu> EngineComposition<G> {
                 _ => CbotFault::None,
             },
         };
-        let core = &self.client_host.core;
+        let core = &self.client_host.state.core;
         let active = enabled
             && core.state == runtime::SessionState::Active
             && core.snap.summary.valid
@@ -3756,6 +3796,16 @@ impl<G: Gpu> EngineComposition<G> {
             name
         };
         let server_id = core.server_id;
+        // Owned copies: the services legs below borrow the
+        // client host mutably, so nothing may hold core.
+        let server_time = core.server_time_ms;
+        let snapshot_time = core.snap.summary.server_time_ms;
+        let delta_angles = [w(14), w(15), w(16)];
+        let items_present = config(27).to_vec();
+        let flag_status = config(23).to_vec();
+        let scores = [config_i(6), config_i(7)];
+        let warmup_time = config_i(5);
+        let intermission = config_i(22) != 0;
         if enabled
             && active
             && !map_name.is_empty()
@@ -3769,18 +3819,17 @@ impl<G: Gpu> EngineComposition<G> {
             } else {
                 alloc::format!("{map_text}.aas")
             };
-            let aas = self
-                .client_host
-                .services
+            let aas = client_services::<G>(&mut self.client_host)
                 .host
                 .read_named(&aas_name)
                 .filter(|bytes| !bytes.is_empty());
             let expected = get_i("sv_mapChecksum");
             let mut host = core::mem::replace(&mut self.cbot_host, runtime::CbotHost::new());
-            let load = self
-                .client_host
-                .services
-                .cbot_load_map(&mut host, aas.as_deref(), expected);
+            let load = client_services::<G>(&mut self.client_host).cbot_load_map(
+                &mut host,
+                aas.as_deref(),
+                expected,
+            );
             self.cbot_host = host;
             self.cbot_nav_map = map_name.clone();
             self.cbot_nav_server_id = server_id;
@@ -3802,18 +3851,18 @@ impl<G: Gpu> EngineComposition<G> {
         }
         let frame = CbotFrame {
             active,
-            server_time: core.server_time_ms,
-            snapshot_time: core.snap.summary.server_time_ms,
+            server_time,
+            snapshot_time,
             map_name: &map_name,
             server_id,
             me: &me,
             entities: if active { &entities } else { &[] },
             config: ConfigFacts {
-                items_present: config(27),
-                flag_status: config(23),
-                scores: [config_i(6), config_i(7)],
-                warmup_time: config_i(5),
-                intermission: config_i(22) != 0,
+                items_present: &items_present,
+                flag_status: &flag_status,
+                scores,
+                warmup_time,
+                intermission,
             },
             rules: runtime::collision::Rules {
                 record_debug: false,
@@ -3827,10 +3876,8 @@ impl<G: Gpu> EngineComposition<G> {
             },
         };
         let mut host = core::mem::replace(&mut self.cbot_host, runtime::CbotHost::new());
-        let answer = self
-            .client_host
-            .services
-            .cbot_decide(&mut host, &settings, &frame);
+        let answer =
+            client_services::<G>(&mut self.client_host).cbot_decide(&mut host, &settings, &frame);
         self.cbot_host = host;
         let diag = answer.diagnostics;
         if debug && enabled && diag.decides > 0 && diag.decides % 100 == 0 {
@@ -3892,7 +3939,7 @@ impl<G: Gpu> EngineComposition<G> {
         let injected = answer.intent.map(|intent| {
             let mut angles = intent.view_angles;
             for i in 0..3 {
-                angles[i] -= w(14 + i) as f32 * (360.0 / 65536.0);
+                angles[i] -= delta_angles[i] as f32 * (360.0 / 65536.0);
             }
             runtime::client::InjectedCmd {
                 view_angles: angles,
@@ -3926,7 +3973,10 @@ impl<G: Gpu> EngineComposition<G> {
             composition_engine(&mut self.server_host).clock_ms = now_ms;
             let ext = FrameExternal {
                 dedicated: 0,
-                cl_paused: self.client_host.services.cvars.integer(b"cl_paused") != 0,
+                cl_paused: client_services::<G>(&mut self.client_host)
+                    .cvars
+                    .integer(b"cl_paused")
+                    != 0,
                 heartbeat_public: false,
                 masters: Vec::new(),
                 master_names: Vec::new(),
@@ -3978,7 +4028,7 @@ impl<G: Gpu> EngineComposition<G> {
         if self.loopback_connected {
             #[cfg(feature = "cbot")]
             self.decide_cbot(requests);
-            self.client_host.screen_suppressed = self.harness_scene.is_some();
+            self.client_host.state.screen_suppressed = self.harness_scene.is_some();
             let paks = self.pak_facts();
             match self.client_host.frame(msec, now_ms, &paks) {
                 Ok(step) => {
@@ -4017,7 +4067,7 @@ impl<G: Gpu> EngineComposition<G> {
         // On real time, read on only once game time reaches
         // the newest snapshot (CL_SetCGameTime). timedemo and
         // fixedtime take a record every step.
-        let core = &self.client_host.core;
+        let core = &self.client_host.state.core;
         let due = self.fixedtime_ms > 0
             || core.settings.timedemo
             || core.state != runtime::client::SessionState::Active
@@ -4046,16 +4096,17 @@ impl<G: Gpu> EngineComposition<G> {
         }
         self.note_snapshot_seat(requests);
         self.refresh_client_net();
-        if self.client_host.core.demo_playing && self.client_host.core.snap.summary.valid {
+        if self.client_host.state.core.demo_playing
+            && self.client_host.state.core.snap.summary.valid
+        {
             let first = !self.demo_first_snapshot;
             self.demo_first_snapshot = true;
             let sample = self
                 .instruments
                 .borrow_mut()
-                .demo_snapshot(&self.client_host.core, first);
+                .demo_snapshot(&self.client_host.state.core, first);
             if let Some(frame_no) = sample {
-                self.client_host
-                    .services
+                client_services::<G>(&mut self.client_host)
                     .queue_screenshot(&alloc::format!("seeded-{frame_no:05}"));
             }
         }
@@ -4066,11 +4117,11 @@ impl<G: Gpu> EngineComposition<G> {
                 alloc::format!(
                     "raw demo: frame {} server_time {}",
                     self.demo_frames,
-                    self.client_host.core.server_time_ms
+                    self.client_host.state.core.server_time_ms
                 ),
             );
         }
-        if !self.client_host.core.demo_playing {
+        if !self.client_host.state.core.demo_playing {
             Self::log_req(
                 requests,
                 alloc::format!("raw demo: playback ended after {} frames", self.demo_frames),
@@ -4085,7 +4136,10 @@ impl<G: Gpu> EngineComposition<G> {
     /// step so the debug frame stays small; the opus
     /// encode leg below is stack-hungry unoptimized.
     fn reopen_renderer(&mut self, requests: &mut Vec<HostRequest>, carry_noise: bool) {
-        if self.client_host.services.renderer.is_none() {
+        if client_services::<G>(&mut self.client_host)
+            .renderer
+            .is_none()
+        {
             return;
         }
         self.renderer_stale = false;
@@ -4096,7 +4150,7 @@ impl<G: Gpu> EngineComposition<G> {
         // CL_StartHunkUsers and redraws the table.
         let mut carried_noise = None;
         self.console_charset = None;
-        if let Some(mut renderer) = self.client_host.services.renderer.take() {
+        if let Some(mut renderer) = client_services::<G>(&mut self.client_host).renderer.take() {
             if carry_noise {
                 carried_noise = Some(renderer.noise.clone());
             }
@@ -4105,10 +4159,12 @@ impl<G: Gpu> EngineComposition<G> {
         match Renderer::open_with_noise(
             (self.make_gpu)(),
             self.render_config.clone(),
-            &mut self.client_host.services.host,
+            &mut client_services::<G>(&mut self.client_host).host,
             carried_noise,
         ) {
-            Ok(renderer) => self.client_host.services.renderer = Some(Box::new(renderer)),
+            Ok(renderer) => {
+                client_services::<G>(&mut self.client_host).renderer = Some(Box::new(renderer))
+            }
             Err(fault) => requests.push(HostRequest::Log {
                 text: alloc::format!("renderer reopen failed: {}", fault.message),
             }),
@@ -4123,21 +4179,21 @@ impl<G: Gpu> EngineComposition<G> {
     /// starts again. No menu is left open in a session; the
     /// main one opens out of it.
     fn restart_ui(&mut self, requests: &mut Vec<HostRequest>) {
-        let catcher = self.client_host.core.input.catcher;
-        let now_ms = self.client_host.services.host.clock_ms;
+        let catcher = self.client_host.state.core.input.catcher;
+        let now_ms = client_services::<G>(&mut self.client_host).host.clock_ms;
         self.set_catcher(catcher & !KEYCATCH_UI, now_ms as u32, requests);
         let in_game = self.server_running || self.loopback_connected || self.demo_feed.is_some();
-        let restarted = self.call_ui(UiCall::Shutdown).and_then(|_| {
-            self.client_host.unload_ui();
-            self.load_ui()?;
-            self.call_ui(UiCall::Init {
-                in_game_load: in_game,
-            })?;
+        self.client_host.state.shell_in_game = in_game;
+        self.stage_ui_loader();
+        let restarted = self.client_host.restart_game().and_then(|step| {
+            self.settle_shell_step_collect(step);
             if in_game {
-                return Ok(0);
+                return Ok(());
             }
-            // UIMENU_MAIN is 1 in ui_public.h.
-            self.call_ui(UiCall::SetActiveMenu { menu: 1 })
+            self.stage_ui_loader();
+            let step = self.client_host.set_active_menu(Menu::Main)?;
+            self.settle_shell_step_collect(step);
+            Ok(())
         });
         if let Err(fault) = restarted {
             self.ui_menu_active = false;
@@ -4225,21 +4281,28 @@ impl<G: Gpu> EngineComposition<G> {
         if !self.ui_menu_active
             && !self.ui_menu_failed
             && !self.packs_pending()
-            && self.client_host.services.renderer.is_some()
-            && self
-                .client_host
-                .services
+            && client_services::<G>(&mut self.client_host)
+                .renderer
+                .is_some()
+            && client_services::<G>(&mut self.client_host)
                 .host
                 .read_named("vm/ui.qvm")
                 .is_some()
         {
-            let loaded = self.load_ui().and_then(|()| {
-                self.call_ui(UiCall::Init {
-                    in_game_load: false,
-                })?;
-                // UIMENU_MAIN is 1 in ui_public.h.
-                self.call_ui(UiCall::SetActiveMenu { menu: 1 })
-            });
+            self.client_host.state.shell_in_game = false;
+            self.stage_ui_loader();
+            let loaded = self
+                .client_host
+                .build_game()
+                .and_then(|step| {
+                    self.settle_shell_step_collect(step);
+                    if !self.client_host.state.ui_loaded {
+                        return Err(Fault::Drop(String::from("VM_Create on UI failed")));
+                    }
+                    self.stage_ui_loader();
+                    self.client_host.set_active_menu(Menu::Main)
+                })
+                .map(|step| self.settle_shell_step_collect(step));
             match loaded {
                 Ok(_) => {
                     self.ui_menu_active = true;
@@ -4289,7 +4352,7 @@ impl<G: Gpu> EngineComposition<G> {
             }
             None => frame.now_ms as i32,
         };
-        self.client_host.services.host.clock_ms = now_ms;
+        client_services::<G>(&mut self.client_host).host.clock_ms = now_ms;
         composition_engine(&mut self.server_host).clock_ms = now_ms;
         self.real_now_ms = frame.now_ms;
         self.settle_storage(frame);
@@ -4299,7 +4362,7 @@ impl<G: Gpu> EngineComposition<G> {
             if let Some(virtual_ms) = virtual_ms {
                 now_ms = virtual_ms;
                 self.vclock_started = true;
-                self.client_host.services.host.clock_ms = now_ms;
+                client_services::<G>(&mut self.client_host).host.clock_ms = now_ms;
                 composition_engine(&mut self.server_host).clock_ms = now_ms;
             }
         }
@@ -4316,7 +4379,7 @@ impl<G: Gpu> EngineComposition<G> {
                     self.render_config.vid_width = size.width as i32;
                     self.render_config.vid_height = size.height as i32;
                     let config = self.render_config.clone();
-                    let services = &mut self.client_host.services;
+                    let services = client_services::<G>(&mut self.client_host);
                     if let Some(renderer) = services.renderer.as_mut() {
                         renderer.sync_runtime_config(config, &mut services.host);
                     }
@@ -4332,14 +4395,18 @@ impl<G: Gpu> EngineComposition<G> {
                     self.render_config.vid_width = canvas.width as i32;
                     self.render_config.vid_height = canvas.height as i32;
                     self.sync_glconfig();
-                    if self.client_host.services.renderer.is_none() {
+                    if client_services::<G>(&mut self.client_host)
+                        .renderer
+                        .is_none()
+                    {
                         match Renderer::open(
                             (self.make_gpu)(),
                             self.render_config.clone(),
-                            &mut self.client_host.services.host,
+                            &mut client_services::<G>(&mut self.client_host).host,
                         ) {
                             Ok(renderer) => {
-                                self.client_host.services.renderer = Some(Box::new(renderer))
+                                client_services::<G>(&mut self.client_host).renderer =
+                                    Some(Box::new(renderer))
                             }
                             Err(fault) => requests.push(HostRequest::Log {
                                 text: alloc::format!("renderer open failed: {}", fault.message),
@@ -4349,17 +4416,23 @@ impl<G: Gpu> EngineComposition<G> {
                 }
                 HostEvent::GlContextLost => {
                     self.gl_lost = true;
-                    if let Some(mut renderer) = self.client_host.services.renderer.take() {
+                    if let Some(mut renderer) =
+                        client_services::<G>(&mut self.client_host).renderer.take()
+                    {
                         renderer.shutdown();
                     }
                 }
                 HostEvent::AudioOutputOpened { config, .. } => {
                     self.audio_open = Some(*config);
-                    self.client_host.services.mixer.enable_session();
+                    client_services::<G>(&mut self.client_host)
+                        .mixer
+                        .enable_session();
                 }
                 HostEvent::AudioOutputClosed { .. } => {
                     self.audio_open = None;
-                    self.client_host.services.mixer.suspend_playback();
+                    client_services::<G>(&mut self.client_host)
+                        .mixer
+                        .suspend_playback();
                 }
                 HostEvent::AudioCaptureStarted { .. } => {
                     self.capture_enabled = true;
@@ -4413,16 +4486,16 @@ impl<G: Gpu> EngineComposition<G> {
                 // them so far; the console's are #130.
                 HostEvent::Text { text, time_ms } => {
                     for ch in text.chars() {
-                        if self.client_host.core.input.catcher & KEYCATCH_MESSAGE != 0 {
+                        if self.client_host.state.core.input.catcher & KEYCATCH_MESSAGE != 0 {
                             self.chat_input(ChatInput::Char(ch), *time_ms, &mut requests);
                         }
                     }
                 }
                 HostEvent::MouseMotion { dx, dy, .. } => {
                     if self.ui_menu_active {
-                        let _ = self.call_ui(UiCall::MouseEvent { dx: *dx, dy: *dy });
+                        self.pointer_event(*dx, *dy);
                     }
-                    self.client_host.core.mouse_event(*dx, *dy);
+                    self.client_host.state.core.mouse_event(*dx, *dy);
                 }
                 HostEvent::PointerAt { x, y, .. } => self.point_menu_at(*x, *y),
                 HostEvent::MouseButton {
@@ -4450,8 +4523,7 @@ impl<G: Gpu> EngineComposition<G> {
                     }
                 }
                 HostEvent::DropFile { name, bytes } => {
-                    self.client_host
-                        .services
+                    client_services::<G>(&mut self.client_host)
                         .host
                         .files
                         .insert(name.clone(), bytes.clone());
@@ -4462,10 +4534,11 @@ impl<G: Gpu> EngineComposition<G> {
         for snapshot in &frame.controllers {
             if let Some(prev) = prev_controllers.get(&snapshot.id) {
                 for key in controller_key_events(prev, snapshot, now_ms as u32) {
-                    let effects =
-                        self.client_host
-                            .core
-                            .key_event(i32::from(key.key), key.down, key.time_ms);
+                    let effects = self.client_host.state.core.key_event(
+                        i32::from(key.key),
+                        key.down,
+                        key.time_ms,
+                    );
                     self.settle_effects(effects, &mut requests);
                 }
             }
@@ -4473,6 +4546,7 @@ impl<G: Gpu> EngineComposition<G> {
             if snapshot.connected {
                 for axis in 0..4 {
                     self.client_host
+                        .state
                         .core
                         .joystick_event(axis, i32::from(snapshot.axes[axis as usize]));
                 }
@@ -4485,14 +4559,12 @@ impl<G: Gpu> EngineComposition<G> {
             // home draws 2048 Com_RandomBytes from the
             // seeded stream and persists them. An existing
             // valid qkey draws nothing.
-            let existing = self
-                .client_host
-                .services
+            let existing = client_services::<G>(&mut self.client_host)
                 .host
                 .read_named("qkey")
                 .is_some_and(|bytes| bytes.len() == 2048);
             if !existing {
-                let host = &mut self.client_host.services.host;
+                let host = &mut client_services::<G>(&mut self.client_host).host;
                 let bytes: Vec<u8> = (0..2048).map(|_| (host.rand_next() % 256) as u8).collect();
                 host.files.insert(String::from("qkey"), bytes.clone());
                 let write = self.storage_request(StorageRequest {
@@ -4596,21 +4668,19 @@ impl<G: Gpu> EngineComposition<G> {
         if self.audio_open.is_some() {
             // Background track streams into raw stream 0
             // before the DMA paint, intro then loop.
-            self.client_host
-                .services
-                .feed_background(&MixSettings::default());
+            client_services::<G>(&mut self.client_host).feed_background(&MixSettings::default());
             let mut avi_pcm: Vec<u8> = Vec::new();
-            let report = self.client_host.services.mixer.step_dma(
+            let recording = client_services_ref::<G>(&self.client_host)
+                .host
+                .avi
+                .recording();
+            let report = client_services::<G>(&mut self.client_host).mixer.step_dma(
                 now_ms,
                 self.dma_pos_samples,
                 None,
                 &MixSettings::default(),
                 &mut self.dma_ring,
-                if self.client_host.services.host.avi.recording() {
-                    Some(&mut avi_pcm)
-                } else {
-                    None
-                },
+                if recording { Some(&mut avi_pcm) } else { None },
                 false,
             );
             if report.frames_mixed > 0 {
@@ -4633,17 +4703,14 @@ impl<G: Gpu> EngineComposition<G> {
                 requests.push(HostRequest::SubmitAudio { samples });
             }
             if !avi_pcm.is_empty()
-                && let Some(handle) = self.client_host.services.host.avi_handle
+                && let Some(handle) = client_services::<G>(&mut self.client_host).host.avi_handle
             {
-                let legs = self
-                    .client_host
-                    .services
+                let legs = client_services::<G>(&mut self.client_host)
                     .host
                     .avi
                     .write_audio(handle, &avi_pcm);
                 let mut id = self.storage_next_id;
-                self.client_host
-                    .services
+                client_services::<G>(&mut self.client_host)
                     .host
                     .settle_avi_legs(legs, &mut id);
                 self.storage_next_id = id;
@@ -4666,9 +4733,13 @@ impl<G: Gpu> EngineComposition<G> {
         // Renderer frame settlement: begin, gamma values,
         // present. Scene submission (cgame traps) is the
         // guest-host remainder named in the module doc.
-        if !self.gl_lost && self.client_host.services.renderer.is_some() {
+        if !self.gl_lost
+            && client_services::<G>(&mut self.client_host)
+                .renderer
+                .is_some()
+        {
             {
-                let services = &mut self.client_host.services;
+                let services = client_services::<G>(&mut self.client_host);
                 let renderer = services.renderer.as_mut().expect("checked");
                 renderer.begin_frame(&mut services.host);
             }
@@ -4684,12 +4755,15 @@ impl<G: Gpu> EngineComposition<G> {
             let scene_drawn = false;
             // A menu the player opened in a session draws over
             // the game (SCR_DrawScreenField).
-            let menu_over_game = self.client_host.core.input.catcher & KEYCATCH_UI != 0;
+            let menu_over_game = self.client_host.state.core.input.catcher & KEYCATCH_UI != 0;
             if !scene_drawn
                 && self.ui_menu_active
                 && (menu_over_game || (self.demo_feed.is_none() && !self.loopback_connected))
             {
-                let _ = self.call_ui(UiCall::Refresh { time_ms: now_ms });
+                self.stage_ui_loader();
+                if let Ok(step) = self.client_host.shell_frame_step(now_ms) {
+                    self.settle_shell_step_collect(step);
+                }
             }
             self.draw_console_notify(now_ms);
             let gamma = runtime::render::gamma_postprocess(
@@ -4701,7 +4775,7 @@ impl<G: Gpu> EngineComposition<G> {
                 intensity: gamma.intensity,
                 enabled: gamma.enabled,
             });
-            let services = &mut self.client_host.services;
+            let services = client_services::<G>(&mut self.client_host);
             if let Some(renderer) = services.renderer.as_mut() {
                 renderer.end_frame(&mut services.host);
             }
@@ -4726,7 +4800,7 @@ impl<G: Gpu> EngineComposition<G> {
         // order, with storage ids assigned here so pending
         // tracking sees every request.
         let host_requests: Vec<HostRequest> =
-            core::mem::take(&mut self.client_host.services.host.requests);
+            core::mem::take(&mut client_services::<G>(&mut self.client_host).host.requests);
         for request in host_requests {
             match request {
                 HostRequest::Storage(req) if req.id == 0 => {
@@ -4752,7 +4826,7 @@ impl<G: Gpu> EngineComposition<G> {
     fn settle_mouse_grab(&mut self, requests: &mut Vec<HostRequest>) {
         use runtime::client::SessionState;
         const KEYCATCH_CONSOLE: i32 = 1;
-        let core = &self.client_host.core;
+        let core = &self.client_host.state.core;
         let loading = !matches!(
             core.state,
             SessionState::Disconnected | SessionState::Active | SessionState::Demo
@@ -4792,7 +4866,7 @@ impl<G: Gpu> EngineComposition<G> {
         // server reads. Ledger and screenshot outputs are
         // excluded; the server never reads them.
         let stamp = {
-            let host = &self.client_host.services.host;
+            let host = &client_services::<G>(&mut self.client_host).host;
             let mut h = 0xcbf29ce484222325u64;
             let mut mix = |bytes: &[u8]| {
                 for b in bytes {
@@ -4819,11 +4893,11 @@ impl<G: Gpu> EngineComposition<G> {
         };
         if stamp == self.server_files_stamp && self.server_files_stamp != 0 {
             composition_engine(&mut self.server_host).clock_ms =
-                self.client_host.services.host.clock_ms;
+                client_services::<G>(&mut self.client_host).host.clock_ms;
             return;
         }
         self.server_files_stamp = stamp;
-        let host = &self.client_host.services.host;
+        let host = &client_services::<G>(&mut self.client_host).host;
         let files = host.files.clone();
         // Pack-only server reads: the server mounts the same
         // packs over the shared bytes, so game reads of files
@@ -4841,16 +4915,7 @@ impl<G: Gpu> EngineComposition<G> {
         engine.files = files;
         *engine.packs = packs;
         engine.checksums = checksums;
-        engine.clock_ms = self.client_host.services.host.clock_ms;
-    }
-
-    fn frame_args(&self) -> FrameArgs {
-        FrameArgs {
-            now_ms: self.client_host.services.host.clock_ms,
-            server_time_ms: self.client_host.core.server_time_ms,
-            snapshot_num: 0,
-            usercmd_time_ms: 0,
-        }
+        engine.clock_ms = client_services::<G>(&mut self.client_host).host.clock_ms;
     }
 
     /// Load and init the cgame guest from cache or pack
@@ -4858,7 +4923,10 @@ impl<G: Gpu> EngineComposition<G> {
     pub fn init_cgame(&mut self) -> Result<usize, Fault> {
         let mut requests = Vec::new();
         let count = self.init_cgame_requests(&mut requests)?;
-        self.client_host.services.host.requests.extend(requests);
+        client_services::<G>(&mut self.client_host)
+            .host
+            .requests
+            .extend(requests);
         Ok(count)
     }
 
@@ -4867,93 +4935,65 @@ impl<G: Gpu> EngineComposition<G> {
         // restart that forgot which pack it came from. C loads
         // it again here (CL_FlushMemory); the pure report after
         // cgame init has to name its pack.
-        self.client_host.services.host.touch_packed("vm/ui.qvm");
-        let image = self.client_host.services.host.read_named("vm/cgame.qvm");
-        let step = self.client_host.init_cgame(image.as_deref())?;
+        client_services::<G>(&mut self.client_host)
+            .host
+            .touch_packed("vm/ui.qvm");
+        self.stage_ui_loader();
+        let step = self.client_host.begin_session()?;
         let count = step.effects.effects.len();
         self.settle_host_step(step, requests);
         // CL_InitCGame leaves the menu: clear the UI key
         // catcher so usercmds do not carry BUTTON_TALK
         // and freeze local movement.
-        let now_ms = self.client_host.services.host.clock_ms;
+        let now_ms = client_services::<G>(&mut self.client_host).host.clock_ms;
         self.set_catcher(0, now_ms as u32, requests);
         Ok(count)
     }
 
     pub fn draw_cgame(&mut self) -> Result<usize, Fault> {
-        let step = self
-            .client_host
-            .cgame_rendering(runtime::client::StereoFrame::Center)?;
+        let step = self.client_host.draw_session(StereoEye::Center)?;
         Ok(step.effects.effects.len())
     }
 
-    /// Load the UI guest (`vm/ui.qvm`) and run one UI
-    /// entry with the composition file loader.
-    pub fn load_ui(&mut self) -> Result<(), Fault> {
-        let image = self
-            .client_host
-            .services
-            .host
-            .read_named("vm/ui.qvm")
-            .ok_or_else(|| Fault::Drop(String::from("VM_Create on UI failed")))?;
-        self.client_host.load_ui(&image)
-    }
-
-    pub fn call_ui(&mut self, call: UiCall) -> Result<i32, Fault> {
-        let mut requests = Vec::new();
-        let value = self.call_ui_requests(call, &mut requests)?;
-        self.client_host.services.host.requests.extend(requests);
-        Ok(value)
-    }
-
-    fn call_ui_requests(
-        &mut self,
-        call: UiCall,
-        requests: &mut Vec<HostRequest>,
-    ) -> Result<i32, Fault> {
-        struct Loader<'a>(&'a mut CompositionHost);
-        impl UiFileLoader for Loader<'_> {
-            fn load(&mut self, name: &str) -> Option<Vec<u8>> {
-                self.0.read_named(name)
-            }
-        }
-        // Loader borrows host files; call_ui needs the
-        // client host mutably, so the loader reads a
-        // snapshot. The snapshot is cached and rebuilt
-        // only when the file cache shape changes, because
-        // UI_REFRESH settles every frame and cloning pack
-        // bytes per frame would dwarf the frame.
-        let host = &self.client_host.services.host;
+    /// Stage the UI file-loader snapshot the shell entry
+    /// reads through. The snapshot is cached and rebuilt
+    /// only when the file cache shape changes, because
+    /// UI_REFRESH settles every frame and cloning pack
+    /// bytes per frame would dwarf the frame. Packs mount
+    /// over the shared bytes: the snapshot copies the
+    /// loose files only.
+    fn stage_ui_loader(&mut self) {
+        let host = &client_services_ref::<G>(&self.client_host).host;
         let stamp = (
             host.files.len(),
             host.pack_files.len(),
             host.files.values().map(Vec::len).sum::<usize>(),
         );
-        if self.ui_snapshot.is_none() || self.ui_snapshot_stamp != stamp {
-            // Packs mount over the shared bytes: the snapshot
-            // copies the loose files only.
+        if self.ui_snapshot_stamp != stamp
+            || (self.ui_snapshot.is_none() && self.client_host.state.file_loader.is_none())
+        {
             let snapshot = host.pack_snapshot(Mounts::default().feed());
-            self.ui_snapshot = Some(Box::new(snapshot));
+            self.client_host.state.file_loader = Some(Box::new(snapshot));
+            self.ui_snapshot = None;
             self.ui_snapshot_stamp = stamp;
+        } else if self.client_host.state.file_loader.is_none()
+            && let Some(snapshot) = self.ui_snapshot.take()
+        {
+            self.client_host.state.file_loader = Some(snapshot);
         }
-        let mut snapshot = self.ui_snapshot.take().expect("snapshot built");
-        let frame = self.frame_args();
-        let mut loader = Loader(&mut snapshot);
-        let outcome = self.client_host.call_ui_settled(call, &mut loader, frame);
-        self.ui_snapshot = Some(snapshot);
-        let (value, effects, ui_requests, cin_requests, _draws) = outcome;
-        self.client_host
-            .services
+    }
+
+    /// Settle one shell entry's step: cinematic legs, then
+    /// effects, then requests with the UI insert rule (an
+    /// inserted or execute-now command runs before queued
+    /// ones), as the legacy UI settlement did.
+    fn settle_shell_step(&mut self, step: HostStep, requests: &mut Vec<HostRequest>) {
+        let cin_requests = core::mem::take(&mut self.client_host.state.pending_cin_requests);
+        client_services::<G>(&mut self.client_host)
             .host
             .settle_cin_requests_pub(cin_requests);
-        self.settle_effects(
-            Effects {
-                effects,
-                step: None,
-            },
-            requests,
-        );
-        for request in ui_requests {
+        self.settle_effects(step.effects, requests);
+        for request in step.requests {
             match request {
                 ClientRequest::RunCommand {
                     command,
@@ -4992,16 +5032,56 @@ impl<G: Gpu> EngineComposition<G> {
                 }
                 ClientRequest::RestartRenderer => self.reopen_renderer(requests, true),
                 ClientRequest::RestartSound => {
-                    self.client_host.services.mixer.flush_playback();
-                    self.client_host.services.mixer.enable_session();
+                    client_services::<G>(&mut self.client_host)
+                        .mixer
+                        .flush_playback();
+                    client_services::<G>(&mut self.client_host)
+                        .mixer
+                        .enable_session();
                 }
             }
         }
-        value
+    }
+
+    fn settle_shell_step_collect(&mut self, step: HostStep) {
+        let mut requests = Vec::new();
+        self.settle_shell_step(step, &mut requests);
+        client_services::<G>(&mut self.client_host)
+            .host
+            .requests
+            .extend(requests);
+    }
+
+    fn set_active_menu(&mut self, menu: Menu) {
+        self.stage_ui_loader();
+        if let Ok(step) = self.client_host.set_active_menu(menu) {
+            self.settle_shell_step_collect(step);
+        }
+    }
+
+    fn shell_key_event(&mut self, key: i32, down: bool) {
+        self.stage_ui_loader();
+        let time_ms = client_services::<G>(&mut self.client_host).host.clock_ms;
+        if let Ok(step) = self.client_host.key_event(KeyEvent { key, down, time_ms }) {
+            self.settle_shell_step_collect(step);
+        }
+    }
+
+    fn pointer_event(&mut self, dx: i32, dy: i32) {
+        self.stage_ui_loader();
+        if let Ok(step) = self.client_host.pointer_event(PointerEvent { dx, dy }) {
+            self.settle_shell_step_collect(step);
+        }
     }
 }
 
-impl<G: Gpu> Subsystems for EngineComposition<G> {
+impl runtime::script::FileLoader for CompositionHost {
+    fn load(&mut self, name: &str) -> Option<Vec<u8>> {
+        self.read_named(name)
+    }
+}
+
+impl<G: Gpu + 'static> Subsystems for EngineComposition<G> {
     fn settle(&mut self, leg: &StepLeg) -> Result<(), EngineFault> {
         match leg {
             StepLeg::StepServer { msec } => {
@@ -5229,7 +5309,9 @@ mod tests {
         let (legs, _requests) = engine.step(&frame);
         assert!(legs > 20, "init legs settled: {legs}");
         assert!(
-            engine.client_host.services.renderer.is_some(),
+            client_services::<StubGpu>(&mut engine.client_host)
+                .renderer
+                .is_some(),
             "renderer opened on GL grant"
         );
         assert!(engine.audio_open.is_some());
@@ -5246,7 +5328,7 @@ mod tests {
             ..FrameInput::default()
         };
         let (_legs, requests) = engine.step(&frame);
-        assert!(engine.client_host.core.input.keys_down[65]);
+        assert!(engine.client_host.state.core.input.keys_down[65]);
         assert!(
             requests
                 .iter()
@@ -5344,7 +5426,7 @@ mod tests {
         };
         engine.step(&frame);
         // Held once, shared by the mounts; not a loose entry.
-        let host = &engine.client_host.services.host;
+        let host = &client_services::<StubGpu>(&mut engine.client_host).host;
         assert_eq!(&*host.pack_files["baseoa/pak0.pk3"], &pack[..]);
         assert!(!host.files.contains_key("baseoa/pak0.pk3"));
         assert!(Rc::ptr_eq(
@@ -5352,14 +5434,16 @@ mod tests {
             host.pack_bytes.values().next().unwrap()
         ));
         assert_eq!(
-            engine.client_host.services.host.mounts.summaries().count(),
+            client_services::<StubGpu>(&mut engine.client_host)
+                .host
+                .mounts
+                .summaries()
+                .count(),
             1
         );
         // Real pack read through PackedFile supply.
         assert_eq!(
-            engine
-                .client_host
-                .services
+            client_services::<StubGpu>(&mut engine.client_host)
                 .host
                 .read_named("vm/cgame.qvm")
                 .as_deref(),
@@ -5429,14 +5513,16 @@ mod tests {
             settle(&mut engine, id, Ok(StorageValue::Bytes(pack)));
         }
         assert!(
-            engine
-                .client_host
-                .services
+            client_services::<StubGpu>(&mut engine.client_host)
                 .host
                 .read_named("vm/ui.qvm")
                 .is_some()
         );
-        assert!(engine.client_host.services.renderer.is_some());
+        assert!(
+            client_services::<StubGpu>(&mut engine.client_host)
+                .renderer
+                .is_some()
+        );
         assert!(!engine.ui_menu_active && !engine.ui_menu_failed);
         // One reopen for the whole set, not one per pack: a
         // reopen in between warns of images still to come.
@@ -5554,7 +5640,9 @@ mod tests {
         let rgb = alloc::vec![128u8; 8 * 8 * 3];
         let encoded = {
             use runtime::render::host::Host as _;
-            engine.client_host.services.host.encode_jpeg(90, 8, 8, &rgb)
+            client_services::<StubGpu>(&mut engine.client_host)
+                .host
+                .encode_jpeg(90, 8, 8, &rgb)
         };
         assert_eq!(&encoded[..2], &[0xff, 0xd8], "JPEG SOI");
         assert_eq!(&encoded[encoded.len() - 2..], &[0xff, 0xd9], "JPEG EOI");
@@ -5584,7 +5672,7 @@ mod tests {
 
     #[test]
     fn guest_service_traps_settle_scene_and_cvars() {
-        use runtime::client_host::RetainedServices as _;
+        use runtime::engine::client::services::RetainedServices as _;
         use runtime::guest::{GuestAccess, Trap};
         #[derive(Default)]
         struct Guest(Vec<u8>);
@@ -5620,9 +5708,7 @@ mod tests {
         guest.0[2048..2055].copy_from_slice(b"cg_test");
         guest.0[3072..3074].copy_from_slice(b"42");
         let trap = Trap::new(3, &[1024, 2048, 3072, 0]);
-        engine
-            .client_host
-            .services
+        client_services::<StubGpu>(&mut engine.client_host)
             .cgame_trap(&trap, &mut guest)
             .expect("cvar register");
         assert_eq!(guest.word(1024 + 12), 42, "guest cvar integer");
@@ -5647,18 +5733,19 @@ mod tests {
             ),
             Trap::new(44, &[4096]),
         ] {
-            engine
-                .client_host
-                .services
+            client_services::<StubGpu>(&mut engine.client_host)
                 .cgame_trap(&trap, &mut guest)
                 .expect("scene trap");
         }
-        assert_eq!(engine.client_host.services.scene_traps, 3);
+        assert_eq!(
+            client_services::<StubGpu>(&mut engine.client_host).scene_traps,
+            3
+        );
         // Collision traps settle on the composed world:
         // no map loaded answers empty contents, zero
         // inline models, visible in PVS, and a clear
         // box trace written into the guest trace_t.
-        let services = &mut engine.client_host.services;
+        let services = &mut client_services::<StubGpu>(&mut engine.client_host);
         assert_eq!(
             services
                 .cgame_trap(&Trap::new(23, &[8192, 0]), &mut guest)
@@ -5708,7 +5795,7 @@ mod tests {
 
     #[test]
     fn pc_traps_and_background_stream_settle() {
-        use runtime::client_host::RetainedServices as _;
+        use runtime::engine::client::services::RetainedServices as _;
         use runtime::guest::{GuestAccess, Trap};
         #[derive(Default)]
         struct Guest(Vec<u8>);
@@ -5731,7 +5818,7 @@ mod tests {
             }
         }
         let mut engine = Box::new(EngineComposition::new(StubGpu::default));
-        let services = &mut engine.client_host.services;
+        let services = &mut client_services::<StubGpu>(&mut engine.client_host);
         services
             .host
             .files
@@ -5827,10 +5914,13 @@ mod tests {
     #[test]
     fn raw_commands_set_exec_and_demo_missing() {
         let mut engine = Box::new(EngineComposition::new(StubGpu::default));
-        engine.client_host.services.host.files.insert(
-            String::from("autoexec.cfg"),
-            b"echo from-config\nset fixedtime 50\n".to_vec(),
-        );
+        client_services::<StubGpu>(&mut engine.client_host)
+            .host
+            .files
+            .insert(
+                String::from("autoexec.cfg"),
+                b"echo from-config\nset fixedtime 50\n".to_vec(),
+            );
         engine
             .queue_command("set timedemo 1; exec autoexec; demo nope; connect 127.0.0.1; map nope");
         let (_l, requests) = engine.step(&FrameInput::default());
@@ -5841,7 +5931,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(engine.client_host.core.settings.timedemo);
+        assert!(engine.client_host.state.core.settings.timedemo);
         assert!(
             logs.iter().any(|l| l.contains("set timedemo 1")),
             "{logs:?}"
@@ -5889,7 +5979,7 @@ mod tests {
     fn chat_field_takes_typed_text_and_sends_it() {
         use runtime::client::SessionState;
         let mut engine = Box::new(EngineComposition::new(StubGpu::default));
-        engine.client_host.core.state = SessionState::Active;
+        engine.client_host.state.core.state = SessionState::Active;
         let key = |key, down| {
             HostEvent::Key(KeyEvent {
                 key,
@@ -5911,6 +6001,7 @@ mod tests {
         let last = |engine: &EngineComposition<StubGpu>| {
             engine
                 .client_host
+                .state
                 .core
                 .reliable_out
                 .last()
@@ -5918,7 +6009,10 @@ mod tests {
         };
         engine.queue_command("messagemode2");
         send(&mut engine, Vec::new());
-        assert_eq!(engine.client_host.core.input.catcher, KEYCATCH_MESSAGE);
+        assert_eq!(
+            engine.client_host.state.core.input.catcher,
+            KEYCATCH_MESSAGE
+        );
         // Backspace arrives as a key and a character and
         // erases one; a character numbered as the keypad's
         // Enter does not send.
@@ -5935,25 +6029,28 @@ mod tests {
             ],
         );
         assert_eq!(last(&engine).as_deref(), Some("say_team \"hi\""));
-        assert_eq!(engine.client_host.core.input.catcher, 0);
+        assert_eq!(engine.client_host.state.core.input.catcher, 0);
         // Escape drops the line and closes the field.
         engine.queue_command("messagemode");
         send(&mut engine, Vec::new());
         send(&mut engine, alloc::vec![text("no"), key(27, true)]);
-        assert_eq!(engine.client_host.core.input.catcher, 0);
-        assert_eq!(engine.client_host.console.catcher(), 0);
+        assert_eq!(engine.client_host.state.core.input.catcher, 0);
+        assert_eq!(engine.client_host.state.console.catcher(), 0);
         assert_eq!(last(&engine).as_deref(), Some("say_team \"hi\""));
     }
 
     #[test]
     fn default_config_binds_reach_the_client_and_its_commands_run() {
         let mut engine = Box::new(EngineComposition::new(StubGpu::default));
-        engine.client_host.services.host.files.insert(
-            String::from("default.cfg"),
-            b"unbindall\nbind w +forward\nbind MOUSE1 \"+attack\"\n\
+        client_services::<StubGpu>(&mut engine.client_host)
+            .host
+            .files
+            .insert(
+                String::from("default.cfg"),
+                b"unbindall\nbind w +forward\nbind MOUSE1 \"+attack\"\n\
               bind\tmwheelup\tset  marker 7\nset r_fastsky 0\nset r_gamma 2\nset r_gamma 3\n"
-                .to_vec(),
-        );
+                    .to_vec(),
+            );
         engine.queue_command("set r_fastsky 1");
         let step = |engine: &mut EngineComposition<StubGpu>| -> Vec<String> {
             let (_l, requests) = engine.step(&FrameInput::default());
@@ -5979,11 +6076,11 @@ mod tests {
         assert_eq!(engine.settings.get("r_gamma"), Some("3"));
 
         // A bound command runs; it is not printed.
-        engine.client_host.core.state = runtime::client::SessionState::Active;
+        engine.client_host.state.core.state = runtime::client::SessionState::Active;
         engine.key_transition(184, true, 10, &mut Vec::new());
         assert_eq!(engine.pending_commands, ["set marker 7"]);
         engine.pending_commands.clear();
-        engine.client_host.core.state = runtime::client::SessionState::Disconnected;
+        engine.client_host.state.core.state = runtime::client::SessionState::Disconnected;
 
         // The config runs once: a player's own bind stays.
         engine.queue_command("bind W \"say hi\"; bind w; bind nokey x; unbind mouse1; bind mouse1");
@@ -6018,10 +6115,13 @@ mod tests {
             }) {
                 // harness_scene latches only in harness
                 // builds; the product ignores the setting.
-                engine.client_host.services.host.files.insert(
-                    String::from("scenes/bad.bin"),
-                    alloc::vec![99, 0, 0, 0, 0, 0, 0, 0],
-                );
+                client_services::<StubGpu>(&mut engine.client_host)
+                    .host
+                    .files
+                    .insert(
+                        String::from("scenes/bad.bin"),
+                        alloc::vec![99, 0, 0, 0, 0, 0, 0, 0],
+                    );
                 engine.queue_command("set harness_scene scenes/bad.bin");
                 let _ = engine.step(&FrameInput::default());
                 let latched = engine.harness_scene.as_ref().map(|(name, _)| name.as_str());

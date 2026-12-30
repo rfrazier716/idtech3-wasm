@@ -47,8 +47,8 @@ use runtime::audio::spatial::SpatialVec;
 use runtime::bots::dispatch::{BotDispatch, CBackend, DispatchAnswer};
 use runtime::bots::instance::{BotHost, HostTrace};
 use runtime::client::Step;
-use runtime::client_host::{FrameArgs, InputService, RetainedServices};
 use runtime::collision::{Bounds, Pose, Rules, Scratch, Space, Sweep, Trace, Vec3};
+use runtime::engine::client::services::{FrameArgs, InputService, RetainedServices};
 use runtime::engine::server::{
     Address, BotTrapAnswer, BotWorld, Engine, FileHandle, FsSeek, FsWriteMode, HarnessTick,
     PakChecksums, VmExport,
@@ -163,7 +163,7 @@ impl FileLoader for SnapshotLoader<'_> {
 }
 
 /// The retained services of the composed client host.
-pub struct GuestServices<G: Gpu> {
+pub struct GuestServices<G: Gpu + 'static> {
     pub renderer: Option<Box<Renderer<G>>>,
     pub host: CompositionHost,
     pub mixer: Mixer,
@@ -510,16 +510,20 @@ impl<G: Gpu> GuestServices<G> {
     }
 
     fn register_sound(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
-        self.sound_traps += 1;
         let name = Self::guest_string(guest, trap, 1);
+        Ok(self.register_sound_named(&name))
+    }
+
+    fn register_sound_named(&mut self, name: &str) -> i32 {
+        self.sound_traps += 1;
         let now = self.host.clock_ms;
-        match self.mixer.reserve_sound(&name) {
-            Ok(Reservation::Ready(id)) => Ok(id.0 as i32),
+        match self.mixer.reserve_sound(name) {
+            Ok(Reservation::Ready(id)) => id.0 as i32,
             Ok(Reservation::NeedsLoad(id)) => {
                 // Install from the cache and packs: WAV
                 // directly, Ogg Vorbis and Opus through
                 // the formats decoders (E3 legs).
-                let installed = self.host.read_named(&name).is_some_and(|bytes| {
+                let installed = self.host.read_named(name).is_some_and(|bytes| {
                     if self.mixer.install_wav_bytes(id, &bytes, now).is_ok() {
                         return true;
                     }
@@ -569,11 +573,11 @@ impl<G: Gpu> GuestServices<G> {
                 });
                 if !installed {
                     self.mixer.mark_sound_missing(id);
-                    return Ok(0);
+                    return 0;
                 }
-                Ok(id.0 as i32)
+                id.0 as i32
             }
-            Err(_) => Ok(0),
+            Err(_) => 0,
         }
     }
 
@@ -1470,43 +1474,38 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
         Some(self.host.pak_facts())
     }
 
-    fn ui_call_hook(
+    fn guest_call_hook(
         &mut self,
+        kind: i32,
         after: bool,
-        call: runtime::client_host::UiCall,
+        export: (i32, [i32; 3], usize),
         guest: &dyn GuestAccess,
         value: i32,
     ) {
-        self.instruments
-            .borrow_mut()
-            .ui_call(after, call, guest.data(), value);
-    }
-    fn ui_trap_hook(&mut self, after: bool, trap: &Trap, guest: &dyn GuestAccess, value: i32) {
         let mut instruments = self.instruments.borrow_mut();
-        if after {
-            instruments.trap_answered(Guest::Ui, trap, guest.data(), value);
+        if kind == 0 {
+            instruments.cgame_call(after, export, guest.data(), value);
         } else {
-            instruments.trap(Guest::Ui, trap, guest.data());
+            instruments.ui_call(after, export, guest.data(), value);
         }
     }
-    fn cgame_call_hook(
+    fn guest_trap_hook(
         &mut self,
+        kind: i32,
         after: bool,
-        call: runtime::client_host::CgameCall,
+        trap: &Trap,
         guest: &dyn GuestAccess,
         value: i32,
     ) {
-        self.instruments
-            .borrow_mut()
-            .cgame_call(after, call, guest.data(), value);
-    }
-    fn cgame_trap_hook(&mut self, after: bool, trap: &Trap, guest: &dyn GuestAccess, value: i32) {
         let mut instruments = self.instruments.borrow_mut();
+        let which = if kind == 0 { Guest::Cgame } else { Guest::Ui };
         if after {
-            instruments.trap_answered(Guest::Cgame, trap, guest.data(), value);
-            instruments.cgame_trap_answered(trap, guest, value);
+            instruments.trap_answered(which, trap, guest.data(), value);
+            if kind == 0 {
+                instruments.cgame_trap_answered(trap, guest, value);
+            }
         } else {
-            instruments.trap(Guest::Cgame, trap, guest.data());
+            instruments.trap(which, trap, guest.data());
         }
     }
     fn guest_load_hook(
@@ -1525,6 +1524,410 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
     fn guest_free_hook(&mut self, kind: i32, _guest: &[u8]) {
         let which = if kind == 0 { Guest::Cgame } else { Guest::Ui };
         self.instruments.borrow_mut().guest_free(which);
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn core::any::Any {
+        self
+    }
+    fn as_any(&self) -> &dyn core::any::Any {
+        self
+    }
+
+    // Typed native capability surface: the same renderer, mixer,
+    // pack and cvar state the trap methods settle against, so a
+    // native registration and a QVM registration are one call.
+    // Counters bump as the trap legs bump them.
+    fn native_register_model(&mut self, name: &[u8]) -> runtime::engine::contracts::ModelHandle {
+        self.scene_traps += 1;
+        let name = String::from_utf8_lossy(name).into_owned();
+        let Some(mut renderer) = self.renderer.take() else {
+            return runtime::engine::contracts::ModelHandle(0);
+        };
+        let handle = renderer.register_model(&name, &mut self.host);
+        self.renderer = Some(renderer);
+        runtime::engine::contracts::ModelHandle(handle)
+    }
+    fn native_register_skin(&mut self, name: &[u8]) -> runtime::engine::contracts::SkinHandle {
+        self.scene_traps += 1;
+        let name = String::from_utf8_lossy(name).into_owned();
+        let Some(mut renderer) = self.renderer.take() else {
+            return runtime::engine::contracts::SkinHandle(0);
+        };
+        let handle = renderer.register_skin(&name, &mut self.host);
+        self.renderer = Some(renderer);
+        runtime::engine::contracts::SkinHandle(handle)
+    }
+    fn native_register_shader(
+        &mut self,
+        name: &[u8],
+        no_mip: bool,
+    ) -> runtime::engine::contracts::ShaderHandle {
+        self.scene_traps += 1;
+        let name = String::from_utf8_lossy(name).into_owned();
+        let Some(mut renderer) = self.renderer.take() else {
+            return runtime::engine::contracts::ShaderHandle(0);
+        };
+        // register_shader's mip flag is the trap table's:
+        // CG_R_REGISTERSHADER (39) passes true, NOMIP (57) false.
+        let handle = renderer
+            .register_shader(&name, !no_mip, &mut self.host)
+            .unwrap_or(0);
+        self.renderer = Some(renderer);
+        runtime::engine::contracts::ShaderHandle(handle)
+    }
+    fn native_register_font(&mut self, name: &[u8], point_size: i32) {
+        self.scene_traps += 1;
+        let name = String::from_utf8_lossy(name).into_owned();
+        if let Some(mut renderer) = self.renderer.take() {
+            let _ = renderer.register_font(&name, point_size, &mut self.host);
+            self.renderer = Some(renderer);
+        }
+    }
+    fn native_register_sound(&mut self, name: &[u8]) -> runtime::engine::contracts::SoundHandle {
+        let name = String::from_utf8_lossy(name).into_owned();
+        runtime::engine::contracts::SoundHandle(self.register_sound_named(&name))
+    }
+    fn native_model_bounds(
+        &mut self,
+        model: runtime::engine::contracts::ModelHandle,
+    ) -> Option<([f32; 3], [f32; 3])> {
+        self.scene_traps += 1;
+        let renderer = self.renderer.as_ref()?;
+        let bounds = renderer.model_bounds(model.0);
+        Some((bounds[0], bounds[1]))
+    }
+    fn native_tag_transform(
+        &mut self,
+        model: runtime::engine::contracts::ModelHandle,
+        start_frame: i32,
+        end_frame: i32,
+        fraction: f32,
+        tag: &[u8],
+    ) -> Option<([[f32; 3]; 3], [f32; 3])> {
+        self.scene_traps += 1;
+        let tag = String::from_utf8_lossy(tag).into_owned();
+        let renderer = self.renderer.as_ref()?;
+        renderer
+            .lerp_tag(model.0, start_frame, end_frame, fraction, &tag, &self.host)
+            .map(|placement| (placement.axes, placement.origin))
+    }
+    fn native_remap_shader(&mut self, old: &[u8], new: &[u8], offset: &[u8]) {
+        self.scene_traps += 1;
+        let old = String::from_utf8_lossy(old).into_owned();
+        let new = String::from_utf8_lossy(new).into_owned();
+        let offset = String::from_utf8_lossy(offset).into_owned();
+        if let Some(mut renderer) = self.renderer.take() {
+            let _ = renderer.remap_shader(&old, &new, &offset, &mut self.host);
+            self.renderer = Some(renderer);
+        }
+    }
+    fn native_load_world(&mut self, name: &[u8]) -> Result<(), Fault> {
+        self.scene_traps += 1;
+        let name = String::from_utf8_lossy(name).into_owned();
+        let Some(mut renderer) = self.renderer.take() else {
+            return Ok(());
+        };
+        let result = renderer
+            .load_world(&name, &mut self.host)
+            .map_err(|f| Fault::Drop(f.message));
+        self.renderer = Some(renderer);
+        result
+    }
+    fn native_scene_clear(&mut self) {
+        self.scene_traps += 1;
+        if let Some(renderer) = self.renderer.as_mut() {
+            renderer.clear_scene();
+        }
+    }
+    fn native_scene_add_entity(&mut self, entity: &runtime::engine::contracts::SceneEntity) {
+        self.scene_traps += 1;
+        let Some(mut renderer) = self.renderer.take() else {
+            return;
+        };
+        let axis = entity.axis;
+        let cross = [
+            axis[0][1] * axis[1][2] - axis[0][2] * axis[1][1],
+            axis[0][2] * axis[1][0] - axis[0][0] * axis[1][2],
+            axis[0][0] * axis[1][1] - axis[0][1] * axis[1][0],
+        ];
+        let det = axis[2][0] * cross[0] + axis[2][1] * cross[1] + axis[2][2] * cross[2];
+        renderer.add_ref_entity(
+            SceneEntity {
+                re_type: entity.kind,
+                renderfx: entity.render_fx,
+                h_model: entity.model.0,
+                lighting_origin: entity.lighting_origin,
+                shadow_plane: entity.shadow_plane,
+                axis,
+                non_normalized_axes: entity.non_normalized_axes,
+                origin: entity.origin,
+                frame: entity.frame,
+                old_origin: entity.old_origin,
+                old_frame: entity.old_frame,
+                backlerp: entity.back_lerp,
+                skin_num: entity.skin_num,
+                custom_skin: entity.custom_skin.0,
+                custom_shader: entity.custom_shader.0,
+                shader_rgba: entity.shader_rgba,
+                shader_tex_coord: entity.shader_tex_coord,
+                shader_time: entity.shader_time,
+                radius: entity.radius,
+                rotation: entity.rotation,
+                mirrored: det < 0.0,
+            },
+            &mut self.host,
+        );
+        self.renderer = Some(renderer);
+    }
+    fn native_scene_add_poly(
+        &mut self,
+        shader: runtime::engine::contracts::ShaderHandle,
+        verts: &[runtime::engine::contracts::SceneVertex],
+    ) {
+        self.scene_traps += 1;
+        let Some(mut renderer) = self.renderer.take() else {
+            return;
+        };
+        let verts: Vec<ScenePolyVert> = verts
+            .iter()
+            .map(|v| ScenePolyVert {
+                xyz: v.xyz,
+                st: v.st,
+                modulate: v.modulate,
+            })
+            .collect();
+        renderer.add_poly(shader.0, &verts, &mut self.host);
+        self.renderer = Some(renderer);
+    }
+    fn native_scene_add_light(
+        &mut self,
+        origin: [f32; 3],
+        radius: f32,
+        color: [f32; 3],
+        additive: bool,
+    ) {
+        self.scene_traps += 1;
+        if let Some(renderer) = self.renderer.as_mut() {
+            renderer.add_light(origin, radius, color, additive);
+        }
+    }
+    fn native_scene_render(&mut self, view: &runtime::engine::contracts::SceneView) {
+        self.scene_traps += 1;
+        let Some(mut renderer) = self.renderer.take() else {
+            return;
+        };
+        let scene = SceneDef {
+            x: view.x,
+            y: view.y,
+            width: view.width,
+            height: view.height,
+            fov_x: view.fov_x,
+            fov_y: view.fov_y,
+            vieworg: view.view_origin,
+            viewaxis: view.view_axis,
+            time: view.time_ms,
+            rdflags: view.flags,
+            areamask: view.areamask,
+            text: view.text,
+        };
+        let _ = renderer.render_scene(&scene, &mut self.host);
+        self.renderer = Some(renderer);
+    }
+    fn native_light_for_point(
+        &mut self,
+        point: [f32; 3],
+    ) -> runtime::engine::contracts::PointLight {
+        self.scene_traps += 1;
+        match self
+            .renderer
+            .as_ref()
+            .and_then(|r| r.light_for_point(point))
+        {
+            Some(light) => runtime::engine::contracts::PointLight {
+                ambient: light.ambient,
+                directed: light.directed,
+                direction: light.toward,
+            },
+            None => runtime::engine::contracts::PointLight {
+                ambient: [0.0; 3],
+                directed: [0.0; 3],
+                direction: [0.0; 3],
+            },
+        }
+    }
+    fn native_in_pvs(&mut self, a: [f32; 3], b: [f32; 3]) -> bool {
+        self.collision_traps += 1;
+        self.space.sees(Vec3(a), Vec3(b)).unwrap_or(true)
+    }
+    fn native_set_color(&mut self, color: Option<[f32; 4]>) {
+        self.scene_traps += 1;
+        if let Some(renderer) = self.renderer.as_mut() {
+            renderer.set_color(color);
+        }
+    }
+    fn native_draw_pic(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        st: [f32; 4],
+        shader: runtime::engine::contracts::ShaderHandle,
+    ) {
+        self.scene_traps += 1;
+        let Some(mut renderer) = self.renderer.take() else {
+            return;
+        };
+        renderer.draw_stretch_pic(
+            x,
+            y,
+            w,
+            h,
+            st[0],
+            st[1],
+            st[2],
+            st[3],
+            shader.0,
+            &mut self.host,
+        );
+        self.renderer = Some(renderer);
+    }
+    fn native_start_sound(
+        &mut self,
+        origin: Option<[f32; 3]>,
+        entity: i32,
+        channel: i32,
+        sound: runtime::engine::contracts::SoundHandle,
+    ) {
+        self.sound_traps += 1;
+        let now = self.host.clock_ms;
+        let _ =
+            self.mixer
+                .play_spatial(origin.map(SpatialVec), entity, channel, sound.0, false, now);
+    }
+    fn native_start_local_sound(
+        &mut self,
+        sound: runtime::engine::contracts::SoundHandle,
+        channel: i32,
+    ) {
+        self.sound_traps += 1;
+        let now = self.host.clock_ms;
+        let _ = self.mixer.play_local(sound.0, channel, now);
+    }
+    fn native_clear_looping(&mut self) {
+        self.sound_traps += 1;
+        self.mixer.prune_loops(true);
+    }
+    fn native_add_looping(
+        &mut self,
+        entity: i32,
+        origin: [f32; 3],
+        velocity: [f32; 3],
+        sound: runtime::engine::contracts::SoundHandle,
+        real: bool,
+    ) {
+        self.sound_traps += 1;
+        let now = self.host.clock_ms;
+        if real {
+            let _ = self.mixer.attach_ambient_loop(
+                entity,
+                SpatialVec(origin),
+                SpatialVec(velocity),
+                sound.0,
+            );
+        } else {
+            let _ = self.mixer.attach_frame_loop(
+                entity,
+                SpatialVec(origin),
+                SpatialVec(velocity),
+                sound.0,
+                now,
+                false,
+            );
+        }
+    }
+    fn native_stop_looping(&mut self, entity: i32) {
+        self.sound_traps += 1;
+        self.mixer.halt_entity_loop(entity);
+    }
+    fn native_update_entity_position(&mut self, entity: i32, origin: [f32; 3]) {
+        self.sound_traps += 1;
+        let _ = self.mixer.move_entity(entity, SpatialVec(origin));
+    }
+    fn native_respatialize(&mut self, entity: i32, origin: [f32; 3], axis: [[f32; 3]; 3]) {
+        self.sound_traps += 1;
+        let now = self.host.clock_ms;
+        self.mixer.update_listener(
+            entity,
+            SpatialVec(origin),
+            [
+                SpatialVec(axis[0]),
+                SpatialVec(axis[1]),
+                SpatialVec(axis[2]),
+            ],
+            now,
+        );
+    }
+    fn native_start_background_track(&mut self, intro: &[u8], loop_track: &[u8]) {
+        let intro = String::from_utf8_lossy(intro).into_owned();
+        let loop_track = String::from_utf8_lossy(loop_track).into_owned();
+        self.start_background(&intro, &loop_track);
+    }
+    fn native_stop_background_track(&mut self) {
+        self.sound_traps += 1;
+        self.stop_background();
+    }
+    fn native_read_file(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+        let name = String::from_utf8_lossy(name).into_owned();
+        self.host.read_named(&name)
+    }
+    fn native_list_files(&mut self, dir: &[u8], extension: &[u8]) -> Vec<Vec<u8>> {
+        let dir = String::from_utf8_lossy(dir).into_owned();
+        let extension = String::from_utf8_lossy(extension).into_owned();
+        self.host
+            .list_named(&dir, &extension)
+            .into_iter()
+            .map(|name| name.into_bytes())
+            .collect()
+    }
+    fn native_clock_ms(&mut self) -> i32 {
+        self.host.clock_ms
+    }
+    fn native_cvar_register(
+        &mut self,
+        name: &[u8],
+        default: &[u8],
+        flags: u32,
+    ) -> Result<i32, Fault> {
+        let handle = self.cvars.register(name, default, flags, &mut self.out)?;
+        Ok(handle as i32)
+    }
+    fn native_cvar_read(&self, handle: i32) -> Option<(i32, f32, i32, &[u8])> {
+        self.cvars.slot(handle as usize).map(|cvar| {
+            (
+                cvar.modification_count,
+                cvar.value,
+                cvar.integer,
+                cvar.string.as_slice(),
+            )
+        })
+    }
+    fn native_cvar_set(&mut self, name: &[u8], value: Option<&[u8]>) -> Result<(), Fault> {
+        self.cvars.set_safe(name, value, &mut self.out)
+    }
+    fn native_cvar_integer(&self, name: &[u8]) -> i32 {
+        self.cvars.integer(name)
+    }
+    fn native_cvar_string(&self, name: &[u8]) -> Option<&[u8]> {
+        self.cvars.by_name(name).map(|cvar| cvar.string.as_slice())
+    }
+    fn native_cvar_serverinfo(&self) -> Vec<u8> {
+        let mut out = Output::default();
+        self.cvars
+            .info_string(runtime::flag::SERVERINFO, false, &mut out)
+    }
+    fn native_log(&mut self, text: &[u8]) {
+        self.out.print(text);
     }
 
     fn cgame_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
