@@ -32,6 +32,7 @@
 
 use alloc::{string::String, vec::Vec};
 
+#[cfg(feature = "legacy-qvm")]
 use crate::client_game::ui::{UiTrapRoute, classify as classify_ui_trap};
 
 /// Rust subsystem that answers one retained service trap
@@ -69,6 +70,7 @@ pub enum ServiceOwner {
 
 /// Owner of one UI service trap, or `None` when dispatch
 /// does not route it to the retained handler.
+#[cfg(feature = "legacy-qvm")]
 pub fn ui_service_owner(number: i32) -> Option<ServiceOwner> {
     use ServiceOwner as O;
     let (_, route) = classify_ui_trap(number)?;
@@ -91,6 +93,7 @@ pub fn ui_service_owner(number: i32) -> Option<ServiceOwner> {
 
 /// Owner of one cgame service trap, or `None` when dispatch
 /// answers it in the domain or drops it as a bad trap.
+#[cfg(feature = "legacy-qvm")]
 pub fn cgame_service_owner(number: i32) -> Option<ServiceOwner> {
     use ServiceOwner as O;
     if !crate::client_game::cgame::is_service_trap(number) {
@@ -951,6 +954,7 @@ pub mod shared {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "legacy-qvm")]
     #[test]
     fn ui_service_owners_cover_every_service_trap() {
         for number in -1..=120 {
@@ -967,6 +971,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "legacy-qvm")]
     #[test]
     fn cgame_service_owners_cover_every_service_trap() {
         for number in -1..=120 {

@@ -1470,7 +1470,8 @@ fn run_match(cfg: &Config) -> Result<String, String> {
     };
     let mut host = ServerHost::new(
         Composition {
-            server: runtime::qagame::new,
+            server: Some(runtime::qagame::new),
+            client: None,
         },
         Box::new(engine),
     );

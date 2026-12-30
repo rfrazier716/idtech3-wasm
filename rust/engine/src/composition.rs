@@ -1,4 +1,5 @@
-//! What an app registers: one constructor per game side. Constructors
+//! What an app registers: one optional constructor per game side.
+//! Both `None` is a legal composition: no game registered. Constructors
 //! are non-capturing function pointers, so a registration carries no
 //! state and the host decides when (and how often) a game is built:
 //! once per server spawn, once per application for the client.
@@ -10,7 +11,11 @@ use contracts::{ClientConstructor, ServerConstructor};
 pub struct Composition {
     /// Builds the server game at each spawn: `runtime::qagame::new`
     /// for QVM games, a game crate's constructor for native ones.
-    pub server: ServerConstructor,
+    /// `None` registers no server game (S5, #213): a build with
+    /// legacy QVM support off and no native game composed boots
+    /// to "no game registered", and a spawn attempt faults with
+    /// that message instead of entering a game.
+    pub server: Option<ServerConstructor>,
     /// Builds the one application-lifetime client game:
     /// `runtime::client_game::new` for QVM games, a game crate's
     /// constructor for native ones. `None` registers no client

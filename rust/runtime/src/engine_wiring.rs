@@ -7,6 +7,7 @@
 use crate::completion::{CompletionCandidates, CompletionOutcome, CompletionRegistry, complete};
 use crate::console::Console;
 use crate::engine_step::*;
+#[cfg(feature = "legacy-qvm")]
 use crate::vm_lifecycle::{VmCall, VmCreateError, VmHandle, VmRegistry};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -117,6 +118,9 @@ pub fn listing_candidates(listing: &[String], dir: &str, ext: &str) -> Vec<Strin
 
 pub struct EngineWiring {
     step: EngineStep,
+    /// QVM guest registry; absent without legacy QVM support
+    /// (S5, #213), when no guest can be loaded at all.
+    #[cfg(feature = "legacy-qvm")]
     vms: VmRegistry,
     completion: CompletionRegistry,
     pub arena_tokens: ArenaTokens,
@@ -125,11 +129,13 @@ impl EngineWiring {
     pub fn new(main_zone_megs: usize, hunk_megs: usize, dedicated: bool) -> Self {
         Self {
             step: EngineStep::new(main_zone_megs, hunk_megs, dedicated),
+            #[cfg(feature = "legacy-qvm")]
             vms: VmRegistry::new(),
             completion: CompletionRegistry::new(),
             arena_tokens: ArenaTokens::default(),
         }
     }
+    #[cfg(feature = "legacy-qvm")]
     pub fn vms(&mut self) -> &mut VmRegistry {
         &mut self.vms
     }
@@ -181,6 +187,7 @@ impl EngineWiring {
     }
     fn settle_recovery<S: Subsystems>(&mut self, action: &FaultAction, subs: &mut S) {
         for step in &action.recovery {
+            #[cfg(feature = "legacy-qvm")]
             match step {
                 RecoveryStep::ForceUnloadStart => self.vms.forced_unload_start(),
                 RecoveryStep::ForceUnloadDone => self.vms.forced_unload_done(),
@@ -213,9 +220,11 @@ impl EngineWiring {
         a
     }
     // Guest hosts through registry, transcript hooks drained.
+    #[cfg(feature = "legacy-qvm")]
     pub fn guest_load(&mut self, name: &str, image: &[u8]) -> Result<VmHandle, VmCreateError> {
         self.vms.create(name, image)
     }
+    #[cfg(feature = "legacy-qvm")]
     pub fn guest_call(
         &mut self,
         h: VmHandle,
@@ -223,16 +232,19 @@ impl EngineWiring {
     ) -> Result<Option<VmHandle>, EngineFault> {
         self.vms.call_enter(h, call)
     }
+    #[cfg(feature = "legacy-qvm")]
     pub fn guest_call_exit(&mut self, h: VmHandle, prev: Option<VmHandle>, result: i32) {
         self.vms.call_exit(h, prev, result)
     }
+    #[cfg(feature = "legacy-qvm")]
     pub fn guest_trap(&mut self, h: VmHandle, trap: i32, args: &[i32]) {
         self.vms.record_trap(h, trap, args)
     }
+    #[cfg(feature = "legacy-qvm")]
     pub fn guest_free(&mut self, h: VmHandle) -> Result<(), EngineFault> {
         self.vms.free(h)
     }
-    #[cfg(feature = "harness")]
+    #[cfg(all(feature = "harness", feature = "legacy-qvm"))]
     pub fn take_transcript(&mut self) -> Vec<crate::vm_lifecycle::VmTranscriptEvent> {
         self.vms.take_transcript()
     }

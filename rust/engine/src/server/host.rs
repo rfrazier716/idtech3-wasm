@@ -681,7 +681,7 @@ impl ServerHost {
     /// drivers and tests that run entry points directly rather
     /// than through a spawn. A spawn rebuilds it.
     pub fn build_game(&mut self) {
-        self.game = Some((self.composition.server)());
+        self.game = self.composition.server.map(|constructor| constructor());
     }
 
     /// Installs a specific game without entering it, for
@@ -695,7 +695,10 @@ impl ServerHost {
     /// place) and initializes the level.
     pub fn spawn_game(&mut self, info: InitInfo) -> Result<(), Fault> {
         if !info.restart || self.game.is_none() {
-            self.game = Some((self.composition.server)());
+            let Some(constructor) = self.composition.server else {
+                return Err(Fault::Drop(String::from("no game registered")));
+            };
+            self.game = Some(constructor());
         }
         self.call(|game, ctx| game.init(ctx, info))
     }

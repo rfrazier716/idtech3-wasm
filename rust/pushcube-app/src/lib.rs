@@ -36,7 +36,7 @@ pub const PACKS: &[&str] = &["pak0.pk3"];
 /// contracts require.
 pub fn composition() -> Composition {
     Composition {
-        server: pushcube_server::new,
+        server: Some(pushcube_server::new),
         client: Some(pushcube_client::new),
     }
 }
@@ -48,7 +48,7 @@ mod tests {
     #[test]
     fn composition_registers_both_native_sides() {
         let composition = composition();
-        let _server = (composition.server)();
+        let _server = (composition.server.expect("server registered"))();
         let _client = (composition.client.expect("client registered"))();
     }
 }

@@ -1,3 +1,6 @@
+#![cfg(feature = "legacy-qvm")]
+//! Legacy only (S5, #213): drives the cgame+ui adapter.
+
 //! M5.4 client-host scaffold acceptance tests.
 //!
 //! Each ignored test names the M6 slice that unblocks it. Fakes here
@@ -230,9 +233,6 @@ impl RetainedServices for FakeServices {
     }
 }
 
-fn no_server() -> Box<dyn runtime::engine::contracts::ServerGame> {
-    unreachable!("client tests never build the server game")
-}
 
 fn make_host<T: Transport + 'static>(
     core: ClientCore,
@@ -241,7 +241,7 @@ fn make_host<T: Transport + 'static>(
 ) -> ClientHost {
     let mut host = ClientHost::new(
         Composition {
-            server: no_server,
+            server: None,
             client: None,
         },
         core,

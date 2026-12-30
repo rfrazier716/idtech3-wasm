@@ -116,21 +116,35 @@ pub const BASEOA_PAKS: [&str; 9] = [
     "baseoa/pak6-patch088.pk3",
 ];
 
+/// Whether this build registers no game at all: legacy QVM
+/// support off (S5, #213) and no native game composed. It
+/// boots to the host console fallback and logs
+/// "no game registered" once packs settle.
+const NO_GAME: bool = !cfg!(feature = "push-cube") && !cfg!(feature = "legacy-qvm");
+
 /// The game this build composes. Default: QVM OpenArena through
-/// the adapters. The  feature (S4, #203) composes the
-/// native proof game instead; the dependency is optional so the
-/// default product does not link the game and deletability leg
-/// (a) can remove it.
+/// the adapters. The `push-cube` feature (S4, #203) composes
+/// the native proof game instead; the dependency is optional
+/// so the default product does not link the game and
+/// deletability leg (a) can remove it. With `legacy-qvm` off
+/// (S5, #213) and no native game, nothing registers.
 fn game_composition() -> runtime::engine::Composition {
     #[cfg(feature = "push-cube")]
     {
         pushcube_app::composition()
     }
-    #[cfg(not(feature = "push-cube"))]
+    #[cfg(all(not(feature = "push-cube"), feature = "legacy-qvm"))]
     {
         runtime::engine::Composition {
-            server: runtime::qagame::new,
+            server: Some(runtime::qagame::new),
             client: Some(runtime::client_game::new),
+        }
+    }
+    #[cfg(all(not(feature = "push-cube"), not(feature = "legacy-qvm")))]
+    {
+        runtime::engine::Composition {
+            server: None,
+            client: None,
         }
     }
 }
@@ -139,7 +153,12 @@ fn game_composition() -> runtime::engine::Composition {
 /// always (the proof game is a mod over those assets), plus the
 /// proof game's own packs under its fs_game in push-cube builds.
 fn boot_packs() -> Vec<String> {
-    let mut packs: Vec<String> = BASEOA_PAKS.iter().map(|p| String::from(*p)).collect();
+    if NO_GAME {
+        return Vec::new();
+    }
+    let packs: Vec<String> = BASEOA_PAKS.iter().map(|p| String::from(*p)).collect();
+    #[cfg(feature = "push-cube")]
+    let mut packs = packs;
     #[cfg(feature = "push-cube")]
     for pack in pushcube_app::PACKS {
         packs.push(alloc::format!("{}/{}", pushcube_app::FS_GAME, pack));
@@ -4307,6 +4326,16 @@ impl<G: Gpu + 'static> EngineComposition<G> {
         if !self.default_config_run && !self.packs_pending() && !config_pending {
             self.default_config_run = true;
             self.exec_configs(requests);
+        }
+        // No-game leg (S5, #213): legacy off and no native
+        // game composed. Boot settles on the host console
+        // fallback; say so once, in the words acceptance
+        // checks, and never retry a menu load.
+        if NO_GAME && !self.ui_menu_failed && !self.packs_pending() {
+            self.ui_menu_failed = true;
+            requests.push(HostRequest::Log {
+                text: String::from("raw page: no game registered"),
+            });
         }
         // Menu leg: once every pack fetch has settled,
         // vm/ui.qvm is readable from cache or a mounted

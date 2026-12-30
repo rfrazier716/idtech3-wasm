@@ -470,7 +470,8 @@ fn main() {
     engine.files.insert(b"vm/qagame.qvm".to_vec(), qvm);
     let mut host = ServerHost::new(
         Composition {
-            server: runtime::qagame::new,
+            server: Some(runtime::qagame::new),
+            client: None,
         },
         Box::new(engine),
     );

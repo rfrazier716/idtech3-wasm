@@ -98,7 +98,7 @@ fn probe() -> Box<dyn ServerGame> {
 fn host_with(server: fn() -> Box<dyn ServerGame>) -> ServerHost {
     let mut host = ServerHost::new(
         Composition {
-            server,
+            server: Some(server),
             client: None,
         },
         Box::new(NoServices),
@@ -537,5 +537,25 @@ fn frame_runs_begin_once_then_one_tick_per_due_tick() {
     assert_eq!(
         STEPS.with(|steps| steps.borrow().clone()),
         vec![FrameStep::Begin { time: 5_150 }]
+    );
+}
+
+/// S5 (#213): a composition with no server game registered is
+/// legal; building is a no-op and a spawn attempt faults with
+/// the boot verdict instead of entering a game.
+#[test]
+fn no_game_registered_spawn_faults() {
+    let mut host = ServerHost::new(
+        Composition {
+            server: None,
+            client: None,
+        },
+        Box::new(NoServices),
+    );
+    host.build_game();
+    let fault = host.spawn_game(SPAWN).unwrap_err();
+    assert!(
+        matches!(&fault, Fault::Drop(message) if message == "no game registered"),
+        "{fault:?}"
     );
 }

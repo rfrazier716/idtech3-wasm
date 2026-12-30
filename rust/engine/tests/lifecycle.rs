@@ -291,7 +291,7 @@ fn make_host() -> ServerHost {
         .insert(b"maps/aggressor.bsp".to_vec(), b"bsp".to_vec());
     ServerHost::new(
         Composition {
-            server: fake_game,
+            server: Some(fake_game),
             client: None,
         },
         Box::new(engine),

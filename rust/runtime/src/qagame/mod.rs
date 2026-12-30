@@ -263,7 +263,7 @@ mod tests {
     fn constructor_registers_with_the_typed_host() {
         // The non-capturing constructor is what composition takes.
         let composition = engine::Composition {
-            server: new,
+            server: Some(new),
             client: None,
         };
         let host =

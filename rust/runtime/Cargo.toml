@@ -10,11 +10,20 @@ publish.workspace = true
 name = "runtime"
 
 [features]
+default = ["legacy-qvm"]
+# Legacy QVM support (S5, #213): the QVM interpreter (the qvm
+# crate), the qagame and cgame+ui adapters, and the legacy
+# capability set they serve. On by default: the OpenArena
+# product is unchanged. Off, runtime carries only core
+# mechanism (console, frame order, wiring, shim values) and a
+# native game composes without any QVM code linked.
+legacy-qvm = ["dep:qvm"]
 # The cbot test instrument host (src/cbot_host.rs). Off by default:
 # distribution builds must not carry cbot at all, so the binder only
 # enables this for IDT3_CBOT=1 profiling/harness builds
 # (tools/build.sh). Never a default feature.
-cbot = ["dep:cbot"]
+# cbot drives the QVM client, so it implies legacy-qvm.
+cbot = ["dep:cbot", "legacy-qvm"]
 # Test observation records (src/observe.rs): guest call order
 # transcripts the harness reads as evidence. Off by default, so
 # the product build carries none of them. Never a default feature.
@@ -26,7 +35,7 @@ cbot = { package = "idt3-cbot", path = "../cbot", optional = true }
 contracts = { package = "idt3-contracts", path = "../contracts" }
 engine = { package = "idt3-engine", path = "../engine" }
 collision = { package = "idt3-collision", path = "../collision" }
-qvm = { package = "idt3-qvm", path = "../qvm" }
+qvm = { package = "idt3-qvm", path = "../qvm", optional = true }
 script = { package = "idt3-script", path = "../script" }
 formats = { package = "idt3-formats", path = "../formats" }
 netcode = { package = "idt3-netcode", path = "../netcode" }

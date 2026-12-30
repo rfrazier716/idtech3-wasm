@@ -213,14 +213,11 @@ fn probe() -> Box<dyn ClientGame> {
     Box::new(Probe::default())
 }
 
-fn no_server() -> Box<dyn contracts::ServerGame> {
-    unreachable!("client tests never build the server game")
-}
 
 fn host() -> ClientHost {
     ClientHost::new(
         Composition {
-            server: no_server,
+            server: None,
             client: Some(probe),
         },
         client::ClientCore::new(client::ClientSettings::default()),
@@ -315,7 +312,7 @@ fn session_drop_returns_to_shell_fatal_falls_back_to_host_console() {
     // No client registered: host console fallback, not a game slot.
     let mut bare = ClientHost::new(
         Composition {
-            server: no_server,
+            server: None,
             client: None,
         },
         client::ClientCore::new(client::ClientSettings::default()),

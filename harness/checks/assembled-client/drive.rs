@@ -1109,12 +1109,9 @@ impl Scenario {
                     let stats = Rc::clone(&fake.stats);
                     (GuestKind::Fake(fake), Some(stats), false, None)
                 };
-            fn no_server() -> Box<dyn contracts::ServerGame> {
-                unreachable!("assembled client never builds the server game")
-            }
             let mut host = ClientHost::new(
                 Composition {
-                    server: no_server,
+                    server: None,
                     client: None,
                 },
                 ClientCore::new(settings),
@@ -1181,7 +1178,7 @@ impl Scenario {
         let game = Rc::new(RefCell::new(FakeGame::default()));
         let mut host = ServerHost::new(
             Composition {
-                server: runtime::qagame::new,
+                server: Some(runtime::qagame::new),
                 client: Some(runtime::client_game::new),
             },
             Box::new(engine),
@@ -2049,12 +2046,9 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
             locality: Locality::Remote,
             ip: None,
         }];
-        fn no_server() -> Box<dyn contracts::ServerGame> {
-            unreachable!("demo playback never builds the server game")
-        }
         let mut host = ClientHost::new(
             Composition {
-                server: no_server,
+                server: None,
                 client: None,
             },
             ClientCore::new(settings),
@@ -2308,7 +2302,7 @@ fn real_qagame_leg(assets: &Assets) -> Option<(bool, String)> {
         .insert(b"vm/qagame.qvm".to_vec(), image.clone());
     let mut host = ServerHost::new(
         Composition {
-            server: runtime::qagame::new,
+            server: Some(runtime::qagame::new),
             client: Some(runtime::client_game::new),
         },
         Box::new(engine),

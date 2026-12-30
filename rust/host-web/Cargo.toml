@@ -11,6 +11,13 @@ name = "host_web"
 crate-type = ["cdylib", "rlib"]
 
 [features]
+default = ["legacy-qvm"]
+# Legacy QVM support (S5, #213): forwards to runtime. On by
+# default, so the product composes QVM OpenArena as before.
+# Off (with push-cube) the native proof plays with no QVM
+# interpreter or adapters linked; off alone the build boots
+# to "no game registered".
+legacy-qvm = ["runtime/legacy-qvm"]
 # Cbot test instrument. Off by default: distribution builds
 # must not carry it. IDT3_CBOT=1 in tools/build-host-web.sh
 # opts in for profiling and harness runs only.
@@ -29,5 +36,5 @@ harness = ["runtime/harness"]
 push-cube = ["dep:pushcube-app"]
 
 [dependencies]
-runtime = { package = "idt3-runtime", path = "../runtime" }
+runtime = { package = "idt3-runtime", path = "../runtime", default-features = false }
 pushcube-app = { package = "idt3-pushcube-app", path = "../pushcube-app", optional = true }

@@ -1,3 +1,6 @@
+#![cfg(feature = "legacy-qvm")]
+//! Legacy only (S5, #213): drives the qagame adapter.
+
 //! The host dry run: the typed `ServerHost` over a fake `Engine`
 //! (recorded sends, a scripted clock, in-memory FS) and the qagame
 //! adapter over a scripted fake module behind the same `GameModule`
@@ -334,7 +337,7 @@ impl TestHost {
             .or_insert_with(|| b"fake image".to_vec());
         let mut host = ServerHost::new(
             Composition {
-                server,
+                server: Some(server),
                 client: None,
             },
             Box::new(engine),
