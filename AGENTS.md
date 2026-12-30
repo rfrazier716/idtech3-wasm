@@ -112,7 +112,8 @@ emcc/em++ scoped to the engine configure.
 | Review triggers: symptoms of a 1:1 port (not a CI step: a finding starts a review, it is not a failure) | `python3 tools/check-review-triggers.py --range main --c-ref engine/code/qcommon/huffman.c` (no arguments: all Rust code; exit 1 = flagged, not proof) |
 | Rust guardrails and review triggers: tests with seeded violations | `python3 -m unittest discover tools/tests -v` |
 | Fetch OpenArena assets -> `dist/baseoa/` | `./tools/fetch-assets.sh` |
-| Build minimal harness pack (~28MB) | `python3 tools/make-harness-pack.py` |
+| Build minimal harness pack | `python3 tools/make-harness-pack.py` |
+| End-to-end scenarios and core journeys (setup: "End-to-end tests") | `.venv/bin/idt3-e2e harness/e2e/games/openarena`, `.venv/bin/python harness/e2e/journey.py --journeys` |
 | Serve / play in browser | `python3 -m http.server -d dist 8000` |
 | Smoke: menu boot + screenshot | `.venv/bin/python harness/smoke.py` |
 | Smoke: map load | `.venv/bin/python harness/smoke.py --map aggressor --wait-frames 1200` |
@@ -179,13 +180,24 @@ loading, memory, the shell or the page. Unit tests, corpus sessions
 and checks do not cover this: they set the game up through test
 hooks and skip the player's path.
 
+Setup, in this order. `./tools/setup.sh` comes first (rerun it if
+`.venv/bin/idt3-e2e` is missing), then:
+
 ```sh
 ./tools/build.sh && ./tools/build.sh --debug
+./tools/fetch-assets.sh                    # OpenArena packs -> dist/baseoa/
+python3 tools/make-harness-pack.py         # test pack; rebuild if older than its script
 python3 harness/e2e/maps/build_maps.py t_move t_items t_arsenal t_hazard
 python3 harness/e2e/maps/build_maps.py t_duel t_gallery --aas
 .venv/bin/idt3-e2e harness/e2e/games/openarena            # everything
 .venv/bin/idt3-e2e harness/e2e/games/openarena jump boot  # by name
+.venv/bin/python harness/e2e/journey.py --journeys        # core journeys, below
 ```
+
+Baking maps needs `q3map2` and `bspc`, which are not in this repo
+or in apt: `harness/e2e/maps/README.md`, "Baking", says how to get
+them (`$Q3MAP2`/`$BSPC` point at them). Run both runners; each
+takes well over ten minutes in the software renderer.
 
 | Tier | Build | Scenarios | Verdict from |
 |---|---|---|---|
@@ -206,7 +218,10 @@ python3 harness/e2e/maps/build_maps.py t_duel t_gallery --aas
   a verdict.
 - Goldens are committed under `games/<game>/goldens/`. Re-record
   only when the reference or a map changes: `--record-goldens`
-  (needs the reference build, `loop/reference.json`).
+  (needs the reference build, `loop/reference.json`). It is looked
+  for in this checkout's `loop/.gate-cache/reference-dist`; from a
+  worktree without one, pass `--reference DIR`. Comparing needs no
+  reference.
 - A new player-visible bug gets a scenario check that fails first,
   before the fix. A failing check is never loosened to get green.
 
@@ -214,7 +229,9 @@ python3 harness/e2e/maps/build_maps.py t_duel t_gallery --aas
 
 `harness/e2e/journey.py` is still here for what `idt3-e2e` does not
 cover on the shipped build yet: move, fire, die and respawn, pause
-and scoreboard. Run it with both.
+and scoreboard. `journey.py --journeys` runs the core journeys;
+without it, `journey.py` runs only the two-tier journey in the
+table.
 
 | Tier | Build | Command | What it checks |
 |---|---|---|---|
