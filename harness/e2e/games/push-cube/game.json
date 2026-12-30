@@ -2,10 +2,18 @@
   "name": "push-cube",
   "paths": {
     "engine": "../../../..",
-    "out": "../../../out/e2e-framework"
+    "out": "../../../out/e2e-framework",
+    "product": "../../../../dist-pushcube"
   },
   "base_dir": "pushcube",
-  "packs": ["pak0.pk3"],
+  "packs": [
+    "pak0.pk3"
+  ],
   "startup": [],
-  "keys": {"forward": "w", "back": "s", "left": "a", "right": "d"}
+  "keys": {
+    "forward": "w",
+    "back": "s",
+    "left": "a",
+    "right": "d"
+  }
 }

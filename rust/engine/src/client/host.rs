@@ -333,10 +333,21 @@ impl ClientHost {
             return Err(self.phase_fault("session begin"));
         }
         self.loading = None;
+        // The core session legs are mechanism, not game policy:
+        // CL_InitCGame puts the core in Loading before the game
+        // initializes and Primed after (cl_cgame.c:808), which is
+        // what lets usercmds flow and the seat enter the world.
+        // The QVM adapter repeats these inside its session_begin
+        // around CG_INIT, so its order is unchanged; a native
+        // game cannot reach the core and relies on the host.
+        // S4 (#203) wired this; without it the native proof sat
+        // in Loading forever.
+        self.state.core.begin_cgame_init();
         let game = self.game.as_mut().expect("checked");
         let result = game.session_begin(&mut SessionCtx::new(&mut self.state), info);
         match result {
             Ok(()) => {
+                self.state.core.finish_cgame_init();
                 self.phase = ClientPhase::Session;
                 Ok(())
             }
@@ -853,10 +864,34 @@ impl ClientHost {
     }
 
     pub fn disconnect(&mut self, reason: &[u8]) -> HostStep {
-        {
-            let effects = self.state.core.disconnect(reason);
-            self.perform(effects)
+        // The session ends through the contract before the core
+        // disconnect legs run: a native game discards session
+        // state and keeps shell state, and the QVM adapter drives
+        // CG_SHUTDOWN and unloads cgame (CL_ShutdownCGame). S4
+        // (#203) wired this; S3 left session_end uncalled, which
+        // only the native proof could notice.
+        let mut step = HostStep::default();
+        if self.phase == ClientPhase::Session {
+            match self.end_session(SessionEndReason::Disconnect) {
+                Ok(ended) => step = ended,
+                Err(fault) => {
+                    step.effects.effects.push(Effect::Console {
+                        line: alloc::format!(
+                            "session end failed: {fault:?}
+"
+                        )
+                        .into_bytes(),
+                        developer: false,
+                    });
+                }
+            }
         }
+        let effects = self.state.core.disconnect(reason);
+        let performed = self.perform(effects);
+        step.effects.effects.extend(performed.effects.effects);
+        step.requests.extend(performed.requests);
+        step.actions.extend(performed.actions);
+        step
     }
 
     pub fn reconnect(&mut self, now_ms: i32, fresh_client_challenge: i32) -> HostStep {

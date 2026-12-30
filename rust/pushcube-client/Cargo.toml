@@ -11,3 +11,4 @@ name = "pushcube_client"
 
 [dependencies]
 contracts = { package = "idt3-contracts", path = "../contracts" }
+pushcube-shared = { package = "idt3-pushcube-shared", path = "../pushcube-shared" }

@@ -1,0 +1,13 @@
+[package]
+name = "idt3-pushcube-shared"
+version = "0.0.0"
+description = "Push-cube native proof game, shared side: movement and wire schema both sides use, contracts only"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "pushcube_shared"
+
+[dependencies]
+contracts = { package = "idt3-contracts", path = "../contracts" }

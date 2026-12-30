@@ -5,9 +5,13 @@ Scenarios for the native proof game (SDK campaign #127, slice S4
 shipped build, judged by the screen and the console like the
 OpenArena journeys.
 
-Scaffold state: the game crates compile but no host composes
-them yet, so each scenario records one failing check naming the
-missing wiring instead of passing or skipping. The fill replaces
-the stub bodies with the real drives; the scenario names and
-this directory are the S4 gating row's shape. Nothing in CI runs
-this game yet.
+The shipped build for this game is the push-cube variant:
+`tools/build.sh --push-cube` builds the same page and host into
+`dist-pushcube/`, composed with the native game instead of QVM
+OpenArena, with its map pack under `dist-pushcube/pushcube/` and
+the OpenArena base packs linked from `dist/` (fetch them first
+with `tools/fetch-assets.sh`). `game.json` points `product` at
+that directory.
+
+    ./tools/build.sh --push-cube
+    idt3-e2e harness/e2e/games/push-cube boot push shell-session-shell

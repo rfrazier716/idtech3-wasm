@@ -2,6 +2,7 @@ build/
 dist/
 dist-host/
 dist-debug/
+dist-pushcube/
 target/
 *.pk3
 *.data

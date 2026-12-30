@@ -149,19 +149,26 @@ std = true
 # the game tier, separate crates so the server side cannot name
 # the client side (game-sides rule). Each depends on contracts
 # only; the wire layout is the only thing the sides share.
+[crate.pushcube-shared]
+path = "rust/pushcube-shared"
+tier = "game"
+game = "push-cube"
+side = "shared"
+deps = ["contracts"]
+
 [crate.pushcube-server]
 path = "rust/pushcube-server"
 tier = "game"
 game = "push-cube"
 side = "server"
-deps = ["contracts"]
+deps = ["contracts", "pushcube-shared"]
 
 [crate.pushcube-client]
 path = "rust/pushcube-client"
 tier = "game"
 game = "push-cube"
 side = "client"
-deps = ["contracts"]
+deps = ["contracts", "pushcube-shared"]
 
 # Push-cube composition (S4, #203): app tier, wiring only. It
 # registers the native constructors with engine::Composition.
@@ -171,10 +178,13 @@ path = "rust/pushcube-app"
 tier = "app"
 deps = ["engine", "pushcube-client", "pushcube-server"]
 
+# The pushcube-app edge is the optional push-cube feature (S4,
+# #203): the default product does not link the game, and
+# deletability removal strips the feature with the game tier.
 [crate.host-web]
 path = "rust/host-web"
 tier = "app"
-deps = ["runtime"]
+deps = ["runtime", "pushcube-app"]
 std = true
 unsafe = true
 

@@ -158,14 +158,34 @@ jobs:
           crates = tomllib.load(open("rust/guardrails.toml", "rb"))["crate"]
           remove = {n for n, c in crates.items() if c.get("tier") == "game"}
           # A crate that names a removed crate goes too: the app
-          # composition registers the game, so it cannot stay. If that
-          # ever reaches a host crate, the product build below fails
-          # honestly instead of shipping a tree that still has a game.
+          # composition registers the game, so it cannot stay. An
+          # optional dependency does not force removal: the host
+          # composes the game behind a cargo feature (S4 #203), so
+          # removal strips that feature and dependency from the
+          # kept crate below and the product builds without it. A
+          # non-optional edge into the game tier still removes the
+          # dependent, and if that reaches a host crate the product
+          # build below fails honestly.
+          def optional_deps(crate):
+              manifest = root / crate["path"] / "Cargo.toml"
+              if not manifest.exists():
+                  return set()
+              data = tomllib.load(open(manifest, "rb"))
+              found = set()
+              for section in ("dependencies", "dev-dependencies",
+                              "build-dependencies"):
+                  for dep, spec in data.get(section, {}).items():
+                      if isinstance(spec, dict) and spec.get("optional"):
+                          found.add(dep)
+              return found
           changed = True
           while changed:
               changed = False
               for name, crate in crates.items():
-                  if name not in remove and remove & set(crate.get("deps", [])):
+                  if name in remove:
+                      continue
+                  named = remove & set(crate.get("deps", []))
+                  if named - optional_deps(crate):
                       remove.add(name)
                       changed = True
           if not remove:
@@ -205,6 +225,26 @@ jobs:
           assert not remove & set(remaining)
           for name, crate in remaining.items():
               assert not remove & set(crate.get("deps", [])), name
+          # Strip optional dependencies on removed crates, and any
+          # feature naming one, from kept crates. The host game
+          # selection feature goes with the game; cfg(feature = ...)
+          # sites in its source then compile the product path.
+          for name, crate in remaining.items():
+              manifest = root / crate["path"] / "Cargo.toml"
+              if not manifest.exists():
+                  continue
+              lines = manifest.read_text().splitlines(keepends=True)
+              kept_lines = [
+                  line for line in lines
+                  if not any(
+                      line.startswith(f"{dep} =") or f"dep:{dep}" in line
+                      or f'"{dep}"' in line.split("=", 1)[-1]
+                      for dep in remove & optional_deps(crate)
+                  )
+              ]
+              if kept_lines != lines:
+                  manifest.write_text("".join(kept_lines))
+                  print("stripped optional game deps from", name)
           # Refresh Cargo.lock for the smaller workspace; the build is not
           # --locked, but a stale lock would fail the next guardrail run.
           subprocess.run(["cargo", "metadata", "--format-version", "1"],
@@ -228,6 +268,38 @@ jobs:
         if: failure()
         with:
           name: deletability-game-tier-removed-e2e
+          retention-days: 7
+          path: harness/out/e2e-framework/
+          if-no-files-found: ignore
+
+  push-cube-e2e:
+    # Native proof game (S4 #203): the push-cube build variant of
+    # the shipped page, judged by its boot, push and
+    # shell-session-shell scenarios. The default product build
+    # does not compose the game; this job opts in explicitly.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust (rust/rust-toolchain.toml)
+        working-directory: rust
+        run: rustup toolchain install
+      - name: Fetch OpenArena assets
+        run: ./tools/fetch-assets.sh
+      - name: Build push-cube variant
+        run: ./tools/build.sh --push-cube
+      - name: Install the end-to-end runner
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q playwright pillow
+          .venv/bin/pip install -q -e harness/e2e
+          .venv/bin/playwright install --with-deps firefox
+          sudo apt-get install -y -q xvfb libgl1-mesa-dri
+      - name: Push-cube scenarios (shipped build variant)
+        run: xvfb-run -a .venv/bin/idt3-e2e harness/e2e/games/push-cube boot push shell-session-shell
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: push-cube-e2e
           retention-days: 7
           path: harness/out/e2e-framework/
           if-no-files-found: ignore

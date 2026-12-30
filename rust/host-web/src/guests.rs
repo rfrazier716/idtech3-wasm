@@ -61,6 +61,7 @@ use runtime::script::{FileLoader, SourceSet};
 use runtime::{ClientCore, Cvars, Fault, GuestCopy, Output};
 
 use crate::composition::CompositionHost;
+use crate::contract::HostRequest;
 use crate::instrument::{self, Guest, Instrument};
 
 /// Input arrives as host events settled in composition;
@@ -1765,6 +1766,30 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
             renderer.set_color(color);
         }
     }
+    fn native_display(&self) -> runtime::engine::contracts::DisplayConfig {
+        // The native display leg (S4, #203): the renderer config
+        // carries the canvas size the composition synced, the
+        // same facts glconfig gives the QVM guests. Without this
+        // override the trait default answers 0x0 and a native
+        // game draws its shell and scene into nothing.
+        let (width, height) = self
+            .renderer
+            .as_ref()
+            .map(|r| (r.config.vid_width, r.config.vid_height))
+            .unwrap_or((640, 480));
+        runtime::engine::contracts::DisplayConfig {
+            width,
+            height,
+            window_aspect: if height > 0 {
+                width as f32 / height as f32
+            } else {
+                4.0 / 3.0
+            },
+            display_frequency: 0,
+            fullscreen: false,
+            stereo_enabled: false,
+        }
+    }
     fn native_draw_pic(
         &mut self,
         x: f32,
@@ -1927,7 +1952,18 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
             .info_string(runtime::flag::SERVERINFO, false, &mut out)
     }
     fn native_log(&mut self, text: &[u8]) {
-        self.out.print(text);
+        // The native game log leg (S4, #203): a log request joins
+        // the host request stream in order. Writing the shared
+        // cvar Output instead dropped the text, since that buffer
+        // is only drained and discarded by cvar callers.
+        let text = String::from_utf8_lossy(text);
+        for line in text.lines() {
+            if !line.is_empty() {
+                self.host.requests.push(HostRequest::Log {
+                    text: String::from(line),
+                });
+            }
+        }
     }
 
     fn cgame_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {

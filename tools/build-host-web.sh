@@ -48,6 +48,21 @@ case "${IDT3_HARNESS:-}" in
         exit 1
         ;;
 esac
+# Native proof game (S4, #203): IDT3_PUSH_CUBE=1 composes
+# push-cube instead of QVM OpenArena (tools/build.sh --push-cube).
+# Off by default: the product build is unchanged.
+case "${IDT3_PUSH_CUBE:-}" in
+    ""|0) ;;
+    1)
+        features="${features:+$features,push-cube}"
+        features="${features:---features push-cube}"
+        echo "IDT3_PUSH_CUBE=1: native push-cube build; not the OpenArena product" >&2
+        ;;
+    *)
+        echo "IDT3_PUSH_CUBE must be unset, 0, or 1 (got '${IDT3_PUSH_CUBE}')" >&2
+        exit 1
+        ;;
+esac
 mkdir -p dist-host
 root="$(pwd)"
 # Linker map for the guardrails product retired-C check: every

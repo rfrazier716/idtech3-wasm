@@ -116,6 +116,37 @@ pub const BASEOA_PAKS: [&str; 9] = [
     "baseoa/pak6-patch088.pk3",
 ];
 
+/// The game this build composes. Default: QVM OpenArena through
+/// the adapters. The  feature (S4, #203) composes the
+/// native proof game instead; the dependency is optional so the
+/// default product does not link the game and deletability leg
+/// (a) can remove it.
+fn game_composition() -> runtime::engine::Composition {
+    #[cfg(feature = "push-cube")]
+    {
+        pushcube_app::composition()
+    }
+    #[cfg(not(feature = "push-cube"))]
+    {
+        runtime::engine::Composition {
+            server: runtime::qagame::new,
+            client: Some(runtime::client_game::new),
+        }
+    }
+}
+
+/// Pack paths this build fetches at boot: the OpenArena base set
+/// always (the proof game is a mod over those assets), plus the
+/// proof game's own packs under its fs_game in push-cube builds.
+fn boot_packs() -> Vec<String> {
+    let mut packs: Vec<String> = BASEOA_PAKS.iter().map(|p| String::from(*p)).collect();
+    #[cfg(feature = "push-cube")]
+    for pack in pushcube_app::PACKS {
+        packs.push(alloc::format!("{}/{}", pushcube_app::FS_GAME, pack));
+    }
+    packs
+}
+
 /// Where the player's settings and key bindings are kept.
 const SAVED_CONFIG: &str = "q3config.cfg";
 
@@ -1023,20 +1054,14 @@ impl<G: Gpu + 'static> EngineComposition<G> {
             dma_pos_samples: 0,
             audio_open: None,
             client_host: Box::new(ClientHost::new(
-                runtime::engine::Composition {
-                    server: runtime::qagame::new,
-                    client: Some(runtime::client_game::new),
-                },
+                game_composition(),
                 runtime::ClientCore::new(ClientSettings::default()),
                 Box::new(transport),
                 Box::new(services),
                 Box::new(NoInput),
             )),
             server_host: Box::new(ServerHost::new(
-                runtime::engine::Composition {
-                    server: runtime::qagame::new,
-                    client: Some(runtime::client_game::new),
-                },
+                game_composition(),
                 Box::new(CompositionEngine::with_instruments(alloc::rc::Rc::clone(
                     &instruments,
                 ))),
@@ -4185,6 +4210,19 @@ impl<G: Gpu + 'static> EngineComposition<G> {
         let in_game = self.server_running || self.loopback_connected || self.demo_feed.is_some();
         self.client_host.state.shell_in_game = in_game;
         self.stage_ui_loader();
+        // A native game is application-lifetime: a renderer
+        // restart must not reconstruct it or shell state resets
+        // on every map load (S4, #203). It re-registers its
+        // shaders against the new renderer instead. The QVM
+        // adapter still restarts, as stock UI_SHUTDOWN/UI_INIT
+        // did. A contract hook for renderer restart is the
+        // general form; flagged on #203.
+        if cfg!(feature = "push-cube") {
+            if !in_game {
+                self.set_active_menu(Menu::Main);
+            }
+            return;
+        }
         let restarted = self.client_host.restart_game().and_then(|step| {
             self.settle_shell_step_collect(step);
             if in_game {
@@ -4244,13 +4282,13 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                     channels: DMA_CHANNELS as u8,
                 },
             });
-            for pak in BASEOA_PAKS {
+            for pak in boot_packs() {
                 let request = self.storage_request(StorageRequest {
                     id: 0,
                     kind: StorageKind::Fetch,
                     class: StorageClass::PackCache,
                     durability: StorageDurability::BestEffort,
-                    path: String::from(pak),
+                    path: pak,
                     bytes: Vec::new(),
                 });
                 requests.push(request);
@@ -4284,10 +4322,11 @@ impl<G: Gpu + 'static> EngineComposition<G> {
             && client_services::<G>(&mut self.client_host)
                 .renderer
                 .is_some()
-            && client_services::<G>(&mut self.client_host)
-                .host
-                .read_named("vm/ui.qvm")
-                .is_some()
+            && (cfg!(feature = "push-cube")
+                || client_services::<G>(&mut self.client_host)
+                    .host
+                    .read_named("vm/ui.qvm")
+                    .is_some())
         {
             self.client_host.state.shell_in_game = false;
             self.stage_ui_loader();
@@ -4296,7 +4335,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                 .build_game()
                 .and_then(|step| {
                     self.settle_shell_step_collect(step);
-                    if !self.client_host.state.ui_loaded {
+                    if !cfg!(feature = "push-cube") && !self.client_host.state.ui_loaded {
                         return Err(Fault::Drop(String::from("VM_Create on UI failed")));
                     }
                     self.stage_ui_loader();
@@ -4307,7 +4346,11 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                 Ok(_) => {
                     self.ui_menu_active = true;
                     requests.push(HostRequest::Log {
-                        text: String::from("raw page: UI guest loaded, main menu active"),
+                        text: String::from(if cfg!(feature = "push-cube") {
+                            "raw page: pushcube shell active"
+                        } else {
+                            "raw page: UI guest loaded, main menu active"
+                        }),
                     });
                 }
                 Err(fault) => {
@@ -5452,7 +5495,7 @@ mod tests {
         // The completed fetch settled; the flip-page pack
         // leg's own fetches are the pending remainder.
         // And the saved config's read.
-        assert_eq!(engine.pending_storage.len(), BASEOA_PAKS.len() + 1);
+        assert_eq!(engine.pending_storage.len(), boot_packs().len() + 1);
         assert!(engine.packs_requested);
         assert!(!engine.ui_menu_active);
     }
@@ -5486,7 +5529,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(fetches.len(), BASEOA_PAKS.len());
+        assert_eq!(fetches.len(), boot_packs().len());
         let settle = |engine: &mut EngineComposition<StubGpu>, id, result| {
             engine.step(&FrameInput {
                 storage: alloc::vec![StorageCompletion { id, result }],

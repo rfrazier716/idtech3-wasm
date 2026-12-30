@@ -2,8 +2,9 @@
 # Build the raw wasm32-unknown-unknown host-web module plus the
 # hand-written JS shell.
 #
-#   tools/build.sh           product build into dist/
-#   tools/build.sh --debug   debug build into dist-debug/
+#   tools/build.sh             product build into dist/
+#   tools/build.sh --debug     debug build into dist-debug/
+#   tools/build.sh --push-cube native proof game into dist-pushcube/
 #
 # The product build carries no test instrumentation: no harness
 # feature, and web/raw.html takes no URL parameters and exposes
@@ -22,7 +23,8 @@ mode=product
 case "${1:-}" in
     "") ;;
     --debug) mode=debug ;;
-    *) echo "usage: tools/build.sh [--debug]" >&2; exit 2 ;;
+    --push-cube) mode=push-cube ;;
+    *) echo "usage: tools/build.sh [--debug|--push-cube]" >&2; exit 2 ;;
 esac
 
 if [ "$mode" = debug ]; then
@@ -30,6 +32,11 @@ if [ "$mode" = debug ]; then
     page=web/raw-debug.html
     map=build/host_web-debug.map
     IDT3_HARNESS=1 ./tools/build-host-web.sh
+elif [ "$mode" = push-cube ]; then
+    out=dist-pushcube
+    page=web/raw.html
+    map=build/host_web-pushcube.map
+    IDT3_HARNESS=0 IDT3_PUSH_CUBE=1 ./tools/build-host-web.sh
 else
     out=dist
     page=web/raw.html
@@ -43,7 +50,7 @@ cp dist-host/host_web.map "$map"
 cp web/host.js "$out/host.js"
 cp "$page" "$out/raw.html"
 cp web/index.html "$out/index.html"
-if [ "$mode" = debug ]; then
+if [ "$mode" = debug ] || [ "$mode" = push-cube ]; then
     mkdir -p dist
     for packs in baseoa baseq3 missionpack; do
         mkdir -p "dist/$packs"
@@ -51,6 +58,11 @@ if [ "$mode" = debug ]; then
             ln -s "../dist/$packs" "$out/$packs"
         fi
     done
+    if [ "$mode" = push-cube ]; then
+        mkdir -p "$out/pushcube" build/pushcube/maps
+        python3 examples/push-cube/tools/map2bsp.py examples/push-cube/map/pushcube.map build/pushcube/maps/pushcube.bsp
+        python3 -c "import zipfile,pathlib; out=pathlib.Path('dist-pushcube/pushcube/pak0.pk3'); z=zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED); z.write('build/pushcube/maps/pushcube.bsp','maps/pushcube.bsp'); z.close(); print(out, out.stat().st_size)"
+    fi
 else
     # The flipped artifact must not carry the old entry beside it.
     rm -f "$out/ioquake3.html" "$out/ioquake3.js" "$out/ioquake3.wasm" \

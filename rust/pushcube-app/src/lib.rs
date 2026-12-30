@@ -4,14 +4,16 @@
 //! engine and names the game directory and packs the game runs
 //! from. Everything else is the game crates' or the host's.
 //!
-//! Scaffold (#203): nothing consumes this yet. The product still
-//! composes the QVM OpenArena game in `host-web`, so behavior is
-//! unchanged; the fill wires a host to [`composition`] (how the
-//! host selects a game is a fill decision recorded on #203) and
-//! makes [`FS_GAME`] and [`PACKS`] real. `engine::Composition`
-//! carries constructors only today, so the pack list and
-//! `fs_game` live here as data until composition grows fields
-//! for them or the host reads them from the app crate directly.
+//! Host selection (fill decision, recorded on #203): the web
+//! host depends on this crate optionally, behind its `push-cube`
+//! cargo feature, and a build variant (`tools/build.sh
+//! --push-cube`) composes it instead of the QVM OpenArena game.
+//! The default product build does not name this crate at all, so
+//! deletability leg (a) removes the game tier and this
+//! composition and the product still builds. `engine::Composition`
+//! still carries constructors only; the pack list and `fs_game`
+//! live here as data the host reads, rather than growing
+//! permanent core surface for one proof game.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -19,15 +21,14 @@ extern crate alloc;
 
 use engine::Composition;
 
-/// The game directory (`fs_game`), as the QVM example uses it:
-/// an overlay over the base assets, never bundled with the engine.
+/// The game directory (`fs_game`): an overlay over the
+/// OpenArena base assets, never bundled with the engine. The
+/// native game ships no `.qvm` modules; the pack carries the map
+/// only, and the base packs supply the charset, crosshair and
+/// player models the client registers.
 pub const FS_GAME: &str = "pushcube";
 
-/// Packs the game needs inside [`FS_GAME`], in load order. The
-/// native game ships no `.qvm` modules; the pack carries the map
-/// and whatever assets the fill registers. S4 fill: build this
-/// pack from `examples/push-cube`'s map (or its successor) and
-/// point the host's pack loading at it.
+/// Packs the game needs inside [`FS_GAME`], in load order.
 pub const PACKS: &[&str] = &["pak0.pk3"];
 
 /// The composition a host registers to run native push-cube:
