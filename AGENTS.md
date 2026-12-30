@@ -255,8 +255,10 @@ table.
   cursor_hidden, pointer_locked, turn_speed, and in the repeatable tier only,
   probe, cursor_at, heap).
 - Menu points are q3_ui 640x480 coordinates, taken from
-  `engine/code/q3_ui/*.c`. `ui_point` homes the grabbed UI cursor
-  into its top-left clamp and then moves by the offset. In the
+  `engine/code/q3_ui/*.c`. `ui_point` releases the lock and moves
+  the pointer onto the spot where the menu draws that point: an
+  unlocked menu cursor is under the pointer (PointerAt). The
+  mouse is taken with a click in the title band. In the
   repeatable tier, check the aim with `cursor_at` before trusting
   a click.
 - Core journeys are one file per player task in
