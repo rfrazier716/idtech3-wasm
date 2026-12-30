@@ -62,7 +62,9 @@ at `~/workspace/e2e-maps-tools/`, binaries in
 Each map carries two screenshots in `docs/images/` (JPG,
 <=256KB): the in-game spawn view and the Caulk zed view (Top
 preset looking down -Z, Z slice below the ceiling). t_gallery
-adds lighting, sky, and paused-bot viewpoint shots.
+adds lighting, sky, and paused-bot viewpoint shots, plus a
+side view (Side preset with the X=0 2D slice) showing the
+chamber stacking in profile.
 
 | Map | Spawn view | Zed view |
 |---|---|---|
@@ -76,7 +78,8 @@ adds lighting, sky, and paused-bot viewpoint shots.
 t_gallery extras:
 [e2e-t_gallery-lighting.jpg](../../../docs/images/e2e-t_gallery-lighting.jpg),
 [e2e-t_gallery-sky.jpg](../../../docs/images/e2e-t_gallery-sky.jpg),
-[e2e-t_gallery-bot.jpg](../../../docs/images/e2e-t_gallery-bot.jpg).
+[e2e-t_gallery-bot.jpg](../../../docs/images/e2e-t_gallery-bot.jpg),
+[e2e-t_gallery-side.jpg](../../../docs/images/e2e-t_gallery-side.jpg).
 
 ```sh
 xvfb-run -a .venv/bin/python harness/e2e/maps/engine_shot.py \
