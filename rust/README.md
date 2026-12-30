@@ -57,6 +57,45 @@ guardrail allows that name, in that file, once, and counts it in every run.
 A crate is created
 **with its first slice, not before**.
 
+## Tiers
+
+Every crate is in one tier, named by its `tier` key in
+`guardrails.toml`. The `[tier.*]` tables there are the dependency rules
+below, and each crate's own `deps` list still names every edge it may
+have.
+
+| Tier | Holds | May depend on | Crates |
+|---|---|---|---|
+| contracts | Types every tier shares: the QVM ABI and the stock wire layout | nothing in the workspace | `abi` |
+| core | Engine mechanism | contracts, core | `formats`, `vfs`, `collision`, `netcode`, `audio`, `render`, `script`, `bots`, `cbot`, `server`, `client` |
+| legacy | The QVM: interpreter, trap routing, QVM guest crates | contracts, core, legacy | `qvm`, `runtime`, the `guest/` crates, the generated guest trap bindings |
+| sdk | Reserved: the name and rules exist, no crate may be in it | contracts, sdk | none |
+| game | Native games | contracts, sdk, crates of its own game | none |
+| app | Composition and embedding: the hosts, and the never-shipped runners and check shims | everything | `host-web`, `host-native`, `harness/` runners and shims, `guest-runner` |
+
+- `core` cannot depend on `legacy`, `sdk` or `game`.
+- `sdk` cannot depend on `game` or `legacy`.
+- A game crate names a `game` and a `side` (`server`, `client` or
+  `shared`) in `guardrails.toml`. It cannot name another game's
+  crates, and a game's server side cannot name its own client side.
+- `contracts` and `game` crates are `#![no_std]` plus `alloc` and
+  `#![forbid(unsafe_code)]`, have no statics, and resolve no crate in
+  `[dependencies] nondeterministic`. The `std` and `unsafe` policy
+  flags cannot exempt them.
+- `runtime` is legacy because it routes QVM traps and depends on
+  `qvm`. The console, frame order and composition it also holds are
+  core mechanism; they cannot be tagged core while they share a crate
+  with the trap routing.
+- QVM guests are legacy, not game: the QVM ABI needs `unsafe` and one
+  interior-mutable state cell per guest (`guest/README.md`).
+
+**Deletability.** The `deletability-game-tier-removed` CI job removes
+every game-tier crate, builds the product from core plus legacy, and
+runs QVM OpenArena's `boot` and `start-match` journeys on it. While
+the game tier is empty, removing it leaves the tree unchanged, and the
+job fails if a game-tier crate exists, because removing one is not
+written yet. No job builds the engine without legacy.
+
 ## Dependency direction
 
 ```

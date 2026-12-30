@@ -8,37 +8,82 @@
 #   std = true     may use std. All others are no_std and must build for
 #                  wasm32-unknown-unknown.
 #   unsafe = true  may use unsafe code and FFI.
+#   tier           the crate's tier, a [tier.*] name below (rust/README.md, "Tiers").
+#   game, side     game-tier crates only: which game the crate belongs to,
+#                  and "server", "client" or "shared". The game-isolation
+#                  and game-sides rules need both; no other tier sets them.
 
+# Tiers (rust/README.md, "Tiers"): the tiers a crate in this tier may
+# depend on. A crate's own deps list above still names each edge; the
+# tier table bounds what any deps list may grant.
+#   reserved = true       the tier name and rules exist, no crate may.
+#   deterministic = true  no_std plus alloc, forbid(unsafe_code), no
+#                         statics, nothing from [dependencies]
+#                         nondeterministic in the resolved graph.
+[tier.contracts]
+deps = []
+deterministic = true
+
+[tier.core]
+deps = ["contracts", "core"]
+
+# Legacy may use core: it implements core interfaces for the QVM.
+[tier.legacy]
+deps = ["contracts", "core", "legacy"]
+
+[tier.sdk]
+deps = ["contracts", "sdk"]
+reserved = true
+
+# Game -> game is narrowed to the crate's own game by the game-isolation
+# rule, and a server side may not name its own client side.
+[tier.game]
+deps = ["contracts", "sdk", "game"]
+deterministic = true
+
+[tier.app]
+deps = ["contracts", "core", "legacy", "sdk", "game", "app"]
+
+# The QVM ABI and stock wire layout (entityState_t, playerState_t):
+# the shared types every tier names, so contracts.
 [crate.abi]
 path = "rust/abi"
+tier = "contracts"
 deps = []
 
 [crate.formats]
 path = "rust/formats"
+tier = "core"
 deps = ["abi"]
 
 [crate.qvm]
 path = "rust/qvm"
+tier = "legacy"
 deps = ["abi"]
 
 [crate.vfs]
 path = "rust/vfs"
+tier = "core"
 deps = ["abi", "formats"]
 
 [crate.collision]
 path = "rust/collision"
+tier = "core"
 deps = ["abi", "formats"]
 
 [crate.netcode]
 path = "rust/netcode"
+tier = "core"
 deps = ["abi"]
 
 [crate.audio]
 path = "rust/audio"
+tier = "core"
 deps = ["abi", "formats"]
 
 [crate.render]
 path = "rust/render"
+tier = "core"
 deps = ["abi", "formats"]
 
 # Preprocessor script tokenizer (the PC_* host traps). Historically in
@@ -46,39 +91,51 @@ deps = ["abi", "formats"]
 # depends on nothing, not even abi.
 [crate.script]
 path = "rust/script"
+tier = "core"
 deps = []
 
 [crate.bots]
 path = "rust/bots"
+tier = "core"
 deps = ["abi", "formats", "script"]
 
 # Client-side bot test instrument (cbot campaign): player-scoped, so it
 # senses through runtime like a client. No cbot -> collision edge.
 [crate.cbot]
 path = "rust/cbot"
+tier = "core"
 deps = ["abi", "formats"]
 
 [crate.server]
 path = "rust/server"
+tier = "core"
 deps = ["abi", "formats", "collision", "netcode"]
 
 [crate.client]
 path = "rust/client"
+tier = "core"
 deps = ["abi", "formats", "netcode", "script"]
 
+# Legacy, not core: runtime routes QVM traps and depends on qvm, and
+# core may not depend on legacy. The console, frame order and
+# composition it also holds are core by the tier table and cannot be
+# tagged core while they share a crate with the trap routing.
 [crate.runtime]
 path = "rust/runtime"
+tier = "legacy"
 deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "cbot", "script"]
 std = true
 
 [crate.host-web]
 path = "rust/host-web"
+tier = "app"
 deps = ["runtime"]
 std = true
 unsafe = true
 
 [crate.host-native]
 path = "rust/host-native"
+tier = "app"
 deps = ["runtime"]
 std = true
 
@@ -86,6 +143,7 @@ std = true
 # adapter against the server host; nothing may depend on it.
 [crate.bot-dry-run]
 path = "harness/bot-dry-run"
+tier = "app"
 deps = ["runtime", "server", "collision", "vfs"]
 std = true
 unsafe = true
@@ -96,27 +154,32 @@ unsafe = true
 # them (no other crate lists them).
 [crate.snapshot-codec-shim]
 path = "harness/checks/snapshot-codec/shim"
+tier = "app"
 deps = ["abi", "netcode"]
 unsafe = true
 
 [crate.collision-shim]
 path = "harness/checks/collision/shim"
+tier = "app"
 deps = ["collision", "formats", "vfs"]
 unsafe = true
 
 # E5 check re-roots: same check-only shim shape as above.
 [crate.world-visibility-shim]
 path = "harness/checks/world-visibility/shim"
+tier = "app"
 deps = ["render"]
 unsafe = true
 
 [crate.qvm-runtime-shim]
 path = "harness/checks/qvm-runtime/shim"
+tier = "app"
 deps = ["abi", "qvm"]
 unsafe = true
 
 [crate.sound-shim]
 path = "harness/checks/sound/shim"
+tier = "app"
 deps = ["audio", "formats"]
 unsafe = true
 
@@ -127,6 +190,7 @@ unsafe = true
 # botlib instance in the runner before the product flip.
 [crate.match-runner]
 path = "harness/match-runner"
+tier = "app"
 deps = ["runtime", "server", "collision", "vfs", "bots"]
 std = true
 unsafe = true
@@ -137,6 +201,7 @@ unsafe = true
 # itself, the guest-side trap boundary.
 [crate.qvm-guest-bindings]
 path = "harness/checks/qvm-traps/generated"
+tier = "legacy"
 deps = []
 unsafe = true
 
@@ -148,56 +213,67 @@ unsafe = true
 # is a host check tool over rust/qvm, never shipped.
 [crate.guest-runtime]
 path = "guest/qvm-runtime"
+tier = "legacy"
 deps = []
 unsafe = true
 
 [crate.guest-probe]
 path = "guest/probe"
+tier = "legacy"
 deps = ["guest-runtime"]
 unsafe = true
 
 [crate.guest-movement]
 path = "guest/qvm-movement"
+tier = "legacy"
 deps = []
 unsafe = true
 
 [crate.guest-pushcube-game]
 path = "guest/pushcube-game"
+tier = "legacy"
 deps = ["guest-runtime", "guest-movement"]
 unsafe = true
 
 [crate.guest-movement-cgame-fixture]
 path = "guest/movement-cgame-fixture"
+tier = "legacy"
 deps = ["guest-runtime", "guest-movement"]
 unsafe = true
 
 [crate.guest-pushcube-cgame]
 path = "guest/pushcube-cgame"
+tier = "legacy"
 deps = ["guest-runtime"]
 unsafe = true
 
 [crate.guest-pushcube-ui]
 path = "guest/pushcube-ui"
+tier = "legacy"
 deps = ["guest-runtime"]
 unsafe = true
 
 [crate.guest-template]
 path = "guest/template"
+tier = "legacy"
 deps = ["guest-runtime"]
 unsafe = true
 
 [crate.guest-neg]
 path = "guest/neg"
+tier = "legacy"
 deps = []
 unsafe = true
 
 [crate.guest-bigstate]
 path = "guest/bigstate"
+tier = "legacy"
 deps = ["guest-runtime"]
 unsafe = true
 
 [crate.guest-runner]
 path = "guest/check/runner"
+tier = "app"
 deps = ["abi", "qvm"]
 std = true
 
@@ -210,6 +286,14 @@ banned = [
     "wasm-bindgen", "wasm-bindgen-*", "web-sys", "js-sys",
     "bevy", "bevy_*", "hecs", "legion", "specs", "shipyard", "flecs_ecs", "apecs", "sparsey",
     "slotmap", "generational-arena", "thunderdome",
+]
+# Banned from the resolved dependency graph of deterministic tiers
+# (contracts, game): entropy, wall clocks, threads, seeded-per-process
+# hashing. Time and randomness are inputs (rust/README.md, Interfaces).
+nondeterministic = [
+    "getrandom", "rand", "fastrand", "ahash",
+    "instant", "web-time", "chrono", "time",
+    "rayon", "rayon-*", "crossbeam", "crossbeam-*",
 ]
 
 # Shipped-file sizes are reported, never gated. Ryan decision

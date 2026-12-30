@@ -621,6 +621,112 @@ def check_test_features_default_off(repo: Repo):
     return errors, "cbot and harness off by default"
 
 
+# --------------------------------------------------------------------- tiers
+# rust/README.md, "Tiers"; policy in the [tier.*] tables and each
+# crate's tier, game and side keys in rust/guardrails.toml.
+
+GAME_SIDES = ("server", "client", "shared")
+SCAFFOLD = "SCAFFOLD, not enforced yet (fill point, #191)"
+
+
+def check_tier_policy(repo: Repo):
+    """The tier metadata is well formed.
+
+    Every crate names a listed tier; tier deps name listed tiers;
+    a reserved tier has no crate; game-tier crates name their game
+    and a side, and no other crate does. The rules below read this
+    metadata, so a typo here would make them pass vacuously.
+    """
+    tiers = repo.policy.get("tier", {})
+    errors = []
+    for name, tier in sorted(tiers.items()):
+        for dep in tier.get("deps", []):
+            if dep not in tiers:
+                errors.append(f"tier.{name}: dependency {dep} is not a listed tier")
+    for name, crate in sorted(repo.crates.items()):
+        tier = crate.get("tier")
+        if tier not in tiers:
+            errors.append(f"crate.{name}: tier {tier!r} is not a listed tier")
+            continue
+        if tiers[tier].get("reserved"):
+            errors.append(f"crate.{name}: tier {tier} is reserved; "
+                          "no crate may be in it")
+        if tier == "game":
+            if not crate.get("game"):
+                errors.append(f"crate.{name}: a game-tier crate names its game")
+            if crate.get("side") not in GAME_SIDES:
+                errors.append(f"crate.{name}: side {crate.get('side')!r} is "
+                              f"not one of {', '.join(GAME_SIDES)}")
+        else:
+            for key in ("game", "side"):
+                if key in crate:
+                    errors.append(f"crate.{name}: {key} is for game-tier crates only")
+    counts = {t: sum(c.get("tier") == t for c in repo.crates.values()) for t in tiers}
+    return errors, ", ".join(f"{t} {n}" for t, n in counts.items())
+
+
+def check_tier_direction(repo: Repo):
+    """Every local dependency edge stays inside its tier's deps.
+
+    Covers, from the [tier.*] table: contracts depends on nothing in
+    the workspace; core cannot depend on legacy, sdk or game; sdk
+    cannot depend on game or legacy. Normal, build and dev edges all
+    count, as in check_dependency_direction, which stays the per-crate
+    rule; this one bounds what any per-crate deps list may grant.
+
+    SCAFFOLD fill point (#191): walk repo.packages() as
+    check_dependency_direction does, map both ends to tiers with
+    repo.by_path and repo.crates[...]["tier"], and report
+    "<crate> (<tier>) -> <dep> (<tier>): <tier> may not depend on
+    <tier>". Seeded tests: TierDirection in tools/tests.
+    """
+    return [], SCAFFOLD
+
+
+def check_game_isolation(repo: Repo):
+    """A game crate names no other game's crates.
+
+    "Name" is a Cargo dependency edge of any kind: a crate cannot
+    name a crate it does not depend on, renamed or not.
+
+    SCAFFOLD fill point (#191): for each edge game-tier -> game-tier,
+    reject when the two crates' `game` keys differ. Seeded tests:
+    GameIsolation in tools/tests.
+    """
+    return [], SCAFFOLD
+
+
+def check_game_sides(repo: Repo):
+    """A game's server side does not name its own client side.
+
+    SCAFFOLD fill point (#191): for each edge from a game-tier crate
+    with side "server" to a crate of the same game with side
+    "client", reject. Shared crates may be named by both sides.
+    Seeded tests: GameSides in tools/tests.
+    """
+    return [], SCAFFOLD
+
+
+def check_deterministic_tiers(repo: Repo):
+    """Crates in a deterministic tier (contracts, game) are no_std
+    plus alloc, forbid(unsafe_code), have no statics at all, and
+    resolve no [dependencies] nondeterministic crate.
+
+    Stricter than the engine-wide checks: the policy flags std and
+    unsafe may not exempt these crates, and an immutable static is
+    rejected too, not only interior-mutable ones.
+
+    SCAFFOLD fill point (#191): reject std = true or unsafe = true on
+    such crates; reuse crate_attributes for #![no_std] and
+    #![forbid(unsafe_code)] on every non-test root; reject any
+    `static` token in their product files; and walk the cargo
+    metadata resolve graph from each such package, matching names
+    against [dependencies] nondeterministic as check_no_banned_crates
+    matches banned. Seeded tests: DeterministicTiers in tools/tests.
+    """
+    return [], SCAFFOLD
+
+
 # ----------------------------------------------------------- artifact checks
 
 
@@ -878,6 +984,11 @@ def main(argv=None) -> int:
             ("checks have teeth", check_checks_have_teeth, repo),
             ("target host imports", check_target_imports, repo),
             ("test features default off", check_test_features_default_off, repo),
+            ("tier policy", check_tier_policy, repo),
+            ("tier direction", check_tier_direction, repo),
+            ("game isolation", check_game_isolation, repo),
+            ("game sides", check_game_sides, repo),
+            ("deterministic tiers", check_deterministic_tiers, repo),
         ])
     wasm = args.wasm or root / "dist/host_web.wasm"
     return run([
