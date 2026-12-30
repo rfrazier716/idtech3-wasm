@@ -18,9 +18,10 @@ class Failed(Exception):
 
 
 class Player:
-    def __init__(self, manual, out: Path, keys: dict):
+    def __init__(self, manual, out: Path, keys: dict, dumper: Path):
         self.manual = manual
         self.keys = keys
+        self.dumper = dumper
         self.page = manual.page
         self.out = out
         self.marks: dict[str, int] = {}
@@ -117,7 +118,7 @@ class Player:
             raise Failed(f"no demo {name} was written; files: {list(files)}")
         take.path = self.out / Path(found[0]).name
         take.path.write_bytes(base64.b64decode(files[found[0]]))
-        take.timeline = demo.decode(take.path)
+        take.timeline = demo.decode(take.path, self.dumper)
 
 
 class Take:

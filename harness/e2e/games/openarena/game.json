@@ -1,0 +1,210 @@
+{
+  "name": "openarena",
+  "paths": {
+    "engine": "../../../..",
+    "maps": "../../maps/build",
+    "out": "../../../out/e2e-framework"
+  },
+  "base_dir": "baseoa",
+  "packs": [
+    "pak0.pk3", "pak1-maps.pk3", "pak2-players-mature.pk3",
+    "pak2-players.pk3", "pak4-textures.pk3", "pak5-TA.pk3",
+    "pak6-misc.pk3", "pak6-patch085.pk3", "pak6-patch088.pk3"
+  ],
+  "small_pack": "harness.pk3",
+  "startup": ["+set sv_pure 0", "+set g_gametype 0", "+set g_doWarmup 0"],
+  "keys": {"forward": "w", "back": "s", "left": "a", "right": "d"},
+  "events": {
+    "mask": 768,
+    "names": {
+      "14": "jump",
+      "19": {"name": "pickup", "parm": "items"},
+      "21": "no ammo",
+      "22": "change weapon",
+      "23": "fire"
+    }
+  },
+  "items": [
+    null,
+    "item_armor_shard",
+    "item_armor_combat",
+    "item_armor_body",
+    "item_health_small",
+    "item_health",
+    "item_health_large",
+    "item_health_mega",
+    "weapon_gauntlet",
+    "weapon_shotgun",
+    "weapon_machinegun",
+    "weapon_grenadelauncher",
+    "weapon_rocketlauncher",
+    "weapon_lightning",
+    "weapon_railgun",
+    "weapon_plasmagun",
+    "weapon_bfg",
+    "weapon_grapplinghook",
+    "ammo_shells",
+    "ammo_bullets",
+    "ammo_grenades",
+    "ammo_cells",
+    "ammo_lightning",
+    "ammo_rockets",
+    "ammo_slugs",
+    "ammo_bfg",
+    "holdable_teleporter",
+    "holdable_medkit",
+    "item_quad"
+  ],
+  "numbers": {
+    "weapon": {
+      "gauntlet": 1,
+      "machinegun": 2,
+      "shotgun": 3,
+      "grenade": 4,
+      "rocket": 5,
+      "lightning": 6,
+      "railgun": 7,
+      "plasma": 8,
+      "bfg": 9
+    },
+    "stats": {"health": 0, "weapons": 3, "armor": 4},
+    "persistant": {"score": 0},
+    "powerups": {"quad": 1},
+    "pm_type": {"normal": 0, "dead": 3, "intermission": 5}
+  },
+  "ui": {
+    "size": [640, 480],
+    "boot_log": "main menu active",
+    "death_line": "^UnnamedPlayer\\^7 (?!entered)",
+    "absent_images": ["gfx/2d/sunflare"],
+    "points": {
+      "rest": [20, 20],
+      "single_player": [320, 148],
+      "setup": [320, 216],
+      "fight": [576, 448],
+      "skill_2": [320, 185],
+      "leave_arena": [320, 351],
+      "game_options": [320, 236],
+      "crosshair_health": [392, 214],
+      "back": [80, 448]
+    },
+    "regions": {
+      "body": [[130, 0], [510, 330]],
+      "option_value": [[380, 207], [440, 221]]
+    },
+    "flows": {
+      "fight": {
+        "clicks": [
+          ["single_player", 120],
+          ["fight", 120],
+          ["skill_2", 60],
+          ["fight", 60]
+        ],
+        "wait_log": "------- Game Initialization -------"
+      }
+    }
+  },
+  "hud": {
+    "fields": {"ammo": 2, "health": 187, "armor": 372},
+    "top": 432,
+    "cell": [32, 48],
+    "digits_per_field": 3,
+    "match": 0.6,
+    "pack_pattern": "pak*.pk3",
+    "digits": "gfx/2d/numbers/{}_32b.tga",
+    "digit_names": [
+      "zero", "one", "two", "three", "four", "five", "six", "seven",
+      "eight", "nine"
+    ],
+    "lag_graph": {"image": "gfx/2d/lag.tga", "box": [592, 432, 640, 480]}
+  },
+  "goldens": {
+    "gallery": {
+      "kind": "world",
+      "map": "t_gallery",
+      "startup": ["+set g_gametype 0", "+set g_doWarmup 0"],
+      "views": [
+        {
+          "name": "spawn",
+          "tolerance": 0.02,
+          "steps": [
+            ["cmd", "addbot sarge 1"],
+            ["wait", 2],
+            ["cmd", "set bot_pause 1"],
+            ["wait", 150]
+          ],
+          "regions": [["status bar", [0, 0.85, 0.65, 1], 0.01]]
+        },
+        {
+          "name": "textures",
+          "tolerance": 0.02,
+          "steps": [["cmd", "setviewpos -384 -160 24 90"], ["wait", 100]]
+        },
+        {
+          "name": "lighting",
+          "tolerance": 0.02,
+          "steps": [["cmd", "setviewpos 0 -160 24 90"], ["wait", 100]]
+        },
+        {
+          "name": "sky",
+          "tolerance": 0.02,
+          "steps": [["cmd", "setviewpos 384 -160 24 90"], ["wait", 100]]
+        },
+        {
+          "name": "items",
+          "tolerance": 0.02,
+          "steps": [["cmd", "setviewpos 768 -160 24 90"], ["wait", 100]]
+        },
+        {
+          "name": "player",
+          "tolerance": 0.02,
+          "steps": [["cmd", "setviewpos 1152 -160 24 90"], ["wait", 100]]
+        }
+      ]
+    },
+    "menus": {
+      "kind": "menu",
+      "views": [
+        {
+          "name": "main",
+          "tolerance": 0.05,
+          "regions": [["protocol line", [0, 0.96, 0.25, 1], 0.02]],
+          "masked": [[0, 0.08, 1, 0.25]]
+        },
+        {
+          "name": "single-player",
+          "tolerance": 0.05,
+          "keys": ["Enter"],
+          "regions": [["player head and name", [0.3, 0.64, 0.7, 0.85], 0.02]]
+        },
+        {
+          "name": "setup",
+          "tolerance": 0.05,
+          "keys": ["ArrowDown", "ArrowDown", "Enter"]
+        },
+        {
+          "name": "game-options",
+          "tolerance": 0.05,
+          "keys": [
+            "ArrowDown", "ArrowDown", "Enter", "ArrowDown",
+            "ArrowDown", "ArrowDown", "Enter"
+          ],
+          "regions": [["dynamic lights row", [0.25, 0.505, 0.68, 0.535], 0.03]]
+        }
+      ]
+    },
+    "in-game-menu": {
+      "kind": "menu",
+      "map": "t_gallery",
+      "startup": ["+set g_gametype 0", "+set g_doWarmup 0"],
+      "views": [
+        {
+          "name": "open",
+          "tolerance": 0.05,
+          "keys": ["Escape"],
+          "regions": [["bot entries", [0.36, 0.245, 0.64, 0.355], 0.04]]
+        }
+      ]
+    }
+  }
+}

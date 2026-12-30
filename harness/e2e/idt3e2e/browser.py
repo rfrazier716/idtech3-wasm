@@ -4,13 +4,11 @@ outside (pixels, the console, page errors, pointer lock)."""
 
 from __future__ import annotations
 
-import functools
-import threading
 import time
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import pictures
+from .engine import launch_browser, serve
 from .session import Failed
 
 FRAME_MS = 16
@@ -19,7 +17,7 @@ REFUSALS = ("denied because the document is not focused",
             "denied because the browser failed to lock")
 
 
-class Browser:
+class BrowserPage:
     def __init__(self, page, out: Path):
         self.page = page
         self.out = out
@@ -102,44 +100,26 @@ class Browser:
             self.click_button(frames, button="middle")
 
 
-def serve(directory: Path):
-    class Quiet(SimpleHTTPRequestHandler):
-        def log_message(self, *_args):
-            pass
-
-    server = ThreadingHTTPServer(
-        ("127.0.0.1", 0),
-        functools.partial(Quiet, directory=str(directory)))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server
-
-
-def run_shipped(scenario, viewport, out: Path, dist: Path, Run) -> list[dict]:
+def run_shipped(scenario, viewport, out: Path, dist: Path, run) -> None:
+    """One scenario at one viewport against the product build,
+    served as it is."""
     from playwright.sync_api import sync_playwright
-    import smoke
 
     width, height, dpr = viewport
-    server = serve(dist)
-    try:
-        with sync_playwright() as p:
-            browser = smoke._launch_browser(
-                p, type("Args", (), {"browser": "firefox"})())
-            context = browser.new_context(
-                viewport={"width": width, "height": height},
-                device_scale_factor=dpr)
-            player = Browser(context.new_page(), out)
-            run = Run(player)
-            try:
-                player.open(f"http://127.0.0.1:{server.server_address[1]}"
-                            "/raw.html")
-                scenario.run(run)
-            except Failed as exc:
-                run.check("scenario ran to its end", False, str(exc))
-            if player.errors:
-                run.check("no page errors", False, player.errors[0])
-            (out / "console.log").write_text("\n".join(player.logs))
-            context.close()
-            browser.close()
-            return run.results
-    finally:
-        server.shutdown()
+    with serve(dist) as url, sync_playwright() as p:
+        browser = launch_browser(p)
+        context = browser.new_context(
+            viewport={"width": width, "height": height},
+            device_scale_factor=dpr)
+        player = BrowserPage(context.new_page(), out)
+        run.player = player
+        try:
+            player.open(f"{url}/raw.html")
+            scenario.run(run)
+        except Failed as exc:
+            run.check("scenario ran to its end", False, str(exc))
+        if player.errors:
+            run.check("no page errors", False, player.errors[0])
+        (out / "console.log").write_text("\n".join(player.logs))
+        context.close()
+        browser.close()

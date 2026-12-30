@@ -225,7 +225,7 @@ sessions with real browser input. The product page has none of it.
 
 ## End-to-end scenarios
 
-`harness/e2e/run.py` drives real browser input only. Gameplay
+`idt3-e2e` (`harness/e2e/`) drives real browser input only. Gameplay
 scenarios run on the debug build under manual stepping and are
 judged by a demo recorded around them; golden pictures are compared
 with ones recorded from the C reference build; journeys run the

@@ -1,10 +1,10 @@
 """#154: walk to a pickup on each side of the spawn, turn, and
 pass a gap only a crouched player fits."""
 
-from .. import GAME, names
+from idt3e2e import scenario
 
 
-@GAME.scenario("move", map="t_move")
+@scenario("move", map="t_move")
 def move(run):
     player = run.player
     with player.recording() as take:
@@ -23,7 +23,7 @@ def move(run):
 
     timeline = take.timeline
     marks = player.marks
-    picked = [n.removeprefix("pickup ") for n in names(timeline)
+    picked = [n.removeprefix("pickup ") for n in run.game.names(timeline)
               if n.startswith("pickup")]
     run.check("forward, back, left and right reach their pickups",
               picked[:4] == ["ammo_bullets", "ammo_shells", "ammo_cells",

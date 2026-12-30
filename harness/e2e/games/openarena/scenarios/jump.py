@@ -1,12 +1,12 @@
 """#155: a weapon hangs above the pad. Walking under it misses;
 jumping takes it. The pad is back and right of the spawn."""
 
-from .. import GAME, names
+from idt3e2e import scenario
 
 PAD = -215  # release here: friction carries on to about -250
 
 
-@GAME.scenario("jump", map="t_move")
+@scenario("jump", map="t_move")
 def jump(run):
     player = run.player
     with player.recording() as take:
@@ -19,8 +19,8 @@ def jump(run):
 
     timeline = take.timeline
     under = player.marks["under"]
-    walked = names(timeline.between(0, under))
-    jumped = names(timeline.between(under, 2**31))
+    walked = run.game.names(timeline.between(0, under))
+    jumped = run.game.names(timeline.between(under, 2**31))
     at = timeline.between(0, under).snapshots[-1].origin
     run.check("stands under the weapon",
               abs(at[0] + 256) < 44 and abs(at[1] + 256) < 36,

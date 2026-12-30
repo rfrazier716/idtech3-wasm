@@ -171,41 +171,42 @@ guard, fetch, pack, menu/map/timedemo smoke, seeded playback
 
 ## End-to-end tests
 
-`harness/e2e/run.py` plays scenarios in a real browser (Firefox
-under xvfb) with real Playwright mouse and keyboard events. Run it
-after any change a player could see or feel: input, menus,
-rendering, loading, memory, the shell or the page. Unit tests,
-corpus sessions and checks do not cover this: they set the game up
-through test hooks and skip the player's path.
+`idt3-e2e` (the package in `harness/e2e/`, installed by
+`tools/setup.sh`) plays scenarios in a real browser (Firefox under
+xvfb) with real Playwright mouse and keyboard events. Run it after
+any change a player could see or feel: input, menus, rendering,
+loading, memory, the shell or the page. Unit tests, corpus sessions
+and checks do not cover this: they set the game up through test
+hooks and skip the player's path.
 
 ```sh
 ./tools/build.sh && ./tools/build.sh --debug
 python3 harness/e2e/maps/build_maps.py t_move t_items t_arsenal t_hazard
 python3 harness/e2e/maps/build_maps.py t_duel t_gallery --aas
-.venv/bin/python harness/e2e/run.py openarena            # everything
-.venv/bin/python harness/e2e/run.py openarena jump boot  # by name
+.venv/bin/idt3-e2e harness/e2e/games/openarena            # everything
+.venv/bin/idt3-e2e harness/e2e/games/openarena jump boot  # by name
 ```
 
 | Tier | Build | Scenarios | Verdict from |
 |---|---|---|---|
 | mechanics | `dist-debug/`, fixed frames, test maps | jump, move, health, quad, pickup, fire, death, frag, match-end, pause | a demo recorded around the play |
-| graphics | gallery: `dist-debug/`; menus: `dist/` | gallery, menus, in-game-menu | golden screenshots from the C reference build |
+| graphics | `dist-debug/` | gallery, menus, in-game-menu | golden screenshots from the C reference build |
 | journeys | `dist/`, real time, fresh profile | boot, start-match, leave-and-replay, preferences, game-speed, chat | canvas pixels, console, page errors, pointer lock |
 
-- `harness/e2e/framework/` knows the engine only; everything that
-  knows a game is a plugin in `harness/e2e/games/<game>/`. See
-  `harness/e2e/framework/README.md` to write a scenario.
+- The package (`harness/e2e/idt3e2e/`) knows the engine only. A
+  game is a directory, here `harness/e2e/games/openarena/`:
+  `game.json` (paths, numbers, menus, status bar, goldens) and
+  `scenarios/*.py`. See `harness/e2e/idt3e2e/README.md`.
 - Test maps and their bake tools: `harness/e2e/maps/README.md`.
-- Artifacts are in `harness/out/e2e-framework/<game>-<name>/`:
+- Artifacts are in `harness/out/e2e-framework/openarena-<name>/`:
   screenshots, demos, `console.log`, `results.json`, and for a
   failed golden the expected, actual and difference pictures.
   Look at the pictures before trusting any explanation.
 - The live probe steers a debug run (walk until there). It is never
   a verdict.
 - Goldens are committed under `games/<game>/goldens/`. Re-record
-  only when the reference or a map changes:
-  `run.py openarena --record-goldens` (needs the reference build,
-  `loop/reference.json`).
+  only when the reference or a map changes: `--record-goldens`
+  (needs the reference build, `loop/reference.json`).
 - A new player-visible bug gets a scenario check that fails first,
   before the fix. A failing check is never loosened to get green.
 

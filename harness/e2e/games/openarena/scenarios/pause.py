@@ -1,14 +1,12 @@
 """#163: the in-game menu stops a solo match."""
 
-from framework import pictures
-
-from .. import GAME
+from idt3e2e import pictures, scenario
 
 PAUSED = 60  # frames with the menu open
 FRAME_MS = 50  # fixedtime of the debug runs
 
 
-@GAME.scenario("pause", map="t_move")
+@scenario("pause", map="t_move")
 def pause(run):
     player = run.player
     shots = {}
