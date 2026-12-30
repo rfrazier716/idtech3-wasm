@@ -18,7 +18,8 @@ crates symlink to it. The tests compare constants and tables with the C sources 
 checked mechanically; its docstring is the complete mode and policy
 list. Policy files:
 
-- `guardrails.toml`: crates, allowed dependencies, banned crates, exemptions.
+- `guardrails.toml`: crates and their tiers, tier rules, allowed dependencies,
+  banned and nondeterministic crates, exemptions.
 - `DEPENDENCIES.md`: approved third-party crates and how one is accepted.
 - `wasm-imports.txt`: host functions the harness build may import.
 - `host-imports-target.txt`: host functions the product may import.
@@ -73,15 +74,25 @@ have.
 | game | Native games | contracts, sdk, crates of its own game | none |
 | app | Composition and embedding: the hosts, and the never-shipped runners and check shims | everything | `host-web`, `host-native`, `harness/` runners and shims, `guest-runner` |
 
+`tools/check-rust-guardrails.py source` enforces each rule below, and
+`tools/tests` seeds a violation of each. An edge is any local Cargo
+dependency (normal, build, dev or target-specific, renamed or not) and
+also every entry of a crate's `deps` list, so a grant the tiers forbid
+fails before a manifest uses it.
+
+- `contracts` depends on nothing in the workspace.
 - `core` cannot depend on `legacy`, `sdk` or `game`.
 - `sdk` cannot depend on `game` or `legacy`.
 - A game crate names a `game` and a `side` (`server`, `client` or
-  `shared`) in `guardrails.toml`. It cannot name another game's
-  crates, and a game's server side cannot name its own client side.
-- `contracts` and `game` crates are `#![no_std]` plus `alloc` and
-  `#![forbid(unsafe_code)]`, have no statics, and resolve no crate in
-  `[dependencies] nondeterministic`. The `std` and `unsafe` policy
-  flags cannot exempt them.
+  `shared`) in `guardrails.toml`; no other crate may. It cannot name
+  another game's crates, and a game's server side cannot name its own
+  client side, directly or through its own `shared` crates.
+- `contracts` and `game` crates are `#![no_std]` plus `alloc` (no
+  `extern crate` but `alloc` and `core`) and
+  `#![forbid(unsafe_code)]`, have no `static` at all, immutable ones
+  included, and resolve no crate in `[dependencies] nondeterministic`
+  anywhere in their dependency graph, build and dev dependencies
+  included. The `std` and `unsafe` policy flags cannot exempt them.
 - `runtime` is legacy because it routes QVM traps and depends on
   `qvm`. The console, frame order and composition it also holds are
   core mechanism; they cannot be tagged core while they share a crate

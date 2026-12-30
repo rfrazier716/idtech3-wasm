@@ -125,6 +125,8 @@ class Repo:
         self.crates = self.policy["crate"]
         self.by_path = {c["path"]: name for name, c in self.crates.items()}
         self._packages = None
+        self._resolve = {}  # package id -> resolve node, every workspace
+        self._by_id = {}    # package id -> package, third-party included
         self._tokens = {}
 
     def rel(self, path) -> str:
@@ -143,7 +145,10 @@ class Repo:
                     raise CheckError(f"cargo metadata for {manifest}: {r.stderr.strip()}")
                 meta = json.loads(r.stdout)
                 seen |= {manifest, self.rel(Path(meta["workspace_root"]) / "Cargo.toml")}
+                for node in (meta.get("resolve") or {}).get("nodes", []):
+                    self._resolve[node["id"]] = node
                 for pkg in meta["packages"]:
+                    self._by_id[pkg["id"]] = pkg
                     if pkg["source"] is None:
                         path = self.rel(pkg["manifest_path"])
                         seen.add(path)
@@ -152,6 +157,31 @@ class Repo:
                 raise CheckError("no Rust packages found")
             self._packages = found
         return self._packages
+
+    def resolved(self, pkg) -> list[tuple[dict, list[str]]]:
+        """Every package in pkg's resolved dependency graph, with the
+        dependency kinds of the edge that first reached it. All kinds
+        (normal, build, dev) and all targets count."""
+        self.packages()
+        out, seen, stack = [], {pkg["id"]}, [pkg["id"]]
+        while stack:
+            node = self._resolve.get(stack.pop(), {})
+            for dep in node.get("deps", []):
+                if dep["pkg"] in seen:
+                    continue
+                seen.add(dep["pkg"])
+                stack.append(dep["pkg"])
+                kinds = sorted({k["kind"] or "normal" for k in dep.get("dep_kinds", [])})
+                out.append((self._by_id[dep["pkg"]], kinds))
+        return out
+
+    def crate_files(self, crate_dir: str) -> list[str]:
+        """Product Rust files of the package in crate_dir, not of a
+        package nested below it."""
+        nested = [d + "/" for d in self.packages()
+                  if d != crate_dir and d.startswith(crate_dir + "/")]
+        return [f for f in self.rust_files(product_only=True)
+                if f.startswith(crate_dir + "/") and not f.startswith(tuple(nested))]
 
     def flag(self, crate_dir: str, name: str) -> bool:
         """A policy flag; false for a crate the policy does not list."""
@@ -626,7 +656,6 @@ def check_test_features_default_off(repo: Repo):
 # crate's tier, game and side keys in rust/guardrails.toml.
 
 GAME_SIDES = ("server", "client", "shared")
-SCAFFOLD = "SCAFFOLD, not enforced yet (fill point, #191)"
 
 
 def check_tier_policy(repo: Repo):
@@ -665,46 +694,110 @@ def check_tier_policy(repo: Repo):
     return errors, ", ".join(f"{t} {n}" for t, n in counts.items())
 
 
-def check_tier_direction(repo: Repo):
-    """Every local dependency edge stays inside its tier's deps.
+def tier_edges(repo: Repo) -> list[tuple[str, str, str]]:
+    """(crate, dependency, how) for every edge between listed crates.
 
-    Covers, from the [tier.*] table: contracts depends on nothing in
-    the workspace; core cannot depend on legacy, sdk or game; sdk
-    cannot depend on game or legacy. Normal, build and dev edges all
-    count, as in check_dependency_direction, which stays the per-crate
-    rule; this one bounds what any per-crate deps list may grant.
-
-    SCAFFOLD fill point (#191): walk repo.packages() as
-    check_dependency_direction does, map both ends to tiers with
-    repo.by_path and repo.crates[...]["tier"], and report
-    "<crate> (<tier>) -> <dep> (<tier>): <tier> may not depend on
-    <tier>". Seeded tests: TierDirection in tools/tests.
+    An edge is a local Cargo dependency of any kind (normal, build,
+    dev, target-specific, renamed or not; a crate cannot name a crate
+    it does not depend on), and also every entry of a crate's own
+    deps list in rust/guardrails.toml, so that a grant the tier rules
+    forbid fails before any manifest uses it. Edges to an unlisted
+    crate are check_dependency_direction's to report.
     """
-    return [], SCAFFOLD
+    found: dict[tuple[str, str], set[str]] = {}
+    for crate_dir, pkg in repo.packages().items():
+        name = repo.by_path.get(crate_dir)
+        if name is None:
+            continue
+        for dep in pkg["dependencies"]:
+            if dep["source"] is not None:
+                continue
+            target = repo.by_path.get(repo.rel(dep["path"]))
+            if target is not None:
+                found.setdefault((name, target), set()).add(dep["kind"] or "normal")
+    for name, crate in repo.crates.items():
+        for dep in crate.get("deps", []):
+            if dep in repo.crates:
+                found.setdefault((name, dep), set())
+    return [(a, b, f"{', '.join(sorted(kinds))} dependency" if kinds
+             else "granted by its deps list")
+            for (a, b), kinds in sorted(found.items())]
+
+
+def check_tier_direction(repo: Repo):
+    """Every edge between listed crates stays inside its tier's deps.
+
+    From the [tier.*] tables: contracts depends on nothing in the
+    workspace; core cannot depend on legacy, sdk or game; sdk cannot
+    depend on game or legacy. check_dependency_direction stays the
+    per-crate rule; this one bounds what any per-crate deps list may
+    grant, so a deps list that names a forbidden tier fails too.
+    """
+    tiers = repo.policy.get("tier", {})
+    errors, edges = [], tier_edges(repo)
+    for src, dst, how in edges:
+        st, dt = repo.crates[src].get("tier"), repo.crates[dst].get("tier")
+        if st not in tiers or dt not in tiers:
+            continue  # check_tier_policy reports it
+        if dt not in tiers[st].get("deps", []):
+            errors.append(f"{src} ({st}) -> {dst} ({dt}), {how}: "
+                          f"{st} may not depend on {dt}")
+    return errors, f"{len(edges)} edges"
+
+
+def game_crates(repo: Repo) -> dict[str, dict]:
+    return {n: c for n, c in repo.crates.items() if c.get("tier") == "game"}
 
 
 def check_game_isolation(repo: Repo):
     """A game crate names no other game's crates.
 
-    "Name" is a Cargo dependency edge of any kind: a crate cannot
-    name a crate it does not depend on, renamed or not.
-
-    SCAFFOLD fill point (#191): for each edge game-tier -> game-tier,
-    reject when the two crates' `game` keys differ. Seeded tests:
-    GameIsolation in tools/tests.
+    Direct edges suffice: game crates may depend only on contracts,
+    sdk and game crates (tier direction), and neither contracts nor
+    sdk may depend on game, so any path from one game to another
+    has a direct game-to-game edge on it.
     """
-    return [], SCAFFOLD
+    games = game_crates(repo)
+    errors = []
+    for src, dst, how in tier_edges(repo):
+        if src in games and dst in games and games[src].get("game") != games[dst].get("game"):
+            errors.append(f"{src} (game {games[src].get('game')}) -> {dst} "
+                          f"(game {games[dst].get('game')}), {how}: a game "
+                          "crate cannot name another game's crates")
+    return errors, f"{len(games)} game crates, " \
+                   f"{len({c.get('game') for c in games.values()})} games"
 
 
 def check_game_sides(repo: Repo):
     """A game's server side does not name its own client side.
 
-    SCAFFOLD fill point (#191): for each edge from a game-tier crate
-    with side "server" to a crate of the same game with side
-    "client", reject. Shared crates may be named by both sides.
-    Seeded tests: GameSides in tools/tests.
+    Through any chain of its own game's crates, too: a server crate
+    that depends on a shared crate that depends on the client side
+    links the client side all the same. Shared crates may be named
+    by both sides.
     """
-    return [], SCAFFOLD
+    games = game_crates(repo)
+    edges: dict[str, list[tuple[str, str]]] = {}
+    for src, dst, how in tier_edges(repo):
+        if src in games and dst in games and games[src].get("game") == games[dst].get("game"):
+            edges.setdefault(src, []).append((dst, how))
+    errors = []
+    for server in sorted(n for n, c in games.items() if c.get("side") == "server"):
+        paths, stack = {server: [server]}, [server]
+        while stack:
+            here = stack.pop()
+            for dst, how in edges.get(here, []):
+                if dst in paths:
+                    continue
+                paths[dst] = paths[here] + [dst]
+                if games[dst].get("side") == "client":
+                    chain = " -> ".join(paths[dst])
+                    errors.append(f"{chain} ({how}): game "
+                                  f"{games[server].get('game')}'s server side "
+                                  "cannot name its client side")
+                else:
+                    stack.append(dst)
+    return errors, f"{sum(c.get('side') == 'server' for c in games.values())} server crates"
 
 
 def check_deterministic_tiers(repo: Repo):
@@ -713,18 +806,52 @@ def check_deterministic_tiers(repo: Repo):
     resolve no [dependencies] nondeterministic crate.
 
     Stricter than the engine-wide checks: the policy flags std and
-    unsafe may not exempt these crates, and an immutable static is
-    rejected too, not only interior-mutable ones.
-
-    SCAFFOLD fill point (#191): reject std = true or unsafe = true on
-    such crates; reuse crate_attributes for #![no_std] and
-    #![forbid(unsafe_code)] on every non-test root; reject any
-    `static` token in their product files; and walk the cargo
-    metadata resolve graph from each such package, matching names
-    against [dependencies] nondeterministic as check_no_banned_crates
-    matches banned. Seeded tests: DeterministicTiers in tools/tests.
+    unsafe may not exempt these crates, an immutable static is
+    rejected too, not only interior-mutable ones, and the whole
+    resolved graph counts, build and dev dependencies included,
+    local packages as well as third-party ones.
     """
-    return [], SCAFFOLD
+    tiers = repo.policy.get("tier", {})
+    deterministic = {n for n, c in repo.crates.items()
+                     if tiers.get(c.get("tier"), {}).get("deterministic")}
+    patterns = [p.replace("_", "-") for p in
+                repo.policy.get("dependencies", {}).get("nondeterministic", [])]
+    errors = []
+    for name in sorted(deterministic):
+        for flag in ("std", "unsafe"):
+            if repo.crates[name].get(flag):
+                errors.append(f"{name}: {flag} = true, but tier "
+                              f"{repo.crates[name]['tier']} is deterministic")
+    checked = []
+    for crate_dir, pkg in sorted(repo.packages().items()):
+        name = repo.by_path.get(crate_dir)
+        if name not in deterministic:
+            continue
+        checked.append(name)
+        for root in repo.roots(pkg):
+            attrs = crate_attributes(repo.tokens(root))
+            if ["no_std"] not in attrs:
+                errors.append(f"{root}: needs an unconditional #![no_std]")
+            if not any(a[0] == "forbid" and "unsafe_code" in a for a in attrs if a):
+                errors.append(f"{root}: needs an unconditional #![forbid(unsafe_code)]")
+        for file in repo.crate_files(crate_dir):
+            toks = repo.tokens(file)
+            for i, tok in enumerate(toks):
+                if is_word(tok, "static"):
+                    errors.append(f"{file}:{tok[2]}: static in a deterministic tier")
+                elif (is_word(tok, "extern") and i + 2 < len(toks)
+                        and is_word(toks[i + 1], "crate")
+                        and toks[i + 2][1] not in ("alloc", "core")):
+                    errors.append(f"{file}:{tok[2]}: extern crate {toks[i + 2][1]}; "
+                                  "a deterministic tier has core and alloc only")
+        for dep, kinds in repo.resolved(pkg):
+            hit = next((p for p in patterns if fnmatch.fnmatchcase(
+                dep["name"].lower().replace("_", "-"), p)), None)
+            if hit:
+                errors.append(f"{name}: resolves {dep['name']} {dep['version']} "
+                              f"({', '.join(kinds) or 'transitive'}), nondeterministic "
+                              f"by {hit!r} in rust/guardrails.toml")
+    return errors, f"{', '.join(checked) or 'no crates'}"
 
 
 # ----------------------------------------------------------- artifact checks

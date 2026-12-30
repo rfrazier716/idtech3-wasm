@@ -571,14 +571,6 @@ class TierPolicy(Fixture):
         self.ok(self.CHECK)
 
 
-# Scaffold (#191): the tier rules below are stubs in
-# tools/check-rust-guardrails.py. Each skipped test seeds the exact
-# fault its rule must reject; the fill pass removes the skip, and the
-# test must then pass against the filled rule without edits to the
-# seeded fault.
-FILL = "scaffold fill point (#191): rule body not written yet"
-
-
 class TierFixture(Fixture):
     """Workspace crates with policy entries, for the tier rules."""
 
@@ -596,7 +588,6 @@ class TierDirection(TierFixture):
     def test_unmodified(self):
         self.ok(self.CHECK)
 
-    @unittest.skip(FILL)
     def test_allowed_edges(self):
         # core -> contracts, legacy -> core, app -> legacy: all in the table.
         self.tiered("eng", "core", ["abi"])
@@ -605,7 +596,6 @@ class TierDirection(TierFixture):
         self.lock()
         self.ok(self.CHECK)
 
-    @unittest.skip(FILL)
     def test_core_cannot_depend_on_legacy_sdk_or_game(self):
         # Seeded fault: a core crate with a normal, dev or build edge
         # to legacy (the fixture's qvm), to an sdk crate (policy
@@ -626,7 +616,6 @@ class TierDirection(TierFixture):
         self.rejected(r"eng \(core\) -> kit \(sdk\)", self.CHECK)
         self.rejected(r"eng \(core\) -> cube \(game\)", self.CHECK)
 
-    @unittest.skip(FILL)
     def test_sdk_cannot_depend_on_game_or_legacy(self):
         # Seeded fault: an sdk crate (reserved flag lifted) depending
         # on a game crate and on legacy qvm.
@@ -637,7 +626,6 @@ class TierDirection(TierFixture):
         self.rejected(r"kit \(sdk\) -> cube \(game\)", self.CHECK)
         self.rejected(r"kit \(sdk\) -> qvm \(legacy\)", self.CHECK)
 
-    @unittest.skip(FILL)
     def test_contracts_depend_on_nothing(self):
         # Seeded fault: a contracts crate depending on another
         # contracts crate (abi).
@@ -645,7 +633,6 @@ class TierDirection(TierFixture):
         self.lock()
         self.rejected(r"traits \(contracts\) -> abi \(contracts\)", self.CHECK)
 
-    @unittest.skip(FILL)
     def test_per_crate_deps_cannot_widen_the_tier(self):
         # Seeded fault: the crate's own deps list grants the edge, the
         # tier table does not. check_dependency_direction passes; this
@@ -662,22 +649,48 @@ class GameIsolation(TierFixture):
     def test_unmodified(self):
         self.ok(self.CHECK)
 
-    @unittest.skip(FILL)
     def test_own_game_accepted(self):
         self.tiered("cube-shared", "game", ["abi"], game="cube", side="shared")
         self.tiered("cube-server", "game", ["cube-shared"], game="cube", side="server")
         self.lock()
         self.ok(self.CHECK)
 
-    @unittest.skip(FILL)
     def test_other_game_rejected(self):
         # Seeded fault: cube-server names ball-shared, a crate of game
-        # "ball". Fill adds the renamed and dev-dependency forms, as
-        # DependencyDirection.test_renamed_dev_and_target_dependencies.
+        # "ball".
         self.tiered("ball-shared", "game", game="ball", side="shared")
         self.tiered("cube-server", "game", ["ball-shared"], game="cube", side="server")
         self.lock()
         self.rejected("cube-server .*ball-shared", self.CHECK)
+
+    def test_renamed_dev_build_and_target_dependencies(self):
+        # Seeded fault: the same edge as a renamed dependency whose key
+        # looks like the crate's own game, and as a dev, build and
+        # target-specific dependency.
+        for table in ("dependencies", "dev-dependencies", "build-dependencies",
+                      "target.'cfg(unix)'.dependencies"):
+            with self.subTest(table):
+                self.setUp()
+                self.tiered("ball-shared", "game", game="ball", side="shared")
+                self.add_crate("cube-server", f'[{table}]\ncube-shared = {{ package = '
+                               '"idt3-ball-shared", path = "../ball-shared" }\n')
+                self.append("rust/guardrails.toml", policy_entry(
+                    "cube-server", "game", ["ball-shared"], game="cube", side="server"))
+                self.lock()
+                kind = {"dev-dependencies": "dev", "build-dependencies": "build"}.get(
+                    table, "normal")
+                self.rejected(f"cube-server .*ball-shared .*, {kind} dependency:", self.CHECK)
+
+    def test_deps_list_grant_alone_rejected(self):
+        # Seeded fault: no manifest edge, but cube-server's deps list
+        # grants ball-shared.
+        self.tiered("ball-shared", "game", game="ball", side="shared")
+        self.tiered("cube-server", "game", game="cube", side="server")
+        self.replace("rust/guardrails.toml",
+                     'path = "rust/cube-server"\ntier = "game"\ndeps = []',
+                     'path = "rust/cube-server"\ntier = "game"\ndeps = ["ball-shared"]')
+        self.lock()
+        self.rejected("cube-server .*ball-shared .*, granted by its deps list:", self.CHECK)
 
 
 class GameSides(TierFixture):
@@ -686,7 +699,6 @@ class GameSides(TierFixture):
     def test_unmodified(self):
         self.ok(self.CHECK)
 
-    @unittest.skip(FILL)
     def test_server_names_own_client_rejected(self):
         # Seeded fault: cube-server depends on cube-client.
         self.tiered("cube-client", "game", game="cube", side="client")
@@ -694,7 +706,33 @@ class GameSides(TierFixture):
         self.lock()
         self.rejected("cube-server .*cube-client", self.CHECK)
 
-    @unittest.skip(FILL)
+    def test_server_names_own_client_through_shared_rejected(self):
+        # Seeded fault: cube-server -> cube-shared -> cube-client, and
+        # the same as a dev dependency of the server.
+        self.tiered("cube-client", "game", game="cube", side="client")
+        self.tiered("cube-shared", "game", ["cube-client"], game="cube", side="shared")
+        self.tiered("cube-server", "game", ["cube-shared"], game="cube", side="server")
+        self.lock()
+        self.rejected("cube-server -> cube-shared -> cube-client", self.CHECK)
+
+    def test_server_names_own_client_as_dev_dependency_rejected(self):
+        self.tiered("cube-client", "game", game="cube", side="client")
+        self.add_crate("cube-server", '[dev-dependencies]\nidt3-cube-client = '
+                       '{ path = "../cube-client" }\n')
+        self.append("rust/guardrails.toml", policy_entry(
+            "cube-server", "game", ["cube-client"], game="cube", side="server"))
+        self.lock()
+        self.rejected("cube-server -> cube-client \\(dev dependency\\)", self.CHECK)
+
+    def test_other_games_client_is_isolations_to_reject(self):
+        # Not this rule: a server naming another game's client is a
+        # game-isolation fault, which that rule reports.
+        self.tiered("ball-client", "game", game="ball", side="client")
+        self.tiered("cube-server", "game", ["ball-client"], game="cube", side="server")
+        self.lock()
+        self.ok(self.CHECK)
+        self.rejected("cube-server .*ball-client", g.check_game_isolation)
+
     def test_shared_and_client_to_shared_accepted(self):
         self.tiered("cube-shared", "game", game="cube", side="shared")
         self.tiered("cube-client", "game", ["cube-shared"], game="cube", side="client")
@@ -709,7 +747,6 @@ class DeterministicTiers(TierFixture):
     def test_unmodified(self):
         self.ok(self.CHECK)
 
-    @unittest.skip(FILL)
     def test_policy_flags_cannot_exempt(self):
         # Seeded fault: std = true and unsafe = true on a game crate.
         for flag in ("std", "unsafe"):
@@ -719,7 +756,6 @@ class DeterministicTiers(TierFixture):
                 self.lock()
                 self.rejected(f"cube: {flag} = true", self.CHECK)
 
-    @unittest.skip(FILL)
     def test_attributes_required(self):
         # Seeded fault: a contracts crate root without #![no_std],
         # then without #![forbid(unsafe_code)].
@@ -730,7 +766,6 @@ class DeterministicTiers(TierFixture):
                 self.lock()
                 self.rejected("traits/src/lib.rs", self.CHECK)
 
-    @unittest.skip(FILL)
     def test_no_statics_at_all(self):
         # Seeded fault: an immutable static in a game crate, which the
         # engine-wide no-globals check accepts.
@@ -740,13 +775,71 @@ class DeterministicTiers(TierFixture):
         self.ok(g.check_no_globals)
         self.rejected("cube/src/lib.rs:3: static", self.CHECK)
 
-    @unittest.skip(FILL)
+    def stand_in(self, name):
+        """An offline local package with a banned name, outside the
+        workspace directory, so it is a path dependency, not a member."""
+        self.write(f"vendor/{name}/Cargo.toml", PACKAGE.format(name))
+        self.write(f"vendor/{name}/src/lib.rs", SYSTEM)
+        return f'{name} = {{ path = "../../vendor/{name}" }}\n'
+
     def test_nondeterministic_crate_rejected(self):
         # Seeded fault: getrandom in the resolved graph of a game
-        # crate. Needs a vendored or path stand-in named getrandom,
-        # since the fixture is offline; a core crate with the same
-        # dependency is accepted.
-        self.fail("fill: seed a local package named getrandom")
+        # crate, directly and through a core-free helper (transitive),
+        # as a normal and as a dev dependency. A core crate with the
+        # same dependency is accepted by this rule.
+        for table in ("dependencies", "dev-dependencies", "build-dependencies"):
+            with self.subTest(table):
+                self.setUp()
+                dep = self.stand_in("getrandom")
+                self.add_crate("cube", f"[{table}]\n{dep}")
+                self.append("rust/guardrails.toml", policy_entry(
+                    "cube", "game", game="cube", side="shared"))
+                self.lock()
+                self.rejected("cube: resolves getrandom 0.0.0", self.CHECK)
+        self.setUp()
+        self.write("vendor/helper/Cargo.toml", PACKAGE.format("helper")
+                   + '[dependencies]\ngetrandom = { path = "../getrandom" }\n')
+        self.write("vendor/helper/src/lib.rs", SYSTEM)
+        self.stand_in("getrandom")
+        self.add_crate("traits", '[dependencies]\nhelper = { path = "../../vendor/helper" }\n')
+        self.append("rust/guardrails.toml", policy_entry("traits", "contracts"))
+        self.lock()
+        self.rejected("traits: resolves getrandom", self.CHECK)
+        self.setUp()
+        dep = self.stand_in("getrandom")
+        self.add_crate("eng", f"[dependencies]\n{dep}")
+        self.append("rust/guardrails.toml", policy_entry("eng", "core"))
+        self.lock()
+        self.ok(self.CHECK)
+
+    def test_patterns_match_like_banned(self):
+        # Seeded fault: a wildcard pattern (rayon-*) and _/- folding
+        # (web_time against web-time).
+        for name in ("rayon-core", "web_time"):
+            with self.subTest(name):
+                self.setUp()
+                dep = self.stand_in(name)
+                self.add_crate("cube", f"[dependencies]\n{dep}")
+                self.append("rust/guardrails.toml", policy_entry(
+                    "cube", "game", game="cube", side="shared"))
+                self.lock()
+                self.rejected(f"cube: resolves {name} .*by '", self.CHECK)
+
+    def test_extern_crate_std_rejected(self):
+        # Seeded fault: no_std plus alloc only; extern crate std in a
+        # contracts module.
+        self.tiered("traits", "contracts", lib=SYSTEM + "mod m;\n")
+        self.write("rust/traits/src/m.rs", "extern crate alloc;\nextern crate std;\n")
+        self.lock()
+        self.rejected("traits/src/m.rs:2: extern crate std", self.CHECK)
+        self.write("rust/traits/src/m.rs", "extern crate alloc;\n")
+        self.ok(self.CHECK)
+
+    def test_statics_in_tests_do_not_count(self):
+        self.tiered("cube", "game", game="cube", side="shared")
+        self.write("rust/cube/tests/t.rs", "static N: u8 = 0;\n")
+        self.lock()
+        self.ok(self.CHECK)
 
 
 class ProductHarnessArtifacts(unittest.TestCase):
