@@ -105,7 +105,8 @@ every game-tier crate, builds the product from core plus legacy, and
 runs QVM OpenArena's `boot` and `start-match` journeys on it. While
 the game tier is empty, removing it leaves the tree unchanged, and the
 job fails if a game-tier crate exists, because removing one is not
-written yet. No job builds the engine without legacy.
+written yet. The first game-tier crate lands with its removal step in
+that job, in the same diff. No job builds the engine without legacy.
 
 ## Dependency direction
 

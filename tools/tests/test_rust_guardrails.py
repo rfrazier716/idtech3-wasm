@@ -812,6 +812,33 @@ class DeterministicTiers(TierFixture):
         self.lock()
         self.ok(self.CHECK)
 
+    def test_dependencys_dev_dependency_not_in_graph(self):
+        # An sdk crate (reserved flag lifted) with a rand
+        # dev-dependency: a game crate depending on it does not resolve
+        # rand, so it is accepted. The sdk crate's normal dependency
+        # still counts.
+        self.replace("rust/guardrails.toml", "reserved = true\n", "")
+        dep = self.stand_in("rand")
+        self.add_crate("kit", f"[dev-dependencies]\n{dep}")
+        self.append("rust/guardrails.toml", policy_entry("kit", "sdk"))
+        self.tiered("g1-shared", "game", ["kit"], game="g1", side="shared")
+        self.lock()
+        self.ok(self.CHECK)
+        self.replace("rust/kit/Cargo.toml", "[dev-dependencies]", "[dependencies]")
+        self.lock()
+        self.rejected(r"g1-shared: resolves rand 0\.0\.0 \(normal\)", self.CHECK)
+
+    def test_own_dev_dependency_rejected(self):
+        # Seeded fault: the game crate's own rand dev-dependency, beside
+        # an sdk dependency.
+        self.replace("rust/guardrails.toml", "reserved = true\n", "")
+        self.tiered("kit", "sdk")
+        self.tiered("g1-shared", "game", ["kit"], game="g1", side="shared")
+        self.append("rust/g1-shared/Cargo.toml",
+                    f"[dev-dependencies]\n{self.stand_in('rand')}")
+        self.lock()
+        self.rejected(r"g1-shared: resolves rand 0\.0\.0 \(dev\)", self.CHECK)
+
     def test_patterns_match_like_banned(self):
         # Seeded fault: a wildcard pattern (rayon-*) and _/- folding
         # (web_time against web-time).

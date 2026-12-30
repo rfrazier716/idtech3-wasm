@@ -160,19 +160,26 @@ class Repo:
 
     def resolved(self, pkg) -> list[tuple[dict, list[str]]]:
         """Every package in pkg's resolved dependency graph, with the
-        dependency kinds of the edge that first reached it. All kinds
-        (normal, build, dev) and all targets count."""
+        dependency kinds of the edge that first reached it. All targets
+        count. pkg's own normal, build and dev edges count; below pkg
+        only normal and build edges do, because a dependency's dev
+        dependencies are not in pkg's graph."""
         self.packages()
         out, seen, stack = [], {pkg["id"]}, [pkg["id"]]
         while stack:
-            node = self._resolve.get(stack.pop(), {})
+            at = stack.pop()
+            node = self._resolve.get(at, {})
             for dep in node.get("deps", []):
+                kinds = {k["kind"] or "normal" for k in dep.get("dep_kinds", [])}
+                if at != pkg["id"]:
+                    if kinds == {"dev"}:
+                        continue
+                    kinds.discard("dev")
                 if dep["pkg"] in seen:
                     continue
                 seen.add(dep["pkg"])
                 stack.append(dep["pkg"])
-                kinds = sorted({k["kind"] or "normal" for k in dep.get("dep_kinds", [])})
-                out.append((self._by_id[dep["pkg"]], kinds))
+                out.append((self._by_id[dep["pkg"]], sorted(kinds)))
         return out
 
     def crate_files(self, crate_dir: str) -> list[str]:
