@@ -12,6 +12,7 @@ from .tables import (EVENT_BITS, EVENTS, ITEMS)
 GAME = Game(
     name="openarena",
     map_dir=Path(__file__).resolve().parents[2] / "maps" / "build",
+    golden_dir=Path(__file__).resolve().parent / "goldens",
     startup=("+set sv_pure 0", "+set g_gametype 0", "+set g_doWarmup 0"),
 )
 
@@ -37,3 +38,4 @@ def names(timeline) -> list[str]:
 
 from .scenarios import (arsenal, duel, hazard, items, jump, move,  # noqa: E402,F401
                         journeys, pause)
+from . import views  # noqa: E402,F401
