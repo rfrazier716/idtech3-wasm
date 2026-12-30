@@ -7,15 +7,24 @@ player model, and one HUD view with known health, armor and ammo.
 The known HUD state is scenario-side (set health/armor/ammo, then
 screenshot from the spawn viewpoint); it needs no geometry.
 
-Layout (axis-aligned boxes, stress palette): one hall, interior
-x[-768,1344] y[-256,256], floor z=0, ceiling z=320, five bays
-384 wide along +X, each a palette color, exhibits against the
-north wall (y=256), viewpoint marker slab (64x64 gray trim, top
-z=4) at (bay_center, -160). Spawn at (-672,0,24), angle 0,
-facing +X into bay 1; that spawn view is also the HUD viewpoint.
+Layout (axis-aligned boxes, stress palette): five sealed
+chambers along +X (interior x[-768,1344] y[-256,256], floor
+z=0, ceiling z=320), full divider walls between them so vis and
+light stay isolated per chamber (no shared openings; q3map2
+light does not pass sealed brush geometry). Each chamber is a
+palette color, exhibit against the north wall (y=256), viewpoint
+marker slab (64x64 gray trim, top z=4) at (bay_center, -160)
+facing the exhibit (yaw 90). Tour is hold-forward: between
+viewpoint and exhibit the floor drops into a trim-edged pit
+(y[-96,0], floor z=-64) holding a trigger_teleport; falling in
+drops the player at the next chamber's viewpoint (dest origin z=36, angle 90, small landing drop) facing its exhibit. Chamber
+5's pit falls back to chamber 1. No turning or strafing needed:
+spawn view is chamber 1's golden, hold forward + fall is the
+next golden, repeat. Spawn at (-384,-160,24), angle 90 (also
+the HUD viewpoint).
 
 Fixed viewpoints (stand at origin z=24, yaw in degrees):
-  spawn/HUD  (-672, 0)    yaw 0    hall vista into bay 1
+  spawn/HUD  (-384, -160) yaw 90   bay 1 viewpoint (textured)
   bay 1      (-384, -160) yaw 90   textured walls (blue)
   bay 2      (0, -160)    yaw 90   lighting (green)
   bay 3      (384, -160)  yaw 90   sky opening overhead (yellow);
@@ -27,14 +36,20 @@ Bay contents:
   1 textured: palette wall bands, trim stripe boxes on the north
     wall at z=64/160/256, three trim pillars, a three-step
     platform. Flat $whiteimage shaders are our texture.
-  2 lighting: shadow-casting blocks under four lights of varied
-    intensity/color (white 600, red _color, blue _color, dim 60)
-    and no fill light, so falloff and shadows read.
+  2 lighting: three tall gray monoliths and a low center block;
+    red and blue lights low at the west/east sides so the color
+    split, falloff, and shadows read from the viewpoint in one
+    frame, white high behind the center monolith, dim 60 in the
+    south-west corner, no fill light.
   3 sky: ceiling opening x[256,512] y[-128,128] with a shaft to
     a sky brush at z=384, plus a sky window panel in the north
     wall (x[256,512] z[192,320]) so the sky surface reads from
-    the level viewpoint (textures/e2e/sky: surfaceparm sky,
-    q3map_sun, skyparms); no light entities, sun only.
+    the level viewpoint; sky surface is stock OpenArena
+    textures/skies/industrysky (scripts/oasky.shader: surfaceparm
+    sky, q3map_sun, scrolling cloud stages), so the golden covers
+    the real sky path; no light entities, sun only. The bake
+    stages a vendored copy of that one shader definition in
+    scripts/bake-common.shader; runtime resolves it from OA.
   4 items: eight pedestals (top z=32) along the north wall, row
     suspended (spawnflags 1) at z=56 so a viewpoint walk cannot
     consume the golden row: item_health_large, item_armor_body,
@@ -88,19 +103,39 @@ def build(m):
     m.wall("vestibule_wall_n", (X0, Y1, 0), (-576, Y1 + T, CEIL), "gray")
     for i, (color, center) in enumerate(BAYS):
         rect = bay_rect(center)
-        m.slab(f"bay{i}_floor", rect, -16, 0, color, "floor")
+        # Floor split by the drop pit y[-96,0] on the forward
+        # path from viewpoint to exhibit; pit floor z=-64, trim
+        # lips on both edges, trigger_teleport inside (below).
+        m.slab(f"bay{i}_floor_s", (rect[0], Y0, rect[2], -96),
+               -16, 0, color, "floor")
+        m.slab(f"bay{i}_floor_n", (rect[0], 0, rect[2], Y1),
+               -16, 0, color, "floor")
+        m.slab(f"bay{i}_pit_floor", (center - 192, -96, center + 192, 0),
+               -80, -64, color, "ceiling")
+        m.box(f"bay{i}_pit_wall_s", (center - 192, -104, -64),
+              (center + 192, -96, 0), f"e2e/{color}_wall")
+        m.box(f"bay{i}_pit_wall_n", (center - 192, 0, -64),
+              (center + 192, 8, 0), f"e2e/{color}_wall")
+        m.box(f"bay{i}_pit_lip_s", (center - 192, -104, 0),
+              (center + 192, -96, 4), f"e2e/{color}_trim")
+        m.box(f"bay{i}_pit_lip_n", (center - 192, 0, 0),
+              (center + 192, 8, 4), f"e2e/{color}_trim")
+        m.box(f"bay{i}_pit_wall_w", (center - 192, -96, -64),
+              (center - 184, 0, 0), f"e2e/{color}_wall")
+        m.box(f"bay{i}_pit_wall_e", (center + 184, -96, -64),
+              (center + 192, 0, 0), f"e2e/{color}_wall")
         m.wall(f"bay{i}_wall_s",
                (rect[0], Y0 - T, 0), (rect[2], Y0, CEIL), color)
         if color == "yellow":
-            # North wall with sky window x[256,512] z[192,320].
+            # North wall with sky window x[256,512] z[128,320].
             m.wall(f"bay{i}_wall_n_w", (rect[0], Y1, 0),
                    (256, Y1 + T, CEIL), color)
             m.wall(f"bay{i}_wall_n_e", (512, Y1, 0),
                    (rect[2], Y1 + T, CEIL), color)
             m.wall(f"bay{i}_wall_n_lo", (256, Y1, 0),
-                   (512, Y1 + T, 192), color)
-            m.box("sky_window", (256, Y1, 192), (512, Y1 + T, CEIL),
-                  "e2e/sky")
+                   (512, Y1 + T, 128), color)
+            m.box("sky_window", (256, Y1, 128), (512, Y1 + T, CEIL),
+                  "skies/industrysky")
         else:
             m.wall(f"bay{i}_wall_n",
                    (rect[0], Y1, 0), (rect[2], Y1 + T, CEIL), color)
@@ -125,7 +160,7 @@ def build(m):
             m.box("sky_shaft_n", (hx0, hy1, CEIL),
                   (hx1, hy1 + T, SKY_Z), "e2e/yellow_upper")
             m.box("sky_brush", (hx0 - T, hy0 - T, SKY_Z),
-                  (hx1 + T, hy1 + T, SKY_Z + 16), "e2e/sky")
+                  (hx1 + T, hy1 + T, SKY_Z + 16), "skies/industrysky")
         else:
             m.slab(f"bay{i}_ceiling", rect, CEIL, CEIL + 16,
                    color, "ceiling")
@@ -138,16 +173,25 @@ def build(m):
     m.wall("hall_wall_w", (X0 - T, Y0 - T, 0), (X0, Y1 + T, CEIL), "gray")
     m.wall("hall_wall_e", (X1, Y0 - T, 0), (X1 + T, Y1 + T, CEIL), "purple")
 
-    # Divider arches at bay boundaries: pillar pair + lintel in
-    # the east bay's trim color, framing each viewpoint vista.
-    for i, (color, center) in enumerate(BAYS):
+    # Sealed divider walls at chamber boundaries (bay 1's west
+    # boundary is the vestibule, part of chamber 1): full-height
+    # gray walls, no openings, so light/vis cannot bleed between
+    # chambers. Teleporters below are the only way through.
+    for i, (color, center) in enumerate(BAYS[1:], start=1):
         bx = center - BAY_W // 2
-        for side, py in (("s", Y0 + 32), ("n", Y1 - 32)):
-            m.box(f"arch{i}_pillar_{side}",
-                  (bx - 16, py - 16, 0), (bx + 16, py + 16, CEIL),
-                  f"e2e/{color}_trim")
-        m.box(f"arch{i}_lintel", (bx - 16, Y0, 256), (bx + 16, Y1, CEIL),
-              f"e2e/{color}_trim")
+        m.box(f"divider{i}", (bx - 8, Y0, 0), (bx + 8, Y1, CEIL),
+              "e2e/gray_wall")
+    # Fall-through chain: trigger in each chamber's drop pit,
+    # dest above the next chamber's viewpoint facing its exhibit.
+    for i, (color, center) in enumerate(BAYS):
+        m.entity(f"tele_trigger{i}", "trigger_teleport",
+                 bounds=((center - 184, -96, -64),
+                         (center + 184, 0, 0)),
+                 properties={"target": f"tele_dest{(i + 1) % len(BAYS)}"},
+                 contents="trigger", material="common/trigger")
+        m.entity(f"tele_dest{i}", "misc_teleporter_dest",
+                 origin=(center, -160, 36),
+                 properties={"targetname": f"tele_dest{i}", "angle": 90})
 
     # Bay 1 (blue, center -384): textured walls exhibit.
     for i, px in enumerate((-512, -384, -256)):
@@ -160,12 +204,14 @@ def build(m):
         m.box(f"tex_step_{i}", (-448, sy, 0), (-320, sy + 32, sz),
               "e2e/blue_wall" if i % 2 == 0 else "e2e/blue_trim")
 
-    # Bay 2 (green, center 0): lighting exhibit. Shadow blocks at
-    # varied heights; lights placed in the entity section.
-    for i, (bx, by, bz) in enumerate(((-96, 128, 192), (0, 64, 128),
-                                      (96, 160, 256), (-32, -32, 64))):
-        m.box(f"light_block_{i}", (bx - 24, by - 24, 0),
-              (bx + 24, by + 24, bz), "e2e/gray_wall")
+    # Bay 2 (green, center 0): lighting exhibit. Tall monoliths
+    # the red/blue side lights can split across, plus a low center
+    # block catching both colors; lights in the entity section.
+    for i, (bx, by, hw, hd, bz) in enumerate((
+            (-96, 160, 24, 24, 192), (0, 192, 32, 24, 256),
+            (96, 160, 24, 24, 192), (0, 96, 40, 24, 48))):
+        m.box(f"light_block_{i}", (bx - hw, by - hd, 0),
+              (bx + hw, by + hd, bz), "e2e/gray_lit")
 
     # Bay 4 (orange, center 768): item/weapon row pedestals.
     row = ("item_health_large", "item_armor_body", "item_health_mega",
@@ -188,8 +234,8 @@ def build(m):
 
     # Entities: spawn + lights.
     m.entity("spawn", "info_player_deathmatch",
-             origin=(-672, 0, 24),
-             properties={"angle": 0, "spawnflags": 3})
+             origin=(-384, -160, 28),
+             properties={"angle": 90, "spawnflags": 3})
     m.light("light_vestibule", (-672, 0, 288), intensity=300)
     for i, (color, center) in enumerate(BAYS):
         if color in ("green", "yellow"):
@@ -198,14 +244,16 @@ def build(m):
         m.light(f"light_bay{i}_b", (center + 96, 0, 288), intensity=300)
     # Row light so weapon models do not render as silhouettes.
     m.light("light_row", (768, 160, 128), intensity=400)
-    # Lighting bay: bright white, red, blue, dim.
-    m.entity("light_bay2_white", "light", origin=(-128, 128, 288),
+    # Lighting bay: red low west, blue low east (split across the
+    # monoliths from the viewpoint), white high behind center,
+    # dim south-west corner. No fill.
+    m.entity("light_bay2_white", "light", origin=(0, 224, 288),
              properties={"light": 350})
-    m.entity("light_bay2_red", "light", origin=(160, 0, 160),
-             properties={"light": 500, "_color": "1 0.15 0.15"})
-    m.entity("light_bay2_blue", "light", origin=(-160, -128, 160),
-             properties={"light": 500, "_color": "0.15 0.3 1"})
-    m.entity("light_bay2_dim", "light", origin=(-128, -192, 128),
+    m.entity("light_bay2_red", "light", origin=(-160, -32, 96),
+             properties={"light": 700, "_color": "1 0.15 0.15"})
+    m.entity("light_bay2_blue", "light", origin=(160, -32, 96),
+             properties={"light": 700, "_color": "0.15 0.3 1"})
+    m.entity("light_bay2_dim", "light", origin=(-128, -192, 96),
              properties={"light": 60})
 
 
@@ -228,6 +276,8 @@ def main():
             "ammo_rockets": 1,
             "ammo_cells": 1,
             "light": 12,
+            "trigger_teleport": 5,
+            "misc_teleporter_dest": 5,
         })
 
 

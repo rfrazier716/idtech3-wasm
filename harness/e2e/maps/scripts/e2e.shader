@@ -244,16 +244,18 @@ textures/e2e/gray_ceiling
 	}
 }
 
-textures/e2e/sky
+// Lightmapped gray for t_gallery's lighting exhibit: palette
+// shaders are unlit rgbGen const, so colored lights cannot read
+// on them; this one multiplies the lightmap over flat gray.
+textures/e2e/gray_lit
 {
-	surfaceparm sky
-	surfaceparm noimpact
-	surfaceparm nolightmap
-	q3map_sun 1 0.95 0.85 150 45 60
-	q3map_surfacelight 120
-	skyparms - 512 -
 	{
 		map $whiteimage
-		rgbGen const ( 0.35 0.6 1.0 )
+		rgbGen const ( 0.55 0.55 0.55 )
+	}
+	{
+		map $lightmap
+		blendFunc filter
+		rgbGen identity
 	}
 }
