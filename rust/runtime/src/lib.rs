@@ -21,6 +21,7 @@ pub mod mumble;
 pub mod number;
 pub mod observe;
 pub mod output;
+pub mod qagame;
 pub mod server_host;
 pub mod shim;
 pub mod tokens;

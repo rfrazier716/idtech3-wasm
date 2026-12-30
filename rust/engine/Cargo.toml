@@ -1,0 +1,15 @@
+[package]
+name = "idt3-engine"
+version = "0.0.0"
+description = "Typed hosts: drive games only through the contracts, implement their capabilities over core, and hold the composition games register with"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "engine"
+
+[dependencies]
+abi = { package = "idt3-abi", path = "../abi" }
+contracts = { package = "idt3-contracts", path = "../contracts" }
+server = { package = "idt3-server", path = "../server" }

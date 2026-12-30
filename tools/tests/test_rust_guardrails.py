@@ -626,12 +626,29 @@ class TierDirection(TierFixture):
         self.rejected(r"kit \(sdk\) -> cube \(game\)", self.CHECK)
         self.rejected(r"kit \(sdk\) -> qvm \(legacy\)", self.CHECK)
 
-    def test_contracts_depend_on_nothing(self):
-        # Seeded fault: a contracts crate depending on another
-        # contracts crate (abi).
+    def test_contracts_depend_only_on_contracts(self):
+        # Seeded fault: a contracts crate with manifest edges to core
+        # (eng) and legacy (qvm), and one granted by its deps list
+        # alone. Its contracts -> contracts edge (abi) stays allowed.
+        self.tiered("eng", "core", ["abi"])
+        self.tiered("traits", "contracts", ["abi", "eng", "qvm"])
+        self.lock()
+        self.rejected(r"traits \(contracts\) -> eng \(core\), normal dependency",
+                      self.CHECK)
+        self.rejected(r"traits \(contracts\) -> qvm \(legacy\)", self.CHECK)
+        self.assertNotRegex(self.errors(self.CHECK), r"-> abi")
+        self.setUp()
+        self.tiered("eng", "core", ["abi"])
+        self.add_crate("traits", "")
+        self.append("rust/guardrails.toml", policy_entry("traits", "contracts", ["eng"]))
+        self.lock()
+        self.rejected(r"traits \(contracts\) -> eng \(core\), granted by its deps list",
+                      self.CHECK)
+
+    def test_contracts_may_name_contracts(self):
         self.tiered("traits", "contracts", ["abi"])
         self.lock()
-        self.rejected(r"traits \(contracts\) -> abi \(contracts\)", self.CHECK)
+        self.ok(self.CHECK)
 
     def test_per_crate_deps_cannot_widen_the_tier(self):
         # Seeded fault: the crate's own deps list grants the edge, the

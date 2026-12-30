@@ -39,6 +39,7 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | Crate | Contents |
 |---|---|
 | `abi` | QVM ABI types and constants shared with guest modules. No behavior, no dependencies |
+| `contracts` | Game contracts: `ServerGame`, `ServerCtx` and the server capability traits, ids, `GameFault`; typed word access to the stock wire layout from `abi` |
 | `qvm` | Guest execution: verifies bytecode at load, interprets it, suspends at every trap |
 | `netcode` | The stock wire format: messages, state deltas, connect packet compression |
 | `formats` | Readers for content-pack file formats: BSP, MD3, shader script, image and sound parsing |
@@ -51,7 +52,8 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | `bots` | AAS, routing, movement and goal services |
 | `script` | Preprocessor script tokenizer behind the `PC_*` host traps; consumed by bots and runtime, depends on nothing |
 | `cbot` | Client-side bot test instrument: snapshot-only decisions, usercmd intent (default off; see `docs/architecture.md`, Cbot instrument) |
-| `runtime` | Composition root: frame order, trap routing, cvars, console |
+| `engine` | Typed hosts and composition: drives games only through `contracts`, implements their capabilities over core; the composition root core has |
+| `runtime` | Console, frame order, trap routing, and the QVM adapters (`qagame`) with their legacy capability set |
 | `host-web` | Browser host adapters: datagram callback transport and embedding surface |
 | `host-native` | Native host adapters: standalone UDP transport and headless running |
 
@@ -67,8 +69,8 @@ have.
 
 | Tier | Holds | May depend on | Crates |
 |---|---|---|---|
-| contracts | Types every tier shares: the QVM ABI and the stock wire layout | nothing in the workspace | `abi` |
-| core | Engine mechanism | contracts, core | `formats`, `vfs`, `collision`, `netcode`, `audio`, `render`, `script`, `bots`, `cbot`, `server`, `client` |
+| contracts | Types every tier shares: the QVM ABI, the stock wire layout, the game contracts | contracts | `abi`, `contracts` |
+| core | Engine mechanism, typed hosts, capability implementations, composition | contracts, core | `engine`, `formats`, `vfs`, `collision`, `netcode`, `audio`, `render`, `script`, `bots`, `cbot`, `server`, `client` |
 | legacy | The QVM: interpreter, trap routing, QVM guest crates | contracts, core, legacy | `qvm`, `runtime`, the `guest/` crates, the generated guest trap bindings |
 | sdk | Reserved: the name and rules exist, no crate may be in it | contracts, sdk | none |
 | game | Native games | contracts, sdk, crates of its own game | none |
@@ -80,7 +82,8 @@ dependency (normal, build, dev or target-specific, renamed or not) and
 also every entry of a crate's `deps` list, so a grant the tiers forbid
 fails before a manifest uses it.
 
-- `contracts` depends on nothing in the workspace.
+- `contracts` depends only on `contracts` (`contracts` names `abi` for the
+  wire layout).
 - `core` cannot depend on `legacy`, `sdk` or `game`.
 - `sdk` cannot depend on `game` or `legacy`.
 - A game crate names a `game` and a `side` (`server`, `client` or
@@ -96,7 +99,9 @@ fails before a manifest uses it.
 - `runtime` is legacy because it routes QVM traps and depends on
   `qvm`. The console, frame order and composition it also holds are
   core mechanism; they cannot be tagged core while they share a crate
-  with the trap routing.
+  with the trap routing. `engine` is the core composition root: typed
+  hosts and the `Composition` games register with. Core mechanism moves
+  into it from `runtime` as each typed host needs it.
 - QVM guests are legacy, not game: the QVM ABI needs `unsafe` and one
   interior-mutable state cell per guest (`guest/README.md`).
 
@@ -117,9 +122,13 @@ collision, render -> formats
 client, netcode, qvm -> abi
 bots, runtime -> script (depends on nothing)
 cbot -> nothing (runtime names cbot; no cbot -> collision edge)
+contracts -> abi
+engine -> contracts, server (runtime -> engine)
 ```
 
-- `abi` depends on nothing.
+- `abi` depends on nothing; `contracts` only on `abi`.
+- `engine` is the typed host, not a system: it may name systems as its
+  capability implementations need them. Games never name it.
 - A system may depend on `abi` and `formats`. Only three edges go from one
   system to another: `server -> collision`, `server -> netcode`, and
   `client -> netcode`. A fourth is an architecture change, not a detail of
@@ -146,7 +155,9 @@ Checked in review of each slice.
   and the browser call the same function.
 - **Errors are `Result`.** A system reports what went wrong. Only `runtime`
   decides whether that drops the connection or is fatal.
-- **No trait with a single implementation.**
+- **No trait with a single implementation.** The `contracts` traits are
+  the exception: contracts cannot name core types, so the capability
+  contexts the typed host implements are traits there.
 - **No event bus.** Frame order is written out in `runtime::step`, where it
   can be read and tested.
 - **Shared entities live in guest memory.** The guest owns them, so they
