@@ -62,7 +62,9 @@ at `~/workspace/e2e-maps-tools/`, binaries in
 Each map carries two screenshots in `docs/images/` (JPG,
 <=256KB): the in-game spawn view and the Caulk zed view (Top
 preset looking down -Z, Z slice below the ceiling). t_gallery
-adds sky-bay and paused-bot viewpoint shots.
+adds lighting, sky, and paused-bot viewpoint shots, plus a
+side view (Side preset with the X=0 2D slice) showing the
+chamber stacking in profile.
 
 | Map | Spawn view | Zed view |
 |---|---|---|
@@ -74,8 +76,10 @@ adds sky-bay and paused-bot viewpoint shots.
 | t_gallery | [e2e-t_gallery-spawn.jpg](../../../docs/images/e2e-t_gallery-spawn.jpg) | [e2e-t_gallery-zed.jpg](../../../docs/images/e2e-t_gallery-zed.jpg) |
 
 t_gallery extras:
+[e2e-t_gallery-lighting.jpg](../../../docs/images/e2e-t_gallery-lighting.jpg),
 [e2e-t_gallery-sky.jpg](../../../docs/images/e2e-t_gallery-sky.jpg),
-[e2e-t_gallery-bot.jpg](../../../docs/images/e2e-t_gallery-bot.jpg).
+[e2e-t_gallery-bot.jpg](../../../docs/images/e2e-t_gallery-bot.jpg),
+[e2e-t_gallery-side.jpg](../../../docs/images/e2e-t_gallery-side.jpg).
 
 ```sh
 xvfb-run -a .venv/bin/python harness/e2e/maps/engine_shot.py \
@@ -101,9 +105,29 @@ and the player spawn is initial|nobots (spawnflags 3), so
 `devmap t_gallery`, `bot_pause 1`, `addbot Angelyss 1` stands
 the bot on the pedestal in idle animation through the real
 player-model rendering path. Bake t_gallery with `--aas`;
-botlib needs the `.aas` in the pk3. `textures/e2e/sky` in
-`scripts/e2e.shader` is the sky surface (`surfaceparm sky`,
-`q3map_sun`, flat blue stage) for t_gallery's sky bay.
+botlib needs the `.aas` in the pk3.
+
+t_gallery is five chambers stacked like a staircase (each
+offset y +96, floor z -384 from the one above), sealed except
+the fall shaft between neighbors, so light bleed is limited
+to what passes the shaft. Tour is hold-forward and falls
+through, no teleporters between chambers: spawn faces
+chamber 1's exhibit from its viewpoint; walking forward, the
+floor drops into a trim-edged pit whose north curb stops the
+player's walking momentum, and the player falls straight down
+the shaft into the next chamber, landing at its viewpoint
+facing its exhibit. Release forward after a fall to stop at
+the viewpoint; hold it to keep touring. Chamber 5's pit
+holds the one teleporter, back to the rear of chamber 1,
+where the exit spit plus friction stops at its viewpoint. The sky chamber's surface is
+stock OpenArena `textures/skies/industrysky`
+(`scripts/oasky.shader`, scrolling clouds); the bake stages a
+vendored copy of that one definition in
+`scripts/bake-common.shader` so q3map2 sees its sun, and
+`tools/make-harness-pack.py` seeds the shader so the harness
+pack carries its cloud texture. The lighting chamber's
+monoliths use lightmapped `textures/e2e/gray_lit` (palette
+shaders are unlit) under low red/blue side lights.
 
 Bake flags are `-game quake3 -fs_basepath <stage> -fs_basegame
 baseoa` (there is no `-game oa`). `common/trigger` must be
