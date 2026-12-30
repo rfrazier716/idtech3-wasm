@@ -642,7 +642,23 @@ function createStorageExecutor(backend, options = {}) {
   const resolveUrl =
     options.resolveUrl ?? ((request) => request.url ?? request.path);
 
-  async function execute(request, onProgress) {
+  // Requests for one file run one at a time, in the order they
+  // were made: the page starts them without waiting, and two
+  // appends at once would overwrite each other.
+  const tails = new Map();
+  function execute(request, onProgress) {
+    const key = `${request?.class}/${request?.path}`;
+    const run = () => perform(request, onProgress);
+    // An idle file starts at once, so it can be cancelled.
+    const tail = tails.get(key);
+    const result = tail ? tail.then(run, run) : run();
+    tails.set(key, result);
+    const forget = () => { if (tails.get(key) === result) tails.delete(key); };
+    result.then(forget, forget);
+    return result;
+  }
+
+  async function perform(request, onProgress) {
     const segments = storagePathSegments(request?.path);
     if (!segments) {
       return { id: request?.id, result: storageError("Denied") };

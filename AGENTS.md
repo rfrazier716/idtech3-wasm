@@ -171,12 +171,50 @@ guard, fetch, pack, menu/map/timedemo smoke, seeded playback
 
 ## End-to-end tests
 
-`harness/e2e/journey.py` plays a player's journey in a real browser
-(Firefox under xvfb) using only real Playwright mouse and keyboard
-events. Run it after any change a player could see or feel: input,
-menus, rendering, loading, memory, the shell or the page. Unit tests,
-corpus sessions and checks do not cover this: they all set the game
-up through test hooks and skip the player's path.
+`idt3-e2e` (the package in `harness/e2e/`, installed by
+`tools/setup.sh`) plays scenarios in a real browser (Firefox under
+xvfb) with real Playwright mouse and keyboard events. Run it after
+any change a player could see or feel: input, menus, rendering,
+loading, memory, the shell or the page. Unit tests, corpus sessions
+and checks do not cover this: they set the game up through test
+hooks and skip the player's path.
+
+```sh
+./tools/build.sh && ./tools/build.sh --debug
+python3 harness/e2e/maps/build_maps.py t_move t_items t_arsenal t_hazard
+python3 harness/e2e/maps/build_maps.py t_duel t_gallery --aas
+.venv/bin/idt3-e2e harness/e2e/games/openarena            # everything
+.venv/bin/idt3-e2e harness/e2e/games/openarena jump boot  # by name
+```
+
+| Tier | Build | Scenarios | Verdict from |
+|---|---|---|---|
+| mechanics | `dist-debug/`, fixed frames, test maps | jump, move, health, quad, pickup, fire, death, frag, match-end, pause | a demo recorded around the play |
+| graphics | `dist-debug/` | gallery, menus, in-game-menu | golden screenshots from the C reference build |
+| journeys | `dist/`, real time, fresh profile | boot, start-match, leave-and-replay, preferences, game-speed, chat | canvas pixels, console, page errors, pointer lock |
+
+- The package (`harness/e2e/idt3e2e/`) knows the engine only. A
+  game is a directory, here `harness/e2e/games/openarena/`:
+  `game.json` (paths, numbers, menus, status bar, goldens) and
+  `scenarios/*.py`. See `harness/e2e/idt3e2e/README.md`.
+- Test maps and their bake tools: `harness/e2e/maps/README.md`.
+- Artifacts are in `harness/out/e2e-framework/openarena-<name>/`:
+  screenshots, demos, `console.log`, `results.json`, and for a
+  failed golden the expected, actual and difference pictures.
+  Look at the pictures before trusting any explanation.
+- The live probe steers a debug run (walk until there). It is never
+  a verdict.
+- Goldens are committed under `games/<game>/goldens/`. Re-record
+  only when the reference or a map changes: `--record-goldens`
+  (needs the reference build, `loop/reference.json`).
+- A new player-visible bug gets a scenario check that fails first,
+  before the fix. A failing check is never loosened to get green.
+
+### Core journeys (the older runner)
+
+`harness/e2e/journey.py` is still here for what `idt3-e2e` does not
+cover on the shipped build yet: move, fire, die and respawn, pause
+and scoreboard. Run it with both.
 
 | Tier | Build | Command | What it checks |
 |---|---|---|---|
@@ -294,9 +332,11 @@ Rust subsystems with the scaffolding gone in the same diff.
 
 - No game data in the repo: no pk3s/zips/bundles/large files.
   Assets and demo files are fetched/sourced externally into
-  gitignored `dist/` / `harness/out/`, never committed. Sole
-  exception: documentation screenshots `docs/images/*.jpg|png`
-  ≤256KB. Guard: `tools/check-no-assets.sh` (pre-commit + CI).
+  gitignored `dist/` / `harness/out/`, never committed. The two
+  exceptions, each ≤256KB a file: documentation screenshots
+  `docs/images/*.jpg|png`, and end-to-end golden screenshots
+  `harness/e2e/games/*/goldens/*.jpg`. Guard:
+  `tools/check-no-assets.sh` (pre-commit + CI).
 - Harness uses the minimal pack (~28MB) by default, not the full
   OpenArena set. Gameplay asset loading: OPFS cache + fetch-on-demand,
   not preload.

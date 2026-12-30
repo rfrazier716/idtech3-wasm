@@ -223,23 +223,18 @@ sessions with real browser input. The product page has none of it.
   limit instead of waiting out a timeout. The qvm-traps `ui`
   scenario drives the menu this way.
 
-## End-to-end journeys
+## End-to-end scenarios
 
-`harness/e2e/journey.py` runs player journeys from
-`harness/e2e/scenarios/` with real browser input only. There are
-two tiers:
+The older `harness/e2e/journey.py` runner stays beside this one
+until its core journeys are ported; `AGENTS.md` covers both.
 
-- **Shipped:** the product build as served, with real time, the
-  full pack set and a fresh profile. It judges only what is visible
-  from outside the page.
-- **Repeatable:** the debug build under manual stepping. It adds
-  probe assertions and a heap ceiling, and loads the map through the
-  console hook, so a broken click path cannot hide a load failure.
-
-Every check reports and the journey goes on. A page error or a wait
-that times out ends it, and the later checks report as skipped. How
-to run the journeys and write new ones: `AGENTS.md`, "End-to-end
-tests".
+`idt3-e2e` (`harness/e2e/`) drives real browser input only. Gameplay
+scenarios run on the debug build under manual stepping and are
+judged by a demo recorded around them; golden pictures are compared
+with ones recorded from the C reference build; journeys run the
+product build in real time and judge only what is visible from
+outside the page. How to run and write them: `AGENTS.md`,
+"End-to-end tests".
 
 ## Seeded deterministic playback
 

@@ -161,6 +161,10 @@ def main() -> int:
                 for x in re.findall(rb"[a-z0-9_/.-]{3,}", data.lower())}
 
     seeds: set[str] = set()
+    # t_gallery's sky bay uses stock OA industrysky; no included
+    # map names it, so seed it or its cloud texture stays out and
+    # the sky renders missing-texture in harness screenshots.
+    seeds.add("textures/skies/industrysky")
     for m in maps:
         seeds |= seeds_of(f"maps/{m}.bsp")
     # Shaders named after kept model/sprite/shell/icon prefixes are

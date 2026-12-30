@@ -21,6 +21,7 @@ constants below duplicate loop/evaluate.py's.
 """
 import argparse
 import os
+import re
 import subprocess
 import sys
 import time
@@ -37,6 +38,9 @@ FORBIDDEN_PREFIXES = ("dist/", "harness/out/", ".venv/", "build/",
                       "loop/.reference-dist/", "loop/.gate/",
                       "loop/.worktrees/", "loop/.pipeline.lock")
 MAX_FILE_BYTES = 1_048_576
+# End-to-end golden screenshots, as tools/check-no-assets.sh allows.
+GOLDEN = re.compile(r"harness/e2e/games/[^/]+/goldens/[^/]+\.jpg")
+MAX_GOLDEN_BYTES = 262_144
 CARGO_TIMEOUT = 900
 
 
@@ -83,6 +87,10 @@ def forbidden_paths(root: Path, files):
         elif f.lower().endswith(FORBIDDEN_SUFFIXES):
             bad.append(f"{f}: asset/archive suffix; assets are fetched, "
                        "never committed")
+        elif GOLDEN.fullmatch(f):
+            p = root / f
+            if p.is_file() and p.stat().st_size > MAX_GOLDEN_BYTES:
+                bad.append(f"{f}: golden over 256KB")
         elif f.lower().endswith((".jpg", ".png")) and not f.startswith(
                 "docs/images/"):
             bad.append(f"{f}: image outside docs/images/")
