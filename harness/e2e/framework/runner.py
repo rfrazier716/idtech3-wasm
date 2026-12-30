@@ -11,6 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import goldens as golden
 from .browser import run_shipped
 from .session import Failed, Player
 
@@ -109,6 +110,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dist", default=str(ROOT / "dist-debug"))
     ap.add_argument("--product", default=str(ROOT / "dist"),
                     help="the shipped build")
+    ap.add_argument("--record-goldens", action="store_true",
+                    help="capture the goldens from the reference build")
+    ap.add_argument("--reference",
+                    default=str(ROOT / "loop/.gate-cache/reference-dist"),
+                    help="the frozen all-C build (loop/reference.json)")
     ap.add_argument("--map-dir", help="where the baked maps are")
     ap.add_argument("--out", default=str(OUT))
     ap.add_argument("--seed", type=int, default=1337)
@@ -122,11 +128,20 @@ def main(argv: list[str] | None = None) -> int:
              sys.executable, sys.argv[0], *sys.argv[1:]], env=env)
 
     game = importlib.import_module(f"games.{args.game}").GAME
-    names = args.scenario or sorted(game.scenarios)
+    if args.record_goldens:
+        for name in args.scenario or sorted(game.goldens):
+            print(f"=== record {game.name} {name} ===")
+            golden.record(game, game.goldens[name], args)
+        return 0
+    names = args.scenario or sorted([*game.scenarios, *game.goldens])
     ok = bool(names)
     for name in names:
         print(f"=== {game.name} {name} ===")
-        results = run_scenario(game, game.scenarios[name], args)
+        if name in game.goldens:
+            results = golden.verify(game, game.goldens[name], args,
+                                    fresh(Path(args.out) / f"{game.name}-{name}"))
+        else:
+            results = run_scenario(game, game.scenarios[name], args)
         for r in results:
             if not r["ok"] and r["check"] in ("map built", "driver ran"):
                 print(f"  {r['check']}: FAIL {r['detail']}")
