@@ -125,7 +125,7 @@
       "startup": ["+set g_gametype 0", "+set g_doWarmup 0"],
       "views": [
         {
-          "name": "spawn",
+          "name": "textures",
           "tolerance": 0.02,
           "steps": [
             ["cmd", "addbot sarge 1"],
@@ -136,29 +136,44 @@
           "regions": [["status bar", [0, 0.85, 0.65, 1], 0.01]]
         },
         {
-          "name": "textures",
-          "tolerance": 0.02,
-          "steps": [["cmd", "setviewpos -384 -160 24 90"], ["wait", 100]]
-        },
-        {
           "name": "lighting",
           "tolerance": 0.02,
-          "steps": [["cmd", "setviewpos 0 -160 24 90"], ["wait", 100]]
+          "steps": [
+            ["cmd", "+forward"],
+            ["wait", 24],
+            ["cmd", "-forward"],
+            ["wait", 100]
+          ]
         },
         {
           "name": "sky",
           "tolerance": 0.02,
-          "steps": [["cmd", "setviewpos 384 -160 24 90"], ["wait", 100]]
+          "steps": [
+            ["cmd", "+forward"],
+            ["wait", 24],
+            ["cmd", "-forward"],
+            ["wait", 100]
+          ]
         },
         {
           "name": "items",
           "tolerance": 0.02,
-          "steps": [["cmd", "setviewpos 768 -160 24 90"], ["wait", 100]]
+          "steps": [
+            ["cmd", "+forward"],
+            ["wait", 24],
+            ["cmd", "-forward"],
+            ["wait", 100]
+          ]
         },
         {
           "name": "player",
           "tolerance": 0.02,
-          "steps": [["cmd", "setviewpos 1152 -160 24 90"], ["wait", 100]]
+          "steps": [
+            ["cmd", "+forward"],
+            ["wait", 24],
+            ["cmd", "-forward"],
+            ["wait", 100]
+          ]
         }
       ]
     },
