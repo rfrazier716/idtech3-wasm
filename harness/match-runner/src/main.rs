@@ -25,10 +25,11 @@ use std::os::raw::{c_char, c_int, c_uchar, c_void};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use runtime::server_host::{
+use runtime::engine::Composition;
+use runtime::engine::server::{
     Address, BotTrapAnswer, BotWorld, Engine, EngineRequest, FileHandle, FrameExternal, FsSeek,
-    FsWriteMode, HarnessTick, LifecycleFacts, PakChecksums, QvmGame, ResumeResult, ServerHost,
-    SpawnKind, Step, Trap,
+    FsWriteMode, HarnessTick, LifecycleFacts, LifecycleOutcome, PakChecksums, ResumeResult,
+    ServerHost, SpawnKind, Step, Trap,
 };
 
 // ---- adapter FFI (sv_bot_rust.c), as in bot-dry-run ----
@@ -109,7 +110,7 @@ fn vec3(p: *const f32) -> [f32; 3] {
     }
 }
 
-fn read_trace(out: *mut BotTrace, trace: runtime::server_host::BspTrace) {
+fn read_trace(out: *mut BotTrace, trace: runtime::engine::server::BspTrace) {
     unsafe {
         *out = BotTrace {
             all_solid: trace.all_solid as c_int,
@@ -801,7 +802,7 @@ impl bots::instance::FileLoader for RunnerBotHost {
     }
 }
 
-fn host_trace(trace: runtime::server_host::BspTrace) -> bots::instance::HostTrace {
+fn host_trace(trace: runtime::engine::server::BspTrace) -> bots::instance::HostTrace {
     bots::instance::HostTrace {
         all_solid: trace.all_solid,
         start_solid: trace.start_solid,
@@ -994,6 +995,9 @@ impl MatchEngine {
 }
 
 impl Engine for MatchEngine {
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
     fn milliseconds(&mut self) -> i32 {
         self.now
     }
@@ -1134,12 +1138,7 @@ impl Engine for MatchEngine {
             .load_map(&mut host, &mut c, &name);
         dispatch_answer(answer, host, c)
     }
-    fn harness_game_trap(
-        &mut self,
-        _trap: &Trap,
-        _ret: i32,
-        _guest: &dyn runtime::server_host::GuestAccess,
-    ) -> Option<i32> {
+    fn harness_game_trap(&mut self, _trap: &Trap, _ret: i32, _guest: &mut [u8]) -> Option<i32> {
         None
     }
     fn bot_spoil_goal(&mut self, handle: i32) {
@@ -1308,7 +1307,15 @@ impl Engine for MatchEngine {
 
 // ---- driving the host ----
 
-type Host = ServerHost<MatchEngine, QvmGame>;
+type Host = ServerHost;
+
+/// The concrete services behind the host's `dyn Engine`.
+fn engine_mut(host: &mut Host) -> &mut MatchEngine {
+    host.engine_mut()
+        .as_any_mut()
+        .downcast_mut::<MatchEngine>()
+        .expect("the match runner composes MatchEngine")
+}
 
 fn drain_console(host: &mut Host, verbose: bool) -> Result<(), String> {
     for line in host.take_trap_console() {
@@ -1393,7 +1400,7 @@ fn perform(
 
 fn run_lifecycle(
     host: &mut Host,
-    mut outcome: runtime::server_host::LifecycleOutcome,
+    mut outcome: LifecycleOutcome,
     fs_root: &Path,
     verbose: bool,
 ) -> Result<(), String> {
@@ -1461,7 +1468,12 @@ fn run_match(cfg: &Config) -> Result<String, String> {
             )
         }),
     };
-    let mut host = ServerHost::new(engine, QvmGame::empty());
+    let mut host = ServerHost::new(
+        Composition {
+            server: runtime::qagame::new,
+        },
+        Box::new(engine),
+    );
     // As the live host: trap recording is unbounded and
     // would dominate a long match.
     host.set_record_traps(false);
@@ -1542,7 +1554,7 @@ fn run_match(cfg: &Config) -> Result<String, String> {
             format!("{{\"name\":\"{name}\",\"skill\":{skill},\"lib\":\"{lib}\"}}")
         })
         .collect();
-    host.engine_mut().record.line(&format!(
+    engine_mut(&mut host).record.line(&format!(
         "{{\"t\":\"meta\",\"schema\":2,\"map\":\"{}\",\"seed\":{},\"ticks\":{},\
          \"gametype\":{},\"record\":\"{}\",\"roster\":[{}]}}",
         cfg.map,
@@ -1578,7 +1590,7 @@ fn run_match(cfg: &Config) -> Result<String, String> {
         let mut ticks = 0;
         for _ in 0..count {
             frame_no.set(frame_no.get() + 1);
-            host.engine_mut().now = frame_no.get() * 50;
+            engine_mut(host).now = frame_no.get() * 50;
             let outcome = host
                 .frame_entry(50, &frame_ext)
                 .map_err(|f| format!("frame fault: {f:?}"))?;
@@ -1620,7 +1632,7 @@ fn run_match(cfg: &Config) -> Result<String, String> {
     }
 
     {
-        let engine = host.engine_mut();
+        let engine = engine_mut(&mut host);
         let connected = engine.record.scores.len();
         if connected != cfg.roster.len() {
             let names: Vec<&str> = cfg.roster.iter().map(|(n, _)| n.as_str()).collect();
@@ -1645,7 +1657,7 @@ fn run_match(cfg: &Config) -> Result<String, String> {
     let sim_s = sim.elapsed().as_secs_f64();
     let wall_s = wall.elapsed().as_secs_f64();
 
-    let engine = host.engine_mut();
+    let engine = engine_mut(&mut host);
     // The record hash covers meta and rows; fold the final
     // guest hash in so --record none still self-checks the
     // match outcome, not just the header.

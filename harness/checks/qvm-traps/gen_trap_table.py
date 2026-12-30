@@ -643,7 +643,7 @@ def validate_c_prototype_parity(table: dict) -> list[str]:
 def validate_rust_dispatch(table: dict) -> list[str]:
     errors = []
     game = {t["name"]: t["id"] for t in table["modules"]["game"]["traps"]}
-    traps_rs = (ROOT / "rust/runtime/src/server_host/traps.rs").read_text()
+    traps_rs = (ROOT / "rust/runtime/src/qagame/dispatch.rs").read_text()
     consts = {m.group(1): int(m.group(2)) for m in re.finditer(
         r"pub const ([A-Z0-9_]+): i32 = (-?\d+);", traps_rs)}
     for name, val in consts.items():

@@ -19,20 +19,24 @@
 //! BASETA/4) and seat output rides a real server command; the
 //! signature faults spoil the facts / seat target.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use netcode::channel::{Link, Receiving, Sending, Verdict};
 use netcode::transport::{
     Capabilities, Destination, EndpointFacts, EndpointId, InMemoryTransport, IpFacts, Locality,
     SendOutcome, Transport,
 };
-use runtime::output::Fault;
-use runtime::server_host::{
+use runtime::engine::Composition;
+use runtime::engine::server::{
     Address, AddressKind, BotTrapAnswer, BotWorld, Engine, EngineRequest, FileHandle, FsSeek,
-    FsWriteMode, Game, GameAnswer, GameCall, GuestAccess, GuestBytes, HarnessTick, PacketFacts,
-    PakChecksums, QueuedFacts, Redirect, ServerHost, Step, Trap, TrapSink, TrapStep,
+    FsWriteMode, HarnessTick, PacketFacts, PakChecksums, QueuedFacts, Redirect, ServerHost, Step,
+    Trap,
 };
+use runtime::guest::{BufferFill, GuestAccess, GuestBytes};
+use runtime::output::Fault;
+use runtime::qagame::{GameAnswer, GameCall, GameModule, Qagame, TrapSink, TrapStep};
 use server::lobby::Clock;
 use server::{Peer, SeatOccupant, SeatState, UserCmd};
 
@@ -277,6 +281,9 @@ impl FakeEngine {
 }
 
 impl Engine for FakeEngine {
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
     fn milliseconds(&mut self) -> i32 {
         self.now
     }
@@ -429,12 +436,7 @@ impl Engine for FakeEngine {
     fn bot_load_map(&mut self, _world: &mut dyn BotWorld, _name: &[u8]) -> BotTrapAnswer {
         BotTrapAnswer::default()
     }
-    fn harness_game_trap(
-        &mut self,
-        _trap: &Trap,
-        _ret: i32,
-        _guest: &dyn GuestAccess,
-    ) -> Option<i32> {
+    fn harness_game_trap(&mut self, _trap: &Trap, _ret: i32, _guest: &mut [u8]) -> Option<i32> {
         None
     }
     fn bot_spoil_goal(&mut self, _handle: i32) {}
@@ -453,13 +455,18 @@ impl Engine for FakeEngine {
     fn bot_debug_polygon_delete(&mut self, _id: i32) {}
 }
 
-/// Permissive recording fake game. Traps queued in `traps_on_next_frame`
-/// dispatch during the next `RunFrame`, which is how the reliable-overflow
-/// leg posts server commands through `G_SEND_SERVER_COMMAND`.
+/// Permissive recording fake game script, shared with the
+/// scenario so legs can read its calls and queue traps. Traps
+/// queued in `traps_on_next_frame` dispatch during the next
+/// `RunFrame`, which is how the reliable-overflow leg posts
+/// server commands through `G_SEND_SERVER_COMMAND`; `writes`
+/// are the guest buffers those traps point at, applied by the
+/// module (which owns the guest) before dispatch.
+#[derive(Default)]
 struct FakeGame {
     calls: Vec<GameCall>,
     traps_on_next_frame: Vec<Trap>,
-    guest: GuestBytes,
+    writes: Vec<(u32, Vec<u8>)>,
 }
 
 impl FakeGame {
@@ -468,16 +475,33 @@ impl FakeGame {
     }
 }
 
-impl Game for FakeGame {
+/// The fake behind the qagame adapter, installed with
+/// `ServerHost::build_game_with`.
+struct FakeModule {
+    script: Rc<RefCell<FakeGame>>,
+    guest: GuestBytes,
+}
+
+impl GameModule for FakeModule {
     fn call(&mut self, sink: &mut dyn TrapSink, call: GameCall) -> Result<GameAnswer, Fault> {
-        self.calls.push(call);
-        if matches!(call, GameCall::RunFrame { .. }) {
-            for trap in std::mem::take(&mut self.traps_on_next_frame) {
-                let mut step = sink.dispatch(&trap, &mut self.guest)?;
-                while let TrapStep::Nested(nested) = step {
-                    let answer = self.call(sink, nested);
-                    step = sink.nested_done(nested, answer, &mut self.guest)?;
+        let traps = {
+            let mut script = self.script.borrow_mut();
+            script.calls.push(call);
+            if matches!(call, GameCall::RunFrame { .. }) {
+                for (offset, text) in std::mem::take(&mut script.writes) {
+                    self.guest
+                        .write_buffer(offset, 1024, &text, BufferFill::Strncpyz);
                 }
+                std::mem::take(&mut script.traps_on_next_frame)
+            } else {
+                Vec::new()
+            }
+        };
+        for trap in traps {
+            let mut step = sink.dispatch(&trap, &mut self.guest)?;
+            while let TrapStep::Nested(nested) = step {
+                let answer = self.call(sink, nested);
+                step = sink.nested_done(nested, answer, &mut self.guest)?;
             }
         }
         Ok(match call {
@@ -489,6 +513,14 @@ impl Game for FakeGame {
     fn guest_mut(&mut self) -> Option<&mut dyn GuestAccess> {
         Some(&mut self.guest)
     }
+}
+
+/// The concrete services behind the host's `dyn Engine`.
+fn engine_mut(host: &mut ServerHost) -> &mut FakeEngine {
+    host.engine_mut()
+        .as_any_mut()
+        .downcast_mut::<FakeEngine>()
+        .expect("the scenario composes FakeEngine")
 }
 
 #[derive(Clone, Debug)]
@@ -1058,7 +1090,8 @@ struct Scenario {
     fault: FaultKind,
     dedicated: bool,
     pure: bool,
-    host: ServerHost<FakeEngine, FakeGame>,
+    host: ServerHost,
+    game: Rc<RefCell<FakeGame>>,
     clients: Vec<Client>,
     pending: Vec<Delivery>,
     order: u64,
@@ -1157,16 +1190,22 @@ impl Scenario {
                 referenced: b"111 -222 333 444 ".to_vec(),
                 loaded_names: referenced_names.clone(),
                 referenced_names,
+                loaded_pure: Vec::new(),
             },
             thought: Vec::new(),
             send_errors: Vec::new(),
         };
-        let game = FakeGame {
-            calls: Vec::new(),
-            traps_on_next_frame: Vec::new(),
+        let game = Rc::new(RefCell::new(FakeGame::default()));
+        let mut host = ServerHost::new(
+            Composition {
+                server: runtime::qagame::new,
+            },
+            Box::new(engine),
+        );
+        host.build_game_with(Box::new(Qagame::new(Box::new(FakeModule {
+            script: Rc::clone(&game),
             guest: GuestBytes::new(1 << 16),
-        };
-        let mut host = ServerHost::new(engine, game);
+        }))));
         host.server_mut().resize(SEATS, 64);
         host.server_mut().resize_snapshot_entities(SEATS, dedicated);
         host.server_mut().clocks_mut().server_time = 10_000;
@@ -1214,6 +1253,7 @@ impl Scenario {
             dedicated,
             pure,
             host,
+            game,
             clients,
             pending: Vec::new(),
             order: 0,
@@ -1378,7 +1418,7 @@ impl Scenario {
 
     fn drain_engine(&mut self) {
         loop {
-            let sent = self.host.engine_mut().transport.take_sent();
+            let sent = engine_mut(&mut self.host).transport.take_sent();
             let Some((destination, bytes)) = sent else {
                 break;
             };
@@ -1616,7 +1656,7 @@ impl Scenario {
             .frame(msec, &facts, Some(&mut world))
             .expect("frame");
         self.now = self.host.server().clocks().server_time;
-        self.host.engine_mut().now = self.now;
+        engine_mut(&mut self.host).now = self.now;
         self.record(outcome.console, outcome.step);
         self.drain_engine();
         self.pump();
@@ -1627,7 +1667,7 @@ impl Scenario {
         self.now += msec;
         self.host.server_mut().clocks_mut().server_time = self.now;
         self.host.server_mut().clocks_mut().map_time += msec;
-        self.host.engine_mut().now = self.now;
+        engine_mut(&mut self.host).now = self.now;
         self.pump();
     }
 
@@ -1870,7 +1910,7 @@ fn dedicated_scenario(fault: FaultKind, obs: &mut Observations) {
         format!(
             "challenged={:?} seats={seats:?} setups={:?}",
             connects.iter().map(|c| c.challenged).collect::<Vec<_>>(),
-            sc.host.engine().setups
+            engine_mut(&mut sc.host).setups
         ),
     );
 
@@ -1960,9 +2000,8 @@ fn dedicated_scenario(fault: FaultKind, obs: &mut Observations) {
     }
     sc.pump();
     sc.advance_clock(30);
-    let thought_times = |sc: &Scenario, seat: usize| -> Vec<i32> {
-        sc.host
-            .engine()
+    let thought_times = |sc: &mut Scenario, seat: usize| -> Vec<i32> {
+        engine_mut(&mut sc.host)
             .thought
             .iter()
             .filter(|(thought_seat, _)| *thought_seat == seat)
@@ -1970,10 +2009,10 @@ fn dedicated_scenario(fault: FaultKind, obs: &mut Observations) {
             .collect()
     };
     let alpha_seat = seats[0].unwrap_or(usize::MAX);
-    let alpha_thought = thought_times(&sc, alpha_seat);
+    let alpha_thought = thought_times(&mut sc, alpha_seat);
     let others_thought = (1..4).all(|index| {
         let seat = seats[index].unwrap_or(usize::MAX);
-        thought_times(&sc, seat) == vec![5050, 5100]
+        thought_times(&mut sc, seat) == vec![5050, 5100]
     });
     obs.leg(
         "usercmds",
@@ -1985,7 +2024,7 @@ fn dedicated_scenario(fault: FaultKind, obs: &mut Observations) {
                     .last_usercmd
                     .server_time)
                 .collect::<Vec<_>>(),
-            sc.host.game().count(&|call| matches!(call, GameCall::ClientThink { .. }))
+            sc.game.borrow().count(&|call| matches!(call, GameCall::ClientThink { .. }))
         ) + &format!(
             " outgoing={:?} client_ack={:?} verdicts={:?}",
             (0..4)
@@ -2071,8 +2110,8 @@ fn dedicated_scenario(fault: FaultKind, obs: &mut Observations) {
     // drops the seat for lost reliable commands.
     let bravo_seat = seats[1].unwrap_or(usize::MAX);
     let game_commands_before = sc
-        .host
-        .game()
+        .game
+        .borrow()
         .count(&|call| matches!(call, GameCall::ClientCommand { seat } if *seat == bravo_seat));
     let command = sc.clients[1].command_datagram(b"probe-duplicate");
     sc.send_client(1, command.clone(), 0, "bravo-command", 1);
@@ -2091,8 +2130,8 @@ fn dedicated_scenario(fault: FaultKind, obs: &mut Observations) {
         sc.pump();
     }
     let game_commands = sc
-        .host
-        .game()
+        .game
+        .borrow()
         .count(&|call| matches!(call, GameCall::ClientCommand { seat } if *seat == bravo_seat))
         - game_commands_before;
     let bravo_active = bravo_seat < SEATS && sc.seat_state(bravo_seat) == SeatState::Active;
@@ -2108,7 +2147,7 @@ fn dedicated_scenario(fault: FaultKind, obs: &mut Observations) {
     obs.ledger.push(format!(
         "ledger dedicated console_lines={} send_errors={:?}",
         sc.console.len(),
-        sc.host.engine().send_errors
+        engine_mut(&mut sc.host).send_errors
     ));
 }
 
@@ -2271,10 +2310,9 @@ fn dedicated_downloads_rcon_redirect(
     let server_commands_before = sc.clients[0].server_commands.len();
     let oob_before = sc.clients[0].oob.len();
     let console_before = sc.console.len();
-    sc.host.server_mut().post_server_command(
-        target_seat,
-        b"print \"client-redirect-probe\\n\"",
-    );
+    sc.host
+        .server_mut()
+        .post_server_command(target_seat, b"print \"client-redirect-probe\\n\"");
     for _ in 0..10 {
         sc.ack(0);
         sc.frame(50);
@@ -2310,21 +2348,16 @@ fn dedicated_overflow_timeout_reconnect(
     let charlie_seat = seats[2].unwrap_or(usize::MAX);
     sc.ack(2);
     {
-        let game = sc.host.game_mut();
+        let mut game = sc.game.borrow_mut();
         for n in 0..65 {
             let text = format!("print \"overflow {n}\\n\"");
             let offset = 1200u32 + n as u32 * 32;
-            game.guest.write_buffer(
-                offset,
-                1024,
-                text.as_bytes(),
-                runtime::server_host::BufferFill::Strncpyz,
-            );
+            game.writes.push((offset, text.into_bytes()));
             game.traps_on_next_frame
                 .push(Trap::new(17, &[charlie_seat as i32, offset as i32]));
         }
     }
-    let disconnects_before = sc.host.game().count(
+    let disconnects_before = sc.game.borrow().count(
         &|call| matches!(call, GameCall::ClientDisconnect { seat } if *seat == charlie_seat),
     );
     sc.frame(50);
@@ -2335,7 +2368,7 @@ fn dedicated_overflow_timeout_reconnect(
     } else {
         SeatState::Free
     };
-    let disconnects = sc.host.game().count(
+    let disconnects = sc.game.borrow().count(
         &|call| matches!(call, GameCall::ClientDisconnect { seat } if *seat == charlie_seat),
     ) - disconnects_before;
     obs.leg(

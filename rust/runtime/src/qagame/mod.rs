@@ -3,50 +3,52 @@
 //! drives it like any native game. Legacy tier: it runs the QVM.
 //!
 //! Each entry point enters `vmMain` with the stock export
-//! (`GAME_INIT`, `GAME_RUN_FRAME`, ...) and serves the traps the guest
-//! makes by decoding the trap frame into capability calls on the
-//! [`ServerCtx`] it was given:
+//! (`GAME_INIT`, `GAME_RUN_FRAME`, ...) through the module
+//! ([`GameModule`], the QVM by default) and serves the traps the
+//! guest makes in [`dispatch`], which decodes each trap frame into a
+//! capability call on a scope over the guest's own memory (contract
+//! traps) or into the legacy set (botlib and the immediate traps).
+//! The adapter reaches both through `ServerCtx::legacy` ([`legacy`]).
 //!
-//! - Contract traps (print, cvars, argv, files, configstrings, server
-//!   commands, userinfo, usercmd, world) become `ctx.world()`,
-//!   `ctx.net()`, ... calls. World traps run inside
-//!   `ServerState::guest_world`, so entities are read from, and linked
-//!   into, guest memory at the moment of the trap, as C read
-//!   `sv.gentities`.
-//! - Adapter-only traps go to [`legacy::LegacySet`], reached through
-//!   `ServerCtx::legacy`: botlib (every `BOTLIB_*` number but the three
-//!   host-answered ones), `EXEC_NOW`/`EXEC_INSERT` console text, file
-//!   writes (`g_log`), bot seat allocation, debug polygons, and the
-//!   two re-entrant traps (`G_DROP_CLIENT` and an overflowing post run
-//!   `GAME_CLIENT_DISCONNECT` nested; `BOTLIB_USER_COMMAND` runs
-//!   `GAME_CLIENT_THINK` nested). Re-entry stays inside the adapter: it
-//!   enters a second activation below the suspended trap, exactly as
-//!   `runtime::server_host::QvmGame` does today. No capability call
-//!   re-enters a module.
-//! - Pure traps (`TRAP_*` math and memory, `G_SNAPVECTOR`,
-//!   `G_LOCATE_GAME_DATA`'s layout, the entity-token parse point) are
-//!   answered here.
+//! Re-entry stays inside the adapter: `G_DROP_CLIENT`, a post that
+//! overflowed a seat, `BOTLIB_USER_COMMAND` and a captured bot client
+//! command run their nested `vmMain` (`GAME_CLIENT_DISCONNECT`,
+//! `GAME_CLIENT_THINK`, `GAME_CLIENT_COMMAND`) as a second activation
+//! below the suspended trap, as C's `VM_Call` recursion did
+//! ([`protocol`] module docs). No capability call re-enters a
+//! module; console text the guest queues (`G_SEND_CONSOLE_COMMAND`,
+//! every exec position) waits in the host until the entry returns.
 //!
-//! After every outermost entry point the adapter applies the host's
-//! pending guest writes first and mirrors the located entity and
-//! player arrays into the host's store last (`World::set_entity`,
-//! `World::set_player`), which is what snapshots read between calls.
+//! The entity store: before every outermost entry the adapter copies
+//! the host's store into the guest when a host write made it dirty
+//! (pings, baselines, `s.number`, `SVF_BOT` clears between calls);
+//! after it, it mirrors the located entity and player arrays into the
+//! store, which snapshots and the host read between calls. A load or
+//! restart re-images the guest and forgets the store first, so a
+//! stale store is never written into a fresh image.
 //!
-//! Scaffold (S2): shapes only. The trap decoding moves here from
-//! `runtime::server_host::traps` (Dispatch), the activation stack from
-//! `server_host::qvm_game`; both are deleted with the legacy
-//! `ServerHost` leg in the fill. Not registered in the product yet.
+//! The harness observer (`harness` feature) samples the guest after
+//! each `FrameStep::Tick` the host runs inside `SV_Frame`, before the
+//! store mirrors it ([`observe`]).
 
+pub mod dispatch;
 pub mod legacy;
+pub mod module;
+#[cfg(feature = "harness")]
+pub mod observe;
+pub mod protocol;
 
 use alloc::boxed::Box;
-use alloc::vec::Vec;
+use alloc::string::String;
 
 use contracts::{
     Admission, ConnectInfo, FrameStep, GameFault, InitInfo, Seat, ServerCtx, ServerGame,
 };
+use engine::server::LocatedData;
 
-use crate::server_host::{LocatedData, QvmGame};
+pub use dispatch::{Dispatch, PendingTrap, TrapOwner, classify};
+pub use module::{DENIAL_LIMIT, QvmGame};
+pub use protocol::{GameAnswer, GameCall, GameModule, TrapSink, TrapStep};
 
 /// Where the adapter reads its module (`VM_Create("qagame")`).
 pub const MODULE_PATH: &[u8] = b"vm/qagame.qvm";
@@ -54,83 +56,202 @@ pub const MODULE_PATH: &[u8] = b"vm/qagame.qvm";
 /// The composition constructor: `Composition { server: qagame::new }`.
 /// Non-capturing; the image is read through `vfs` at `init`.
 pub fn new() -> Box<dyn ServerGame> {
-    Box::new(Qagame::default())
+    Box::new(Qagame::new(Box::new(QvmGame::empty())))
 }
 
-/// The adapter's state: the loaded module and what the guest told the
-/// host through traps that stay adapter-side.
-#[derive(Default)]
-#[allow(dead_code)] // S2 fill: every field is read by trap dispatch
+/// The adapter's state: the module and what the guest told the host
+/// through traps that stay adapter-side.
 pub struct Qagame {
-    /// The QVM, loaded at the first `init` and re-imaged in place on a
-    /// restart (`VM_Restart`). S2 fill moves `QvmGame` into this module.
-    module: Option<QvmGame>,
-    /// `G_LOCATE_GAME_DATA`'s layout, for the guest world view and the
-    /// store mirror.
+    module: Box<dyn GameModule>,
+    /// `G_LOCATE_GAME_DATA`'s layout, for the guest scopes and the
+    /// store mirror; forgotten at every init.
     located: Option<LocatedData>,
-    /// Read handles `G_FS_FOPEN_FILE` opened, served from the bytes
-    /// `Vfs::read` returned; index + 1 is the guest's handle.
-    files: Vec<Option<OpenFile>>,
-    /// `G_GET_ENTITY_TOKEN`'s parse point into `World::map_entities`,
-    /// reset at each spawn (`sv.entityParsePoint`).
+    /// `sv.entityParsePoint` into `World::map_entities`, reset at
+    /// every init (spawn and in-place restart).
     entity_parse: usize,
 }
 
-/// One read handle: the file's bytes and the read position.
-#[allow(dead_code)] // S2 fill: G_FS_READ / G_FS_SEEK
-struct OpenFile {
-    bytes: Vec<u8>,
-    at: usize,
+impl Qagame {
+    /// The adapter over any module: the QVM in the product
+    /// ([`new`]), a scripted module in tests and drivers.
+    pub fn new(module: Box<dyn GameModule>) -> Self {
+        Qagame {
+            module,
+            located: None,
+            entity_parse: 0,
+        }
+    }
+
+    pub fn module(&self) -> &dyn GameModule {
+        &*self.module
+    }
+
+    pub fn module_mut(&mut self) -> &mut dyn GameModule {
+        &mut *self.module
+    }
+
+    pub fn located(&self) -> Option<LocatedData> {
+        self.located
+    }
+
+    /// One outermost `vmMain`: copy-in, the call with its traps
+    /// dispatched, the observer after a frame tick, copy-out.
+    fn call(&mut self, ctx: &mut ServerCtx<'_>, call: GameCall) -> Result<GameAnswer, GameFault> {
+        let state = legacy::reach(ctx)?;
+        // No module image (the load failed, or nothing loaded yet):
+        // `SV_ShutdownGameProgs` returns early on no `gvm`; any other
+        // entry has nothing to run.
+        if self.module.guest_mut().is_none() {
+            return match call {
+                GameCall::Shutdown { .. } => Ok(GameAnswer::Done),
+                _ => Err(GameFault::Drop(String::from("game module is not loaded"))),
+            };
+        }
+        if let Some(guest) = self.module.guest_mut() {
+            state.store.copy_into(guest.data_mut());
+            state
+                .core
+                .engine
+                .transcript_before_call(call.export(), 1, guest.data());
+        }
+        // The transcript ret is recorded inside the call, at the
+        // raw vmMain return (TrapSink::top_exit), as C's VM_Call
+        // records it; a fault records no ret.
+        let result = {
+            let mut dispatch = Dispatch::new(state, &mut self.located, &mut self.entity_parse);
+            self.module.call(&mut dispatch, call)
+        };
+        if let Some(guest) = self.module.guest_mut() {
+            #[cfg(feature = "harness")]
+            if result.is_ok()
+                && state.core.frame_ticks
+                && let GameCall::RunFrame { time } = call
+            {
+                observe::tick(state, guest, self.located, time);
+            }
+            state.store.mirror_from(guest.data(), self.located);
+        }
+        result.map_err(GameFault::from)
+    }
+
+    /// Loads (`VM_Create`) or re-images (`VM_Restart`) the module and
+    /// forgets everything the old image told the host.
+    fn image(&mut self, ctx: &mut ServerCtx<'_>, restart: bool) -> Result<(), GameFault> {
+        if restart {
+            self.module.restart().map_err(GameFault::from)?;
+        } else {
+            // `VM_Create` failure is ERR_FATAL with this text
+            // (sv_game.c:953), whatever the defect was.
+            let image = ctx
+                .vfs()
+                .read(MODULE_PATH)
+                .ok_or_else(|| GameFault::Fatal(String::from("VM_Create on game failed")))?;
+            self.module.load(&image).map_err(GameFault::from)?;
+        }
+        let state = legacy::reach(ctx)?;
+        state.store.clear();
+        let code_length = self.module.code_length();
+        if let Some(guest) = self.module.guest_mut() {
+            let data = guest.data();
+            state
+                .core
+                .engine
+                .transcript_load(data, restart, code_length, data.len() as i32);
+        }
+        self.located = None;
+        self.entity_parse = 0;
+        Ok(())
+    }
+
+    fn done(&mut self, ctx: &mut ServerCtx<'_>, call: GameCall) -> Result<(), GameFault> {
+        self.call(ctx, call).map(|_| ())
+    }
 }
 
 impl ServerGame for Qagame {
-    fn init(&mut self, _ctx: &mut ServerCtx<'_>, _info: InitInfo) -> Result<(), GameFault> {
-        todo!(
-            "S2 fill: load MODULE_PATH through vfs (restart: re-image in place), then vmMain(GAME_INIT)"
+    fn init(&mut self, ctx: &mut ServerCtx<'_>, info: InitInfo) -> Result<(), GameFault> {
+        self.image(ctx, info.restart)?;
+        self.done(
+            ctx,
+            GameCall::Init {
+                level_time: info.level_time,
+                random_seed: info.random_seed,
+                restart: info.restart,
+            },
         )
     }
 
-    fn frame(&mut self, _ctx: &mut ServerCtx<'_>, _step: FrameStep) -> Result<(), GameFault> {
-        todo!("S2 fill: Tick -> vmMain(GAME_RUN_FRAME), Begin -> vmMain(BOTAI_START_FRAME)")
+    fn frame(&mut self, ctx: &mut ServerCtx<'_>, step: FrameStep) -> Result<(), GameFault> {
+        let call = match step {
+            FrameStep::Begin { time } => GameCall::BotAiStartFrame { time },
+            FrameStep::Tick { time } => GameCall::RunFrame { time },
+        };
+        self.done(ctx, call)
     }
 
     fn client_connect(
         &mut self,
-        _ctx: &mut ServerCtx<'_>,
-        _seat: Seat,
-        _info: ConnectInfo,
+        ctx: &mut ServerCtx<'_>,
+        seat: Seat,
+        info: ConnectInfo,
     ) -> Result<Admission, GameFault> {
-        todo!("S2 fill: vmMain(GAME_CLIENT_CONNECT); a nonzero answer is the denial text pointer")
+        let call = GameCall::ClientConnect {
+            seat: seat.index(),
+            first_time: info.first_time,
+            is_bot: info.is_bot,
+        };
+        Ok(match self.call(ctx, call)? {
+            GameAnswer::Refused(reason) => Admission::Refuse(reason),
+            GameAnswer::Done | GameAnswer::Claimed(_) => Admission::Admit,
+        })
     }
 
-    fn client_begin(&mut self, _ctx: &mut ServerCtx<'_>, _seat: Seat) -> Result<(), GameFault> {
-        todo!("S2 fill: vmMain(GAME_CLIENT_BEGIN)")
+    fn client_begin(&mut self, ctx: &mut ServerCtx<'_>, seat: Seat) -> Result<(), GameFault> {
+        self.done(ctx, GameCall::ClientBegin { seat: seat.index() })
     }
 
-    fn client_command(&mut self, _ctx: &mut ServerCtx<'_>, _seat: Seat) -> Result<(), GameFault> {
-        todo!(
-            "S2 fill: argv[0] == userinfo -> GAME_CLIENT_USERINFO_CHANGED, else GAME_CLIENT_COMMAND"
-        )
+    /// The contract's userinfo rule: argv `userinfo ...` is
+    /// `GAME_CLIENT_USERINFO_CHANGED`, every other command
+    /// `GAME_CLIENT_COMMAND`.
+    fn client_command(&mut self, ctx: &mut ServerCtx<'_>, seat: Seat) -> Result<(), GameFault> {
+        let seat = seat.index();
+        let call = if ctx.commands().argv(0) == b"userinfo" {
+            GameCall::ClientUserinfoChanged { seat }
+        } else {
+            GameCall::ClientCommand { seat }
+        };
+        self.done(ctx, call)
     }
 
-    fn client_think(&mut self, _ctx: &mut ServerCtx<'_>, _seat: Seat) -> Result<(), GameFault> {
-        todo!("S2 fill: vmMain(GAME_CLIENT_THINK)")
+    fn client_think(&mut self, ctx: &mut ServerCtx<'_>, seat: Seat) -> Result<(), GameFault> {
+        self.done(ctx, GameCall::ClientThink { seat: seat.index() })
     }
 
-    fn client_disconnect(
-        &mut self,
-        _ctx: &mut ServerCtx<'_>,
-        _seat: Seat,
-    ) -> Result<(), GameFault> {
-        todo!("S2 fill: vmMain(GAME_CLIENT_DISCONNECT)")
+    fn client_disconnect(&mut self, ctx: &mut ServerCtx<'_>, seat: Seat) -> Result<(), GameFault> {
+        self.done(ctx, GameCall::ClientDisconnect { seat: seat.index() })
     }
 
-    fn console_command(&mut self, _ctx: &mut ServerCtx<'_>) -> Result<bool, GameFault> {
-        todo!("S2 fill: vmMain(GAME_CONSOLE_COMMAND); the answer is the claim")
+    fn console_command(&mut self, ctx: &mut ServerCtx<'_>) -> Result<bool, GameFault> {
+        Ok(matches!(
+            self.call(ctx, GameCall::ConsoleCommand)?,
+            GameAnswer::Claimed(true)
+        ))
     }
 
-    fn shutdown(&mut self, _ctx: &mut ServerCtx<'_>, _restart: bool) -> Result<(), GameFault> {
-        todo!("S2 fill: vmMain(GAME_SHUTDOWN); a final shutdown frees the module (VM_Free)")
+    /// A final shutdown frees the module (`VM_Free`) after the call
+    /// returns; a fault inside it leaves the module loaded, as C's
+    /// longjmp skipped the free.
+    fn shutdown(&mut self, ctx: &mut ServerCtx<'_>, restart: bool) -> Result<(), GameFault> {
+        self.done(ctx, GameCall::Shutdown { restart })?;
+        if !restart {
+            let state = legacy::reach(ctx)?;
+            if let Some(guest) = self.module.guest_mut() {
+                state.core.engine.transcript_free(guest.data());
+            }
+            self.module.unload();
+            self.located = None;
+        }
+        Ok(())
     }
 }
 
@@ -142,11 +263,8 @@ mod tests {
     fn constructor_registers_with_the_typed_host() {
         // The non-capturing constructor is what composition takes.
         let composition = engine::Composition { server: new };
-        let host = engine::server::ServerHost::new(composition);
+        let host =
+            engine::server::ServerHost::new(composition, Box::new(engine::server::NoServices));
         assert!(!host.game_loaded());
     }
-
-    #[test]
-    #[ignore = "S2 fill: needs the trap decoding and a qagame.qvm image"]
-    fn runs_qagame_init_through_the_typed_host() {}
 }

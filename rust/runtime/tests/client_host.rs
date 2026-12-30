@@ -10,7 +10,7 @@ use runtime::client_host::{
     CgameCall, CgameEvent, CgameGuest, CgameTrapSink, CgameTrapStep, EXPECTED_FLIP_CROSSINGS,
     FrameArgs, InputService, RetainedServices,
 };
-use runtime::server_host::{GuestAccess, GuestBytes, Trap};
+use runtime::guest::{GuestAccess, GuestBytes, Trap};
 use runtime::transport::{
     AdapterError, Capabilities, Destination, EndpointFacts, EndpointId, InMemoryTransport, Inbound,
     Locality, ResolveError, SendOutcome, Transport,

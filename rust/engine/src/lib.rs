@@ -15,7 +15,15 @@
 
 extern crate alloc;
 
+pub mod buffer;
+pub mod commands;
+pub mod completion;
 mod composition;
+pub mod console;
+pub mod cvars;
+pub mod number;
+pub mod output;
 pub mod server;
+pub mod tokens;
 
 pub use composition::Composition;

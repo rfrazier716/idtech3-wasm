@@ -65,7 +65,7 @@ class PacketExternalShimTest(unittest.TestCase):
 
     def test_raw_composition_supplies_pak_identity(self):
         for rel in ("rust/host-web/src/composition.rs",
-                    "rust/runtime/src/server_host/mod.rs"):
+                    "rust/engine/src/server/host.rs"):
             text = (ROOT / rel).read_text()
             self.assertTrue(raw_facts_ok(text), rel)
 

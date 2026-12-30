@@ -243,8 +243,11 @@ pub struct TraceRequest {
     pub end: Vec3,
     pub mins: Vec3,
     pub maxs: Vec3,
-    /// Skipped, with entities it owns and its owner.
-    pub pass_entity: Option<EntityNum>,
+    /// Skipped, with entities it owns and its owner: the stock
+    /// entity number word, `EntityNum::NONE` for none. Kept as the
+    /// word because the stock skip rule reads the pass entity's
+    /// owner for any number it is given.
+    pub pass_entity: i32,
     /// `CONTENTS_*` bits that stop the sweep.
     pub content_mask: i32,
     /// Sweep a capsule instead of a box (`G_TRACECAPSULE`).
@@ -261,8 +264,9 @@ pub struct TraceResult {
     pub plane: Plane,
     pub surface_flags: i32,
     pub contents: i32,
-    /// The stock world or none number when no entity was hit.
-    pub entity_num: EntityNum,
+    /// The hit entity's `s.number` word, or the stock world or
+    /// none number when no entity was hit.
+    pub entity_num: i32,
 }
 
 /// The plane a trace stopped on (stock `cplane_t`).
@@ -278,7 +282,9 @@ pub struct Plane {
 /// The world: the host-owned entity store, linking, area queries and
 /// traces. Entity and player records are copied in, never borrowed
 /// across a call. Out-of-range numbers are a caller error the host
-/// reports as [`GameFault::Drop`], as stock `SV_GentityNum` checks do.
+/// reports as [`GameFault::Drop`], as stock `SV_GentityNum` checks do;
+/// a probe the collision map cannot answer (bad inline model, no map)
+/// is the same `Drop` stock `CM_*` raises.
 pub trait World {
     /// Entities in use, as numbers `0..count` (snapshot scans stop
     /// here). Caller: `G_LOCATE_GAME_DATA`'s entity count (adapter);
@@ -308,26 +314,34 @@ pub trait World {
     fn set_brush_model(&mut self, num: EntityNum, name: &[u8]) -> Result<(), GameFault>;
 
     /// Linked entities whose absolute bounds touch the box, in the
-    /// host's sector order (area query). Caller: `G_ENTITIES_IN_BOX`
-    /// (adapter).
-    fn entities_in_box(&mut self, mins: Vec3, maxs: Vec3) -> Vec<EntityNum>;
+    /// host's sector order, at most `limit` (area query; finding more
+    /// prints the stock `SV_AreaEntities: MAXCOUNT`). Caller:
+    /// `G_ENTITIES_IN_BOX` (adapter).
+    fn entities_in_box(&mut self, mins: Vec3, maxs: Vec3, limit: usize) -> Vec<EntityNum>;
 
     /// Caller: `G_TRACE`, `G_TRACECAPSULE` (adapter); proof.
-    fn trace(&mut self, request: &TraceRequest) -> TraceResult;
+    fn trace(&mut self, request: &TraceRequest) -> Result<TraceResult, GameFault>;
 
     /// `CONTENTS_*` at a point, world and linked entities, skipping
-    /// `pass_entity`. Caller: `G_POINT_CONTENTS` (adapter); proof.
-    fn point_contents(&mut self, point: Vec3, pass_entity: Option<EntityNum>) -> i32;
+    /// `pass_entity` (the stock number word, as [`TraceRequest`]).
+    /// Caller: `G_POINT_CONTENTS` (adapter); proof.
+    fn point_contents(&mut self, point: Vec3, pass_entity: i32) -> Result<i32, GameFault>;
 
     /// Whether the box touches entity `num`'s shape (box, capsule or
     /// brush model). Caller: `G_ENTITY_CONTACT`,
     /// `G_ENTITY_CONTACTCAPSULE` (adapter).
-    fn entity_contact(&mut self, mins: Vec3, maxs: Vec3, num: EntityNum, capsule: bool) -> bool;
+    fn entity_contact(
+        &mut self,
+        mins: Vec3,
+        maxs: Vec3,
+        num: EntityNum,
+        capsule: bool,
+    ) -> Result<bool, GameFault>;
 
     /// Potential visibility between two points, through area portals
     /// unless `ignore_portals`. Caller: `G_IN_PVS`,
     /// `G_IN_PVS_IGNORE_PORTALS` (adapter).
-    fn in_pvs(&mut self, a: Vec3, b: Vec3, ignore_portals: bool) -> bool;
+    fn in_pvs(&mut self, a: Vec3, b: Vec3, ignore_portals: bool) -> Result<bool, GameFault>;
 
     /// Opens or closes the area portal entity `num` stands in. Caller:
     /// `G_ADJUST_AREA_PORTAL_STATE` (adapter: doors).
@@ -397,17 +411,26 @@ pub struct CvarRead<'a> {
 
 /// Console variables.
 pub trait Cvars {
-    /// Registers (or finds) a cvar, merging flags. Caller:
-    /// `G_CVAR_REGISTER` (adapter).
-    fn register(&mut self, name: &[u8], default: &[u8], flags: CvarFlags) -> CvarHandle;
+    /// Registers (or finds) a cvar, merging flags. A protected cvar
+    /// refuses with the stock `Drop`. Caller: `G_CVAR_REGISTER`
+    /// (adapter).
+    fn register(
+        &mut self,
+        name: &[u8],
+        default: &[u8],
+        flags: CvarFlags,
+    ) -> Result<CvarHandle, GameFault>;
 
+    /// The cvar's current value; `None` for a handle a
+    /// `cvar_restart` cleared, `Drop` for one never registered.
     /// Caller: `G_CVAR_UPDATE` and `G_CVAR_REGISTER`'s initial copy
     /// (adapter).
-    fn read(&self, handle: CvarHandle) -> CvarRead<'_>;
+    fn read(&self, handle: CvarHandle) -> Result<Option<CvarRead<'_>>, GameFault>;
 
-    /// Sets a cvar as the game may (no cheat or read-only override).
-    /// Caller: `G_CVAR_SET` (adapter).
-    fn set(&mut self, name: &[u8], value: &[u8]);
+    /// Sets a cvar as the game may (no cheat or read-only override);
+    /// `None` resets it to its default. A protected cvar refuses with
+    /// the stock `Drop`. Caller: `G_CVAR_SET` (adapter).
+    fn set(&mut self, name: &[u8], value: Option<&[u8]>) -> Result<(), GameFault>;
 
     /// Caller: `G_CVAR_VARIABLE_INTEGER_VALUE` (adapter); proof.
     fn integer(&self, name: &[u8]) -> i32;

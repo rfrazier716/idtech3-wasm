@@ -13,9 +13,11 @@ use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::os::raw::{c_char, c_int, c_uchar, c_void};
 
-use runtime::server_host::{
-    Address, BotTrapAnswer, BotWorld, Engine, FileHandle, FsSeek, FsWriteMode, GameAnswer,
-    GameCall, GuestAccess, HarnessTick, PakChecksums, QvmGame, ServerHost, Trap, TrapFacts,
+use contracts::{FrameStep, InitInfo};
+use runtime::engine::Composition;
+use runtime::engine::server::{
+    Address, BotTrapAnswer, BotWorld, Engine, FileHandle, FsSeek, FsWriteMode, HarnessTick,
+    PakChecksums, ServerHost, Trap, TrapFacts,
 };
 use server::SeatState;
 
@@ -88,7 +90,7 @@ fn world_mut<'a>(token: *mut c_void) -> &'a mut dyn BotWorld {
     unsafe { &mut *ptr }
 }
 
-fn read_trace(out: *mut BotTrace, trace: runtime::server_host::BspTrace) {
+fn read_trace(out: *mut BotTrace, trace: runtime::engine::server::BspTrace) {
     unsafe {
         *out = BotTrace {
             all_solid: trace.all_solid as c_int,
@@ -246,6 +248,9 @@ impl BotEngine {
 }
 
 impl Engine for BotEngine {
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
     fn milliseconds(&mut self) -> i32 {
         self.now
     }
@@ -334,12 +339,7 @@ impl Engine for BotEngine {
             settle(unsafe { idt3_c_bot_load_map(token, name.as_ptr()) })
         })
     }
-    fn harness_game_trap(
-        &mut self,
-        _trap: &Trap,
-        _ret: i32,
-        _guest: &dyn GuestAccess,
-    ) -> Option<i32> {
+    fn harness_game_trap(&mut self, _trap: &Trap, _ret: i32, _guest: &mut [u8]) -> Option<i32> {
         None
     }
     fn bot_spoil_goal(&mut self, handle: i32) {
@@ -396,7 +396,7 @@ fn read_pk3(pack: &std::path::Path, name: &[u8]) -> Option<Vec<u8>> {
 /// Executes console text the game sent through
 /// G_SEND_CONSOLE_COMMAND (addbot requests and kin), as
 /// Cbuf_ExecuteText would after the call.
-fn drain_console(host: &mut ServerHost<BotEngine, QvmGame>) {
+fn drain_console(host: &mut ServerHost) {
     for line in host.take_trap_console() {
         let text = String::from_utf8_lossy(&line).trim().to_string();
         if text.is_empty() {
@@ -413,17 +413,20 @@ fn drain_console(host: &mut ServerHost<BotEngine, QvmGame>) {
     }
 }
 
-fn bot_origin(host: &ServerHost<BotEngine, QvmGame>, seat: usize) -> Option<[f32; 3]> {
+fn bot_origin(host: &ServerHost, seat: usize) -> Option<[f32; 3]> {
     // Player state origin is words 5..8 (ps->origin, byte
-    // 20); read it through the located guest layout.
-    let located = host.located()?;
-    let base = located.players.base + seat * located.players.stride;
-    let guest = host.game().guest_data();
-    let word = |at: usize| -> Option<f32> {
-        let bytes: [u8; 4] = guest.get(base + at..base + at + 4)?.try_into().ok()?;
-        Some(f32::from_le_bytes(bytes))
-    };
-    Some([word(20)?, word(24)?, word(28)?])
+    // 20); read it from the host's entity store mirror.
+    host.located()?;
+    let word = |at: usize| f32::from_bits(host.state().store.player_word(seat, at) as u32);
+    Some([word(20), word(24), word(28)])
+}
+
+/// The concrete services behind the host's `dyn Engine`.
+fn engine_mut(host: &mut ServerHost) -> &mut BotEngine {
+    host.engine_mut()
+        .as_any_mut()
+        .downcast_mut::<BotEngine>()
+        .expect("the dry run composes BotEngine")
 }
 
 fn main() {
@@ -461,8 +464,16 @@ fn main() {
         .load(&bsp, &mut collision::Scratch::default())
         .expect("aggressor BSP loads");
     let entity_text = space.entity_bytes().expect("entity text").to_vec();
-    let game = QvmGame::load(&qvm).expect("qagame.qvm loads");
-    let mut host = ServerHost::new(BotEngine::default(), game);
+    // The adapter loads vm/qagame.qvm through the engine FS
+    // at init; seed it with the image from the harness pack.
+    let mut engine = BotEngine::default();
+    engine.files.insert(b"vm/qagame.qvm".to_vec(), qvm);
+    let mut host = ServerHost::new(
+        Composition {
+            server: runtime::qagame::new,
+        },
+        Box::new(engine),
+    );
     host.server_mut().resize(8, 1024);
     host.server_mut().resize_snapshot_entities(8, true);
     host.server_mut().clear_world(&space).expect("clear world");
@@ -530,7 +541,7 @@ fn main() {
         console.out = out;
     }
 
-    host.call_game(GameCall::Init {
+    host.spawn_game(InitInfo {
         level_time: 0,
         random_seed: 1337,
         restart: false,
@@ -540,18 +551,18 @@ fn main() {
     eprintln!(
         "init done: {} traps, {} botlib traps",
         host.traps().len(),
-        host.engine().bot_traps
+        engine_mut(&mut host).bot_traps
     );
 
     // Botlib's AAS-initialized flag settles on the first
     // start frames; addbot refuses before that.
     for tick in 1..=20 {
-        host.engine_mut().now = tick * 50;
-        host.call_game(GameCall::BotAiStartFrame {
+        engine_mut(&mut host).now = tick * 50;
+        host.frame_step(FrameStep::Begin {
             time: (tick - 1) * 50,
         })
         .expect("BOTAI_START_FRAME");
-        host.call_game(GameCall::RunFrame { time: tick * 50 })
+        host.frame_step(FrameStep::Tick { time: tick * 50 })
             .expect("GAME_RUN_FRAME");
         drain_console(&mut host);
     }
@@ -567,12 +578,12 @@ fn main() {
     let mut first_origin = None;
     let mut max_travel = 0.0f32;
     for tick in 21..=1220 {
-        host.engine_mut().now = tick * 50;
-        host.call_game(GameCall::BotAiStartFrame {
+        engine_mut(&mut host).now = tick * 50;
+        host.frame_step(FrameStep::Begin {
             time: (tick - 1) * 50,
         })
         .expect("BOTAI_START_FRAME");
-        host.call_game(GameCall::RunFrame { time: tick * 50 })
+        host.frame_step(FrameStep::Tick { time: tick * 50 })
             .expect("GAME_RUN_FRAME");
         drain_console(&mut host);
         if bot_seat.is_none() {
@@ -599,14 +610,18 @@ fn main() {
     }
 
     let bot_seat = bot_seat.expect("a bot seat became active");
+    let (bot_traps, usercmds) = {
+        let engine = engine_mut(&mut host);
+        (engine.bot_traps, engine.usercmds)
+    };
     let state = host.server().seats()[bot_seat].state;
     println!(
         "bot dry run: 1200 frames, seat {bot_seat} state {state:?}, \
          {} traps, {} botlib traps, {} usercmds, max travel {max_travel:.1} units, \
          first origin {:?}, last origin {:?}",
         host.traps().len(),
-        host.engine().bot_traps,
-        host.engine().usercmds,
+        bot_traps,
+        usercmds,
         first_origin,
         bot_origin(&host, bot_seat),
     );
@@ -615,8 +630,7 @@ fn main() {
         SeatState::Active,
         "bot still active after 1200 frames"
     );
-    assert!(host.engine().bot_traps > 1000, "botlib traps flowed");
-    assert!(host.engine().usercmds > 100, "bot usercmds flowed");
+    assert!(bot_traps > 1000, "botlib traps flowed");
+    assert!(usercmds > 100, "bot usercmds flowed");
     assert!(max_travel > 100.0, "bot moved: max travel {max_travel}");
-    let _ = GameAnswer::Done;
 }

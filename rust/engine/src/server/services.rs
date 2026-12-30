@@ -11,8 +11,64 @@
 //! cannot-raise justification copied into `seams.toml`.
 
 use alloc::vec::Vec;
+use core::any::Any;
 
-use super::game::{GuestAccess, Trap};
+/// One trap a QVM module dispatched into the host: its number
+/// (`gameImport_t`, g_public.h:105) and argument words
+/// `args[1..]` of the C switch, in order. Pointer arguments are
+/// guest offsets, masked on use as `VMA` masks them; float
+/// arguments are bit patterns (`VMF`). Core names it because the
+/// botlib service ([`Engine::bot_trap`]) and the transcript
+/// observers take it whole; only the qagame adapter builds one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Trap {
+    pub number: i32,
+    pub args: [i32; TRAP_ARG_WORDS],
+}
+
+/// Arguments a trap carries past its number: the VM hands every
+/// trap at least 10 words (`TRAP_HASH_ARGS`, sv_harness.c:31) and
+/// the widest case reads `args[13]`
+/// (`BOTLIB_AAS_PREDICT_CLIENT_MOVEMENT`, sv_game.c:538);
+/// `abi::TRAP_ARGS` is 16 including the number.
+pub const TRAP_ARG_WORDS: usize = 15;
+
+impl Trap {
+    pub fn new(number: i32, args: &[i32]) -> Self {
+        let mut words = [0; TRAP_ARG_WORDS];
+        let n = args.len().min(TRAP_ARG_WORDS);
+        words[..n].copy_from_slice(&args[..n]);
+        Trap {
+            number,
+            args: words,
+        }
+    }
+
+    /// Argument `n` as the C switch names it: `arg(1)` is
+    /// `args[1]`. Past the carried words reads zero, as the
+    /// VM's argument block does for a short call.
+    pub fn arg(&self, n: usize) -> i32 {
+        if n == 0 {
+            self.number
+        } else {
+            self.args.get(n - 1).copied().unwrap_or(0)
+        }
+    }
+
+    /// Argument `n` as a float (`VMF(n)`).
+    pub fn float_arg(&self, n: usize) -> f32 {
+        f32::from_bits(self.arg(n) as u32)
+    }
+}
+
+/// One `vmMain` entry as the transcript observer records it: the
+/// `gameExport_t` id and its argument words (`arity` of them used).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VmExport {
+    pub id: i32,
+    pub args: [i32; 3],
+    pub arity: usize,
+}
 
 /// The kinds of address the host holds. `NA_BAD` is deliberately not
 /// representable: it is the kind whose send path can raise.
@@ -75,7 +131,12 @@ pub struct PakChecksums {
 }
 
 /// Services that cannot raise, under each method's precondition.
-pub trait Engine {
+pub trait Engine: Any {
+    /// The concrete services, for the app that composed them
+    /// (host-web reads its own clock, channels and packs between
+    /// entries). Implementations answer `self`.
+    fn as_any_mut(&mut self) -> &mut dyn Any;
+
     /// `Sys_Milliseconds`. Cannot raise: reads the virtual clock or
     /// `gettimeofday` only; no error path.
     fn milliseconds(&mut self) -> i32;
@@ -269,7 +330,7 @@ pub trait Engine {
     /// hashing, and the hash does not cover the goal, so the
     /// observable order is the same. Off (no ledger) this is
     /// a no-op returning `None`, as `On()` gates C's.
-    fn harness_game_trap(&mut self, trap: &Trap, ret: i32, guest: &dyn GuestAccess) -> Option<i32>;
+    fn harness_game_trap(&mut self, trap: &Trap, ret: i32, guest: &mut [u8]) -> Option<i32>;
 
     /// Performs the goal-spoil fault in the adapter
     /// (`SpoilGoal`'s botlib calls, sv_harness.c:236): the
@@ -325,16 +386,10 @@ pub trait Engine {
     /// Default no-op for fakes.
     fn transcript_load(&mut self, _guest: &[u8], _restart: bool, _code_len: i32, _stack: i32) {}
     fn transcript_free(&mut self, _guest: &[u8]) {}
-    fn transcript_before_call(
-        &mut self,
-        _call: super::game::GameCall,
-        _depth: usize,
-        _guest: &[u8],
-    ) {
-    }
+    fn transcript_before_call(&mut self, _call: VmExport, _depth: usize, _guest: &[u8]) {}
     fn transcript_after_call(
         &mut self,
-        _call: super::game::GameCall,
+        _call: VmExport,
         _value: i32,
         _depth: usize,
         _guest: &[u8],
@@ -563,4 +618,72 @@ pub struct HarnessEntity {
     pub sv_flags: i32,
     pub contents: i32,
     pub owner: i32,
+}
+
+/// Services for a host with no platform behind it (contract tests,
+/// tools): no clock, no network, no files, no botlib.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoServices;
+
+impl Engine for NoServices {
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+    fn milliseconds(&mut self) -> i32 {
+        0
+    }
+    fn send_packet(&mut self, _to: &Address, _packet: &[u8]) {}
+    fn netchan_transmit(&mut self, _seat: usize, _message: &[u8]) {}
+    fn netchan_transmit_next_fragment(&mut self, _seat: usize) -> (bool, usize) {
+        (false, 0)
+    }
+    fn netchan_process(&mut self, _seat: usize, _packet: &[u8], _message: &mut Vec<u8>) -> bool {
+        false
+    }
+    fn fs_open_read(&mut self, _name: &[u8]) -> Option<(FileHandle, usize)> {
+        None
+    }
+    fn fs_read(&mut self, _file: FileHandle, _buffer: &mut [u8]) -> i32 {
+        0
+    }
+    fn fs_write(&mut self, _file: FileHandle, _bytes: &[u8]) -> usize {
+        0
+    }
+    fn fs_open_write(&mut self, _name: &[u8], _mode: FsWriteMode) -> Option<FileHandle> {
+        None
+    }
+    fn fs_seek(&mut self, _file: FileHandle, _offset: i32, _origin: FsSeek) -> i32 {
+        -1
+    }
+    fn fs_file_list(&mut self, _path: &[u8], _extension: &[u8]) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
+    fn fs_close(&mut self, _file: FileHandle) {}
+    fn fs_checksums(&mut self) -> PakChecksums {
+        PakChecksums::default()
+    }
+    fn bot_trap(&mut self, _world: &mut dyn BotWorld, _trap: &Trap) -> BotTrapAnswer {
+        BotTrapAnswer::default()
+    }
+    fn bot_setup(&mut self, _world: &mut dyn BotWorld) -> BotTrapAnswer {
+        BotTrapAnswer::default()
+    }
+    fn bot_shutdown(&mut self, _world: &mut dyn BotWorld) -> BotTrapAnswer {
+        BotTrapAnswer::default()
+    }
+    fn bot_load_map(&mut self, _world: &mut dyn BotWorld, _name: &[u8]) -> BotTrapAnswer {
+        BotTrapAnswer::default()
+    }
+    fn harness_game_trap(&mut self, _trap: &Trap, _ret: i32, _guest: &mut [u8]) -> Option<i32> {
+        None
+    }
+    fn bot_spoil_goal(&mut self, _handle: i32) {}
+    fn harness_usercmd(&mut self, _seat: usize, _loopback: bool, _cmd: &mut server::UserCmd) {}
+    fn harness_entity_fault(&mut self, _bots_in_play: &[usize]) -> Option<usize> {
+        None
+    }
+    fn bot_debug_polygon_create(&mut self, _color: i32, _points: &[[f32; 3]]) -> i32 {
+        0
+    }
+    fn bot_debug_polygon_delete(&mut self, _id: i32) {}
 }

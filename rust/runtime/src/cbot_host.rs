@@ -1,6 +1,6 @@
 //! The cbot host: composition root for the client-side bot instrument.
 //!
-//! Sibling to [`crate::server_host`]. It owns the [`cbot::Cbot`]
+//! Sibling to [`crate::qagame`]. It owns the [`cbot::Cbot`]
 //! instance, its seed and lifecycle, and the scratch buffers a frame
 //! view is built into. Per frame the binder hands it copied client
 //! facts (latest snapshot, configstrings, control settings) plus

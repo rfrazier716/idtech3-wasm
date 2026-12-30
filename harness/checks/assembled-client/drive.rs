@@ -13,12 +13,14 @@
 //! Modes: `run [--fault NAME] [--qagame P] [--cgame P] [--bsp P]
 //! [--demo P]...`, `stub`.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::UdpSocket;
+use std::rc::Rc;
 use std::time::Duration;
 
 use client::{ClientCore, ClientSettings, Effect, Effects, PakFacts, SessionState};
+use contracts::{FrameStep, InitInfo};
 use host_native::UdpTransport;
 use netcode::channel::{Link, Receiving, Sending, Verdict};
 use netcode::transport::{
@@ -29,12 +31,15 @@ use runtime::client_host::{
     CgameCall, CgameGuest, CgameTrapSink, CgameTrapStep, FrameArgs, HostStep, InputService,
     QvmCgame, RetainedServices,
 };
-use runtime::output::Fault;
-use runtime::server_host::{
-    Address, AddressKind, BotTrapAnswer, BotWorld, Engine, FileHandle, FsSeek, FsWriteMode, Game,
-    GameAnswer, GameCall, GuestAccess, GuestBytes, HarnessTick, PacketFacts, PakChecksums,
-    QueuedFacts, QvmGame, ResumeResult, ServerHost, Step, Trap, TrapSink, TrapStep,
+use runtime::engine::Composition;
+use runtime::engine::server::{
+    Address, AddressKind, BotTrapAnswer, BotWorld, Engine, FileHandle, FsSeek, FsWriteMode,
+    HarnessTick, PacketFacts, PakChecksums, QueuedFacts, ResumeResult, ServerHost, Step, Trap,
+    TrapFacts,
 };
+use runtime::guest::{GuestAccess, GuestBytes};
+use runtime::output::Fault;
+use runtime::qagame::{GameAnswer, GameCall, GameModule, Qagame, TrapSink, TrapStep};
 use server::lobby::Clock;
 use server::{Peer, SeatOccupant, SeatState, UserCmd};
 
@@ -577,6 +582,9 @@ impl FakeEngine {
 }
 
 impl Engine for FakeEngine {
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
     fn milliseconds(&mut self) -> i32 {
         self.now
     }
@@ -723,12 +731,7 @@ impl Engine for FakeEngine {
     fn bot_load_map(&mut self, _world: &mut dyn BotWorld, _name: &[u8]) -> BotTrapAnswer {
         BotTrapAnswer::default()
     }
-    fn harness_game_trap(
-        &mut self,
-        _trap: &Trap,
-        _ret: i32,
-        _guest: &dyn GuestAccess,
-    ) -> Option<i32> {
+    fn harness_game_trap(&mut self, _trap: &Trap, _ret: i32, _guest: &mut [u8]) -> Option<i32> {
         None
     }
     fn bot_spoil_goal(&mut self, _handle: i32) {}
@@ -747,10 +750,11 @@ impl Engine for FakeEngine {
     fn bot_debug_polygon_delete(&mut self, _id: i32) {}
 }
 
+/// Recording fake game script, shared with the scenario.
+#[derive(Default)]
 struct FakeGame {
     calls: Vec<GameCall>,
     traps_on_next_frame: Vec<Trap>,
-    guest: GuestBytes,
 }
 
 impl FakeGame {
@@ -759,16 +763,29 @@ impl FakeGame {
     }
 }
 
-impl Game for FakeGame {
+/// The fake behind the qagame adapter; the module owns the
+/// guest. Installed with `ServerHost::build_game_with`.
+struct FakeModule {
+    script: Rc<RefCell<FakeGame>>,
+    guest: GuestBytes,
+}
+
+impl GameModule for FakeModule {
     fn call(&mut self, sink: &mut dyn TrapSink, call: GameCall) -> Result<GameAnswer, Fault> {
-        self.calls.push(call);
-        if matches!(call, GameCall::RunFrame { .. }) {
-            for trap in std::mem::take(&mut self.traps_on_next_frame) {
-                let mut step = sink.dispatch(&trap, &mut self.guest)?;
-                while let TrapStep::Nested(nested) = step {
-                    let answer = self.call(sink, nested);
-                    step = sink.nested_done(nested, answer, &mut self.guest)?;
-                }
+        let traps = {
+            let mut script = self.script.borrow_mut();
+            script.calls.push(call);
+            if matches!(call, GameCall::RunFrame { .. }) {
+                std::mem::take(&mut script.traps_on_next_frame)
+            } else {
+                Vec::new()
+            }
+        };
+        for trap in traps {
+            let mut step = sink.dispatch(&trap, &mut self.guest)?;
+            while let TrapStep::Nested(nested) = step {
+                let answer = self.call(sink, nested);
+                step = sink.nested_done(nested, answer, &mut self.guest)?;
             }
         }
         Ok(match call {
@@ -779,6 +796,14 @@ impl Game for FakeGame {
     fn guest_mut(&mut self) -> Option<&mut dyn GuestAccess> {
         Some(&mut self.guest)
     }
+}
+
+/// The concrete services behind the host's `dyn Engine`.
+fn engine_mut(host: &mut ServerHost) -> &mut FakeEngine {
+    host.engine_mut()
+        .as_any_mut()
+        .downcast_mut::<FakeEngine>()
+        .expect("the scenario composes FakeEngine")
 }
 
 /// Synthetic map, same fixture shape as remote-clients: splits on
@@ -873,7 +898,8 @@ struct Scenario {
     fault: FaultKind,
     udp: bool,
     cgame_image: Option<Vec<u8>>,
-    host: ServerHost<FakeEngine, FakeGame>,
+    host: ServerHost,
+    game: Rc<RefCell<FakeGame>>,
     clients: Vec<ClientWrap>,
     pending: Vec<Delivery>,
     order: u64,
@@ -1103,16 +1129,22 @@ impl Scenario {
                 referenced: b"111 -222 333 444 ".to_vec(),
                 loaded_names: referenced_names.clone(),
                 referenced_names,
+                loaded_pure: Vec::new(),
             },
             thought: Vec::new(),
             send_errors: Vec::new(),
         };
-        let game = FakeGame {
-            calls: Vec::new(),
-            traps_on_next_frame: Vec::new(),
+        let game = Rc::new(RefCell::new(FakeGame::default()));
+        let mut host = ServerHost::new(
+            Composition {
+                server: runtime::qagame::new,
+            },
+            Box::new(engine),
+        );
+        host.build_game_with(Box::new(Qagame::new(Box::new(FakeModule {
+            script: Rc::clone(&game),
             guest: GuestBytes::new(1 << 16),
-        };
-        let mut host = ServerHost::new(engine, game);
+        }))));
         host.server_mut().resize(SEATS, 64);
         host.server_mut().resize_snapshot_entities(SEATS, false);
         host.server_mut().clocks_mut().server_time = 10_000;
@@ -1154,6 +1186,7 @@ impl Scenario {
             udp,
             cgame_image: assets.cgame.clone(),
             host,
+            game,
             clients,
             pending: Vec::new(),
             order: 0,
@@ -1298,7 +1331,7 @@ impl Scenario {
     }
 
     fn drain_server(&mut self) {
-        let outbox = std::mem::take(&mut self.host.engine_mut().outbox);
+        let outbox = std::mem::take(&mut engine_mut(&mut self.host).outbox);
         for (address, bytes) in outbox {
             if let Some(index) = self
                 .clients
@@ -1497,7 +1530,7 @@ impl Scenario {
 
     fn packet_to_server(&mut self, index: usize, packet: &[u8]) {
         let peer = self.clients[index].peer;
-        self.host.engine_mut().now = self.now;
+        engine_mut(&mut self.host).now = self.now;
         let intake = self.intake_facts();
         let display = self.clients[index].spec.display();
         let local = self.clients[index].spec.local && self.fault != FaultKind::Local;
@@ -1595,7 +1628,7 @@ impl Scenario {
     }
 
     fn server_frame(&mut self) {
-        self.host.engine_mut().now = self.now;
+        engine_mut(&mut self.host).now = self.now;
         let master_names: Vec<&[u8]> = vec![b"master.example"];
         let facts = server::FrameFacts {
             snapshot: snapshot_facts(self.now, &self.lan),
@@ -1626,7 +1659,7 @@ impl Scenario {
                 .push(format!("frame fault {fault:?}").into_bytes()),
         }
         self.now = self.host.server().clocks().server_time;
-        self.host.engine_mut().now = self.now;
+        engine_mut(&mut self.host).now = self.now;
         self.send_queued();
         self.refresh_seats();
     }
@@ -1794,8 +1827,8 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
     }
     scenario.ticks(4);
     let bot_frames = scenario
-        .host
-        .game()
+        .game
+        .borrow()
         .count(&|call| matches!(call, GameCall::BotAiStartFrame { .. }));
     let bots_active = bot_seats.len() == 2
         && bot_seats.iter().all(|&seat| {
@@ -1813,7 +1846,7 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
     // Impairment window: forward held, reliable command broadcast
     // once, usercmds thought, snapshots keep arriving.
     scenario.press_forward();
-    let thought_before = scenario.host.engine().thought.len();
+    let thought_before = engine_mut(&mut scenario.host).thought.len();
     let snaps_before: Vec<usize> = scenario
         .clients
         .iter()
@@ -1835,9 +1868,9 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
         .iter()
         .map(|c| c.snap_times.len())
         .collect();
-    let thought_window = scenario.host.engine().thought.len();
+    let thought_window = engine_mut(&mut scenario.host).thought.len();
     scenario.ticks(8);
-    let thought_after = scenario.host.engine().thought.len();
+    let thought_after = engine_mut(&mut scenario.host).thought.len();
     let snaps_after: Vec<usize> = scenario
         .clients
         .iter()
@@ -1849,7 +1882,7 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
         .zip(&snaps_before)
         .all(|(after, before)| after > before);
     let alpha_seat = scenario.clients[1].seat;
-    let alpha_thought = scenario.host.engine().thought[..thought_window]
+    let alpha_thought = engine_mut(&mut scenario.host).thought[..thought_window]
         .iter()
         .skip(thought_before)
         .filter(|(seat, cmd)| Some(*seat) == alpha_seat && cmd.forward > 0)
@@ -2152,7 +2185,7 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
     );
 
     let snapshots: usize = scenario.clients.iter().map(|c| c.snap_times.len()).sum();
-    let usercmds = scenario.host.engine().thought.len();
+    let usercmds = engine_mut(&mut scenario.host).thought.len();
     let ledger = vec![format!(
         "ledger family={label} clients=5 seats={} bots={} datagrams={} delivered={} dropped={} duplicated={} reordered={} delayed={} frames={} snapshots={snapshots} usercmds={usercmds} demo_bytes={} demo_hash={:016x} recorded_hash={:016x}",
         seats.len(),
@@ -2206,47 +2239,54 @@ fn real_qagame_leg(assets: &Assets) -> Option<(bool, String)> {
             referenced: b"111 -222 333 444 ".to_vec(),
             loaded_names: b"baseoa/ok".to_vec(),
             referenced_names: b"baseoa/ok".to_vec(),
+            loaded_pure: Vec::new(),
         },
         thought: Vec::new(),
         send_errors: Vec::new(),
     };
-    let mut game = match QvmGame::load(image) {
-        Ok(game) => game,
-        Err(fault) => return Some((false, format!("ledger real_qagame=load-failed {fault:?}"))),
-    };
-    let _ = &mut game;
-    let mut host = ServerHost::new(engine, game);
+    // The adapter loads vm/qagame.qvm through the engine FS
+    // at init; seed it with the pack image.
+    let mut engine = engine;
+    engine
+        .files
+        .insert(b"vm/qagame.qvm".to_vec(), image.clone());
+    let mut host = ServerHost::new(
+        Composition {
+            server: runtime::qagame::new,
+        },
+        Box::new(engine),
+    );
     host.server_mut().resize(SEATS, 1024);
     host.server_mut().resize_snapshot_entities(SEATS, true);
     let _ = host.server_mut().clear_world(&space);
     host.set_space(space);
     host.set_entity_parse(entity_text);
-    host.set_trap_facts(runtime::server_host::TrapFacts {
+    host.set_trap_facts(TrapFacts {
         max_clients: SEATS as i32,
         live: true,
         loading: true,
         dedicated: true,
         trig: |angle| (angle.sin(), angle.cos()),
-        ..runtime::server_host::TrapFacts::default()
+        ..TrapFacts::default()
     });
     let mut ok = true;
     let mut detail = String::new();
-    match host.call_game(GameCall::Init {
+    match host.spawn_game(InitInfo {
         level_time: 5_000,
         random_seed: 42,
         restart: false,
     }) {
-        Ok(_answer) => {}
+        Ok(()) => {}
         Err(fault) => {
             ok = false;
             detail.push_str(&format!(" init_fault={fault:?}"));
         }
     }
     for frame in 0..20 {
-        match host.call_game(GameCall::RunFrame {
+        match host.frame_step(FrameStep::Tick {
             time: 5_000 + frame * 50,
         }) {
-            Ok(_answer) => {}
+            Ok(()) => {}
             Err(fault) => {
                 ok = false;
                 detail.push_str(&format!(" frame_fault={fault:?}"));

@@ -124,7 +124,7 @@ The runner observes through `harness_tick`
 (`harness/match-runner/src/main.rs:838`), purely additive, always
 returns the no-fault pair, mutates nothing. The host struct already
 carries far more than schema 1 records
-(`rust/runtime/src/server_host/engine.rs:511-556`):
+(`rust/engine/src/server/services.rs:576`):
 
 - `HarnessPlayer`: origin, velocity, angles, `pm_type`, `pm_flags`,
   `ground_entity`, `weapon`, `weapon_state`, `e_flags`, `stats[16]`

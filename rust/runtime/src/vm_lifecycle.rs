@@ -2,7 +2,7 @@
 //! removal E4.3, beside the product).
 //!
 //! The interpreter is already Rust (`rust/qvm`); the guest
-//! hosts in `client_host` and `server_host` already own their
+//! hosts in `client_host` and `qagame` already own their
 //! modules directly. What `vm.c` still owns is the registry
 //! around them: the three-slot table (`MAX_VM`), create by
 //! name with existing-name reuse, restart in place, free with

@@ -49,14 +49,15 @@ use runtime::bots::instance::{BotHost, HostTrace};
 use runtime::client::Step;
 use runtime::client_host::{FrameArgs, InputService, RetainedServices};
 use runtime::collision::{Bounds, Pose, Rules, Scratch, Space, Sweep, Trace, Vec3};
+use runtime::engine::server::{
+    Address, BotTrapAnswer, BotWorld, Engine, FileHandle, FsSeek, FsWriteMode, HarnessTick,
+    PakChecksums, VmExport,
+};
+use runtime::guest::{GuestAccess, Trap};
 use runtime::render::gpu::Gpu;
 use runtime::render::renderer::Renderer;
 use runtime::render::scene3d::{SceneDef, SceneEntity, ScenePolyVert};
 use runtime::script::{FileLoader, SourceSet};
-use runtime::server_host::{
-    Address, BotTrapAnswer, BotWorld, Engine, FileHandle, FsSeek, FsWriteMode, GuestAccess,
-    HarnessTick, PakChecksums, Trap,
-};
 use runtime::{ClientCore, Cvars, Fault, GuestCopy, Output};
 
 use crate::composition::CompositionHost;
@@ -269,7 +270,7 @@ impl<G: Gpu> GuestServices<G> {
             at + 16,
             256,
             &copy.string,
-            runtime::server_host::BufferFill::Strncpyz,
+            runtime::guest::BufferFill::Strncpyz,
         );
     }
 
@@ -325,7 +326,7 @@ impl<G: Gpu> GuestServices<G> {
                     trap.arg(2) as u32,
                     trap.arg(3),
                     value,
-                    runtime::server_host::BufferFill::Strncpyz,
+                    runtime::guest::BufferFill::Strncpyz,
                 );
                 Ok(0)
             }
@@ -1573,7 +1574,7 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
                             trap.arg(1) as u32,
                             trap.arg(2),
                             &bytes,
-                            runtime::server_host::BufferFill::Strncpyz,
+                            runtime::guest::BufferFill::Strncpyz,
                         );
                         Ok(1)
                     }
@@ -1664,7 +1665,7 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
                     trap.arg(2) as u32,
                     trap.arg(3),
                     &value,
-                    runtime::server_host::BufferFill::Strncpyz,
+                    runtime::guest::BufferFill::Strncpyz,
                 );
                 Ok(0)
             }
@@ -1699,7 +1700,7 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
                     trap.arg(2) as u32,
                     trap.arg(3),
                     &info,
-                    runtime::server_host::BufferFill::Strncpyz,
+                    runtime::guest::BufferFill::Strncpyz,
                 );
                 Ok(0)
             }
@@ -1783,12 +1784,7 @@ fn pc_trap_on(
                 guest.set_word(at + 8, token.int_value);
                 guest.set_float(at + 12, token.float_value);
                 let bytes: Vec<u8> = token.text.chars().map(|c| c as u32 as u8).collect();
-                guest.write_buffer(
-                    at + 16,
-                    1024,
-                    &bytes,
-                    runtime::server_host::BufferFill::Strncpyz,
-                );
+                guest.write_buffer(at + 16, 1024, &bytes, runtime::guest::BufferFill::Strncpyz);
                 1
             }
             _ => 0,
@@ -1799,7 +1795,7 @@ fn pc_trap_on(
                     trap.arg(2) as u32,
                     1024,
                     filename.as_bytes(),
-                    runtime::server_host::BufferFill::Strncpyz,
+                    runtime::guest::BufferFill::Strncpyz,
                 );
                 guest.set_word(trap.arg(3) as u32, line);
                 1
@@ -2124,6 +2120,9 @@ impl CompositionEngine {
 }
 
 impl Engine for CompositionEngine {
+    fn as_any_mut(&mut self) -> &mut dyn core::any::Any {
+        self
+    }
     fn milliseconds(&mut self) -> i32 {
         self.clock_ms
     }
@@ -2133,7 +2132,7 @@ impl Engine for CompositionEngine {
         // today; its datagrams queue to the client seat.
         // Other kinds stay recorded values until a remote
         // transport endpoint leg exists.
-        if to.kind == runtime::server_host::AddressKind::Loopback {
+        if to.kind == runtime::engine::server::AddressKind::Loopback {
             self.loopback_outbox.push(packet.to_vec());
         }
     }
@@ -2409,10 +2408,11 @@ impl Engine for CompositionEngine {
             self.bots.reseed(u64::from(seed as u32) ^ 0x7275_7374);
         }
     }
-    fn harness_game_trap(&mut self, trap: &Trap, ret: i32, guest: &dyn GuestAccess) -> Option<i32> {
+    fn harness_game_trap(&mut self, trap: &Trap, ret: i32, guest: &mut [u8]) -> Option<i32> {
+        let guest = runtime::guest::GuestSlice::new(guest);
         self.instruments
             .borrow_mut()
-            .game_trap(trap, ret, guest, &mut self.bots);
+            .game_trap(trap, ret, &guest, &mut self.bots);
         None
     }
     fn bot_spoil_goal(&mut self, handle: i32) {
@@ -2444,23 +2444,12 @@ impl Engine for CompositionEngine {
     fn transcript_free(&mut self, _guest: &[u8]) {
         self.instruments.borrow_mut().guest_free(Guest::Game);
     }
-    fn transcript_before_call(
-        &mut self,
-        call: runtime::server_host::GameCall,
-        depth: usize,
-        guest: &[u8],
-    ) {
+    fn transcript_before_call(&mut self, call: VmExport, depth: usize, guest: &[u8]) {
         self.instruments
             .borrow_mut()
             .game_call(false, call, depth, guest, 0);
     }
-    fn transcript_after_call(
-        &mut self,
-        call: runtime::server_host::GameCall,
-        value: i32,
-        depth: usize,
-        guest: &[u8],
-    ) {
+    fn transcript_after_call(&mut self, call: VmExport, value: i32, depth: usize, guest: &[u8]) {
         self.instruments
             .borrow_mut()
             .game_call(true, call, depth, guest, value);
