@@ -23,6 +23,7 @@ function rig(options = {}) {
     now: () => t,
     onEvent: (event) => events.push(event),
     warmupFrames: 30,
+    cooldownFrames: 30,
     ...options,
   });
   // One frame: begin at the current clock, run `work` (which
@@ -84,6 +85,16 @@ test("synthetic long frame emits exactly one event naming the read", () => {
   assert.match(line, /dominant=step/);
   assert.match(line, /longest=pak0\.pk3@1048576\+65536B\/40\.0ms/);
   assert.match(line, /inputQueue=3/);
+});
+
+test("recurring long frames are rate-limited by the cooldown", () => {
+  const { events, frame, steady } = rig({ cooldownFrames: 300 });
+  steady(90);
+  for (let i = 0; i < 40; i++) {
+    frame(50);
+    steady(3);
+  }
+  assert.equal(events.length, 1);
 });
 
 test("consecutive long frames are one episode, one event", () => {
@@ -160,7 +171,7 @@ test("reads between frames attach to the next frame", () => {
 });
 
 test("event ring wraps and keeps the newest events", () => {
-  const { monitor, events, frame, steady } = rig();
+  const { monitor, events, frame, steady } = rig({ cooldownFrames: 3 });
   steady(90);
   for (let i = 0; i < JANK_EVENT_RING + 6; i++) {
     frame(50);

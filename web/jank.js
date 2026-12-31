@@ -63,9 +63,11 @@ const PHASE_SLOTS = 8;
 const PREVIOUS_INTERVALS = 5;
 const BASELINE_RECOMPUTE_FRAMES = 60;
 const BASELINE_MIN_SAMPLES = 20;
-/// A sustained hitch episode re-reports at most this often,
-/// so a permanent frame-rate drop is not one event forever.
-const EPISODE_REREPORT_FRAMES = 300;
+/// Default minimum frames between events. One hitch episode
+/// emits one event; a sustained or recurring hitch re-reports
+/// at most this often (about five seconds at 60 fps), so
+/// loading and software rendering cannot spam the console.
+const DEFAULT_COOLDOWN_FRAMES = 300;
 /// An interval longer than this whose frame did almost no
 /// work is a hidden tab, sleep, or debugger pause, not
 /// engine jank. It is suppressed and kept out of the
@@ -114,6 +116,8 @@ function phaseBuffer() {
 ///   minIntervalMs: absolute floor under the budget, so a
 ///     high-refresh display does not report noise.
 ///     Default 24.
+///   cooldownFrames: minimum frames between events.
+///     Default 300.
 ///   spikeFactor: interval over baseline that counts as a
 ///     spike even under two missed vsync intervals.
 ///     Default 1.75, so at a 16.7 ms baseline the budget is
@@ -126,6 +130,7 @@ export function createJankMonitor(options = {}) {
   const warmupFrames = options.warmupFrames ?? 60;
   const minIntervalMs = options.minIntervalMs ?? 24;
   const spikeFactor = options.spikeFactor ?? 1.75;
+  const cooldownFrames = options.cooldownFrames ?? DEFAULT_COOLDOWN_FRAMES;
 
   const intervals = new Float64Array(JANK_FRAME_RING);
   const intervalAtMs = new Float64Array(JANK_FRAME_RING);
@@ -156,8 +161,7 @@ export function createJankMonitor(options = {}) {
 
   let baselineMs = 0;
   let framesSinceBaseline = BASELINE_RECOMPUTE_FRAMES;
-  let inEpisode = false;
-  let framesSinceEvent = EPISODE_REREPORT_FRAMES;
+  let framesSinceEvent = cooldownFrames;
 
   function recomputeBaseline() {
     framesSinceBaseline = 0;
@@ -201,7 +205,6 @@ export function createJankMonitor(options = {}) {
     eventRing[eventHead] = event;
     eventHead = (eventHead + 1) % JANK_EVENT_RING;
     if (eventCount < JANK_EVENT_RING) eventCount++;
-    inEpisode = true;
     framesSinceEvent = 0;
     onEvent(event);
   }
@@ -229,11 +232,8 @@ export function createJankMonitor(options = {}) {
             const jank = baselineMs > 0 &&
               completed.frame > warmupFrames &&
               intervalMs > budgetMs;
-            if (jank && (!inEpisode ||
-                framesSinceEvent >= EPISODE_REREPORT_FRAMES)) {
+            if (jank && framesSinceEvent >= cooldownFrames) {
               emit(intervalMs, budgetMs);
-            } else if (!jank) {
-              inEpisode = false;
             }
             intervals[ringHead] = intervalMs;
             intervalAtMs[ringHead] = completed.atMs;
@@ -241,8 +241,6 @@ export function createJankMonitor(options = {}) {
             ringHead = (ringHead + 1) % JANK_FRAME_RING;
             if (ringCount < JANK_FRAME_RING) ringCount++;
             framesSinceBaseline++;
-          } else {
-            inEpisode = false;
           }
         }
         completed = null;
