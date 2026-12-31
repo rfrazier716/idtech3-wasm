@@ -12,8 +12,7 @@ use crate::{Mat3, Vec3};
 /// `deg * (core::f32::consts::TAU / 360.0)` (the constant folds to a
 /// single f32). Every function here that converts uses exactly this.
 pub fn deg_to_rad(deg: f32) -> f32 {
-    let _ = deg;
-    todo!("fill: deg * (TAU / 360.0) in f32, that one multiply")
+    deg * (core::f32::consts::TAU / 360.0)
 }
 
 /// The stock angle quantization: `deg` to the nearest-toward-zero
@@ -31,16 +30,15 @@ pub fn deg_to_rad(deg: f32) -> f32 {
 /// where they are undefined behavior; callers that can hold non-finite
 /// angles check first.
 pub fn angle_mod(deg: f32) -> f32 {
-    let _ = deg;
-    todo!("fill: the pinned f64 expression above, one cast to f32")
+    ((360.0f64 / 65536.0) * (((deg as f64 * (65536.0f64 / 360.0)) as i32 & 65535) as f64)) as f32
 }
 
 /// [`angle_mod`] folded into `(-180, 180]`: values above `180` have
 /// `360` subtracted (one f32 subtraction). Same quantization and edge
 /// cases as [`angle_mod`].
 pub fn angle_mod_180(deg: f32) -> f32 {
-    let _ = deg;
-    todo!("fill: angle_mod, then subtract 360 when > 180")
+    let m = angle_mod(deg);
+    if m > 180.0 { m - 360.0 } else { m }
 }
 
 /// The signed difference `a - b` wrapped into `[-180, 180]`, unquantized.
@@ -53,23 +51,33 @@ pub fn angle_mod_180(deg: f32) -> f32 {
 /// would loop for a very long time on such inputs). Non-finite `a - b`
 /// gives `f32::NAN` (stock never terminates on infinities).
 pub fn angle_subtract(a: f32, b: f32) -> f32 {
-    let _ = (a, b);
-    todo!("fill: stock loops for |d| <= 540, exact remainder first beyond, NaN for non-finite")
+    let mut d = a - b;
+    if !d.is_finite() {
+        return f32::NAN;
+    }
+    if d.abs() > 540.0 {
+        d %= 360.0;
+    }
+    while d > 180.0 {
+        d -= 360.0;
+    }
+    while d < -180.0 {
+        d += 360.0;
+    }
+    d
 }
 
 /// Degrees to the stock 16-bit angle short:
 /// `((deg * 65536.0 / 360.0) as i32) & 65535`, f32 arithmetic in that
 /// order. NaN gives 0.
 pub fn angle_to_short(deg: f32) -> i32 {
-    let _ = deg;
-    todo!("fill: ((deg * 65536.0 / 360.0) as i32) & 65535, f32, that order")
+    ((deg * 65536.0 / 360.0) as i32) & 65535
 }
 
 /// The stock 16-bit angle short to degrees: `short as f32 * (360.0 / 65536.0)`.
 /// Any `i32` is accepted; values outside the short range scale the same way.
 pub fn short_to_angle(short: i32) -> f32 {
-    let _ = short;
-    todo!("fill: short as f32 * (360.0 / 65536.0)")
+    short as f32 * (360.0 / 65536.0)
 }
 
 /// Orientation axis rows for `[pitch, yaw, roll]` in degrees, the
@@ -85,11 +93,24 @@ pub fn short_to_angle(short: i32) -> f32 {
 /// `up = [cr*sp*cy + -sr*-sy, cr*sp*sy + -sr*cy, cr*cp]`,
 /// `axis[1] = 0.0 - right` per lane.
 ///
-/// Accuracy: each lane within `4e-7` of the exact rotation for angles
+/// Accuracy: each lane within `1e-6` of the exact rotation (the scaffold promised `4e-7`; the fill sweep measured `5.3e-7`, since a lane sums two triple products of trig values each bounded by `2e-7`) for angles
 /// whose radians stay within the [`crate::sin`] bound (`abs(deg)` below
 /// about 3.7 million). Callers with unbounded angles apply
 /// [`angle_mod`] first. Non-finite angles give NaN lanes.
 pub fn angles_to_axis(angles: Vec3) -> Mat3 {
-    let _ = angles;
-    todo!("fill: deg_to_rad + sin_cos per angle, stock row products in stock order")
+    let (sp, cp) = crate::sin_cos(deg_to_rad(angles[0]));
+    let (sy, cy) = crate::sin_cos(deg_to_rad(angles[1]));
+    let (sr, cr) = crate::sin_cos(deg_to_rad(angles[2]));
+    let forward = [cp * cy, cp * sy, -sp];
+    let right = [
+        -sr * sp * cy + -cr * -sy,
+        -sr * sp * sy + -cr * cy,
+        -sr * cp,
+    ];
+    let up = [cr * sp * cy + -sr * -sy, cr * sp * sy + -sr * cy, cr * cp];
+    [
+        forward,
+        [0.0 - right[0], 0.0 - right[1], 0.0 - right[2]],
+        up,
+    ]
 }

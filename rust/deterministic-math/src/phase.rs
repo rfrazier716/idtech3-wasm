@@ -24,8 +24,9 @@
 /// trajectory does. Negative `elapsed_ms` is fine: `rem_euclid` is
 /// never negative.
 pub fn periodic_phase(elapsed_ms: i64, period_ms: u32) -> f32 {
-    let _ = (elapsed_ms, period_ms);
-    todo!(
-        "fill: rem_euclid in i64, then (r / period) * TAU in f64, one cast to f32; period 0 -> 0.0"
-    )
+    if period_ms == 0 {
+        return 0.0;
+    }
+    let r = elapsed_ms.rem_euclid(period_ms as i64);
+    ((r as f64 / period_ms as f64) * core::f64::consts::TAU) as f32
 }

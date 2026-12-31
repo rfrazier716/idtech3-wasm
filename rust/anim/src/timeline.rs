@@ -72,8 +72,17 @@ impl ClipDesc {
     /// game sets it on the clips its own rules make flip-flop.
     /// Parsing the config text is the game's (formats differ per game).
     pub fn from_fps(first_frame: i32, num_frames: i32, loop_frames: i32, fps: i32) -> Self {
-        let _ = (first_frame, num_frames, loop_frames, fps);
-        todo!("fill: fps 0 -> 1; both lerps 1000 / fps; negative count -> reversed, abs")
+        let fps = if fps == 0 { 1 } else { fps };
+        let lerp = 1000 / fps;
+        ClipDesc {
+            first_frame,
+            num_frames: num_frames.wrapping_abs(),
+            loop_frames,
+            frame_lerp_ms: lerp,
+            initial_lerp_ms: lerp,
+            reversed: num_frames < 0,
+            flipflop: false,
+        }
     }
 }
 
@@ -110,17 +119,33 @@ impl LerpFrame {
         toggle: bool,
         time_ms: i32,
     ) -> Result<(), AnimError> {
-        let _ = (clips, clip, toggle, time_ms);
-        todo!(
-            "fill: bounds check; start the clip at time_ms; frame = old_frame = displayed first frame; back_lerp 0"
-        )
+        let desc = clips
+            .get(clip.0 as usize)
+            .ok_or(AnimError::UnknownClip(clip))?;
+        let first = if desc.reversed {
+            desc.first_frame
+                .wrapping_add(desc.num_frames.max(1))
+                .wrapping_sub(1)
+        } else {
+            desc.first_frame
+        };
+        self.clip = Some(clip);
+        self.toggle = toggle;
+        self.old_frame = first;
+        self.frame = first;
+        self.old_frame_time_ms = time_ms;
+        self.frame_time_ms = time_ms;
+        self.anim_start_ms = time_ms;
+        self.back_lerp = 0.0;
+        Ok(())
     }
 
     /// Writes `frame`, `old_frame` and `back_lerp` into `entity`,
     /// nothing else.
     pub fn apply_to(&self, entity: &mut SceneEntity) {
-        let _ = entity;
-        todo!("fill: copy the three fields")
+        entity.frame = self.frame;
+        entity.old_frame = self.old_frame;
+        entity.back_lerp = self.back_lerp;
     }
 }
 
@@ -139,13 +164,84 @@ pub fn step_lerp_frame(
     time_ms: i32,
     speed_scale: f32,
 ) -> Result<(), AnimError> {
-    let _ = (lf, clips, clip, toggle, time_ms, speed_scale);
-    todo!(
-        "fill: bounds check first; restart on clip/toggle change (anim_start = frame_time + initial_lerp); \
-         when time >= frame_time: old <- current, next frame time (initial lerp or + frame_lerp), \
-         f = (frame_time - anim_start) / frame_lerp, f = (f as f32 * speed_scale) as i32, \
-         flipflop doubles num_frames, wrap into loop_frames or hold last (frame_time = time), \
-         reversed / flipflop index, frame_time = max(frame_time, time); \
-         then clamp frame_time to time + 200 and old_frame_time to time; back_lerp stock formula"
-    )
+    let desc = *clips
+        .get(clip.0 as usize)
+        .ok_or(AnimError::UnknownClip(clip))?;
+    if lf.clip != Some(clip) || lf.toggle != toggle {
+        lf.clip = Some(clip);
+        lf.toggle = toggle;
+        if lf.frame_time_ms == 0 {
+            lf.frame_time_ms = time_ms;
+        }
+        lf.old_frame = lf.frame;
+        lf.old_frame_time_ms = lf.frame_time_ms;
+        lf.anim_start_ms = lf.frame_time_ms.wrapping_add(desc.initial_lerp_ms);
+        if desc.frame_lerp_ms == 0 {
+            // A zero frame lerp never advances (stock divides by it);
+            // show the first displayed frame from the restart on.
+            lf.frame = if desc.reversed {
+                desc.first_frame
+                    .wrapping_add(desc.num_frames.max(1))
+                    .wrapping_sub(1)
+            } else {
+                desc.first_frame
+            };
+        }
+    }
+    if desc.frame_lerp_ms != 0 && time_ms >= lf.frame_time_ms {
+        lf.old_frame = lf.frame;
+        lf.old_frame_time_ms = lf.frame_time_ms;
+        if time_ms < lf.anim_start_ms {
+            lf.frame_time_ms = lf.anim_start_ms;
+        } else {
+            lf.frame_time_ms = lf.old_frame_time_ms.wrapping_add(desc.frame_lerp_ms);
+        }
+        let mut f = lf
+            .frame_time_ms
+            .wrapping_sub(lf.anim_start_ms)
+            .wrapping_div(desc.frame_lerp_ms);
+        f = (f as f32 * speed_scale) as i32;
+        let num = desc.num_frames.max(1);
+        let total = if desc.flipflop {
+            num.wrapping_mul(2)
+        } else {
+            num
+        };
+        if f >= total {
+            f = f.wrapping_sub(total);
+            if desc.loop_frames > 0 {
+                f %= desc.loop_frames;
+                f = f.wrapping_add(num - desc.loop_frames);
+            } else {
+                f = num - 1;
+                lf.frame_time_ms = time_ms;
+            }
+        }
+        if desc.reversed {
+            lf.frame = desc.first_frame.wrapping_add(num - 1 - f);
+        } else if desc.flipflop {
+            if f >= total / 2 {
+                f = total - 1 - f;
+            }
+            lf.frame = desc.first_frame.wrapping_add(f);
+        } else {
+            lf.frame = desc.first_frame.wrapping_add(f);
+        }
+        if lf.frame_time_ms < time_ms {
+            lf.frame_time_ms = time_ms;
+        }
+    }
+    if lf.frame_time_ms > time_ms.wrapping_add(200) {
+        lf.frame_time_ms = time_ms;
+    }
+    if lf.old_frame_time_ms > time_ms {
+        lf.old_frame_time_ms = time_ms;
+    }
+    lf.back_lerp = if lf.frame_time_ms == lf.old_frame_time_ms {
+        0.0
+    } else {
+        1.0 - (time_ms.wrapping_sub(lf.old_frame_time_ms) as f32
+            / lf.frame_time_ms.wrapping_sub(lf.old_frame_time_ms) as f32)
+    };
+    Ok(())
 }

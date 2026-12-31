@@ -56,10 +56,38 @@ pub fn step_swing_angle(
     dt_ms: i32,
     params: &SwingParams,
 ) -> f32 {
-    let _ = (state, dest_deg, dt_ms, params);
-    todo!(
-        "fill: start test with angle_subtract(angle, dest); ramp 0.5/1/2; \
-         move = dt as f32 * scale * +-speed, land exactly and stop; angle_mod(angle + move); \
-         clamp with angle_subtract(dest, angle) against clamp tolerance minus 1"
-    )
+    use deterministic_math::{angle_mod, angle_subtract};
+    if dt_ms > 0 {
+        let swing = angle_subtract(state.angle_deg, dest_deg);
+        if !state.swinging && swing.abs() > params.swing_tolerance_deg {
+            state.swinging = true;
+        }
+        if state.swinging {
+            let scale = if swing.abs() < params.swing_tolerance_deg * 0.5 {
+                0.5
+            } else if swing.abs() < params.swing_tolerance_deg {
+                1.0
+            } else {
+                2.0
+            };
+            // Signed toward the destination: swing is angle - dest, so
+            // a positive swing moves the angle down.
+            let step = dt_ms as f32 * scale * params.speed_deg_per_ms;
+            if step.abs() >= swing.abs() {
+                state.angle_deg = angle_mod(dest_deg);
+                state.swinging = false;
+            } else if swing > 0.0 {
+                state.angle_deg = angle_mod(state.angle_deg - step);
+            } else {
+                state.angle_deg = angle_mod(state.angle_deg + step);
+            }
+        }
+    }
+    let lag = angle_subtract(dest_deg, state.angle_deg);
+    if lag > params.clamp_tolerance_deg {
+        state.angle_deg = angle_mod(dest_deg - (params.clamp_tolerance_deg - 1.0));
+    } else if lag < -params.clamp_tolerance_deg {
+        state.angle_deg = angle_mod(dest_deg + (params.clamp_tolerance_deg - 1.0));
+    }
+    state.angle_deg
 }

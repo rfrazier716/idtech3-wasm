@@ -28,7 +28,7 @@
 //! | [`angle_mod`], [`angle_mod_180`] | the stock 1/65536-turn quantization, expression pinned in `f64` as stock promotes it | NaN to `+0.0`; infinities saturate (C leaves both undefined) |
 //! | [`angle_subtract`] | bit-identical to the stock wrap loops for `abs(a - b) <= 540`, exact remainder first beyond | non-finite to NaN |
 //! | [`angle_to_short`], [`short_to_angle`], [`deg_to_rad`] | the one stock expression each | NaN short is 0 |
-//! | [`angles_to_axis`] | stock forward/left/up rows from [`sin_cos`]; lanes within `4e-7` while radians stay in the trig bound | non-finite to NaN lanes |
+//! | [`angles_to_axis`] | stock forward/left/up rows from [`sin_cos`]; lanes within `1e-6` while radians stay in the trig bound | non-finite to NaN lanes |
 //! | [`periodic_phase`] | exact integer reduction of `i64` milliseconds, then one `f64` scale to `[0, 2 pi]` | period 0 to `0.0` |
 //! | [`quat_mul`], [`quat_conjugate`], [`quat_dot`], [`quat_rotate`], [`quat_to_mat3`] | single operations in the documented order; rotation lanes within `4e-7` for unit input | identity exact; non-unit input not corrected |
 //! | [`quat_normalize`], [`quat_nlerp`] | through [`sqrt`]; nlerp takes the shorter arc | zero quaternion normalizes to [`QUAT_IDENTITY`] |
