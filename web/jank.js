@@ -2,7 +2,7 @@
 //
 // The wasm module has no sub-millisecond clock: FrameInput
 // carries integer milliseconds, and the virtual clock replaces
-// even that in harness builds. The shell is where
+// even that in test rig builds. The shell is where
 // performance.now() lives, where requestAnimationFrame
 // intervals are observable, and where the synchronous
 // storage.read_range host import will land (#168), so frame
@@ -291,8 +291,8 @@ export function createJankMonitor(options = {}) {
       }
       const slot = buffer.slots[buffer.count++];
       slot.pack = String(sample.pack ?? "");
-      slot.offset = sample.offset ?? 0;
-      slot.bytes = sample.bytes ?? 0;
+      slot.offset = Number(sample.offset ?? 0);
+      slot.bytes = Number(sample.bytes ?? 0);
       slot.durationMs = sample.durationMs ?? 0;
     },
 

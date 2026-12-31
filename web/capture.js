@@ -125,6 +125,23 @@ export function attachEnterTrigger(target, onTrigger, options = {}) {
   return () => target.removeEventListener("keydown", onKeyDown);
 }
 
+/// Input events cross the worker boundary with BigInt fields
+/// (timestamps, masks); the bundle is JSON, so widen them to
+/// numbers where exact, strings where not.
+function jsonSafe(value) {
+  if (typeof value === "bigint") {
+    return value <= BigInt(Number.MAX_SAFE_INTEGER) &&
+      value >= BigInt(Number.MIN_SAFE_INTEGER)
+      ? Number(value) : value.toString();
+  }
+  if (Array.isArray(value)) return value.map(jsonSafe);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, jsonSafe(v)]));
+  }
+  return value;
+}
+
 export function crc32(bytes) {
   let crc = 0xffffffff;
   for (let i = 0; i < bytes.length; i++) {
@@ -324,7 +341,7 @@ export function createCapture(options = {}) {
       if (!events?.length) return;
       const atMs = now();
       for (const event of events) {
-        ringPush(inputRing, { frame, atMs, event: { ...event } });
+        ringPush(inputRing, { frame, atMs, event: jsonSafe(event) });
       }
     },
 

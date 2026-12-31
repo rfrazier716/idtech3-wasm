@@ -114,6 +114,12 @@ never uploads and carries no pack bytes; the in-game `rageshake`
 console command has no shell path yet and a replayable demo
 segment is not captured, both named in the bundle manifest.
 
+![Boot menu from the E2E run that first produced jank lines](images/jank-boot-menu.jpg)
+
+![Aggressor smoke run whose step phase took 56 ms](images/jank-aggressor-smoke.jpg)
+
+![Menu captured inside a rage-shake bundle](images/rage-shake-bundle-menu.jpg)
+
 ## Cbot instrument
 
 Cbot is a client-side bot used as a test instrument, not a player

@@ -281,8 +281,18 @@ export function startEngineWorker(extension = null) {
 
   async function canvasShot() {
     const canvas = engine?.canvas;
-    if (!canvas?.convertToBlob) return null;
-    const blob = await canvas.convertToBlob({ type: "image/png" });
+    if (!canvas?.transferToImageBitmap) return null;
+    // Snapshot the drawn frame as a bitmap, then encode from a
+    // 2d canvas: convertToBlob on the WebGL canvas itself can
+    // stall the worker thread under software GL.
+    const bitmap = canvas.transferToImageBitmap();
+    const copy = new OffscreenCanvas(bitmap.width, bitmap.height);
+    copy.getContext("2d").drawImage(bitmap, 0, 0);
+    bitmap.close?.();
+    const blob = await Promise.race([
+      copy.convertToBlob({ type: "image/png" }),
+      new Promise((resolve) => setTimeout(() => resolve(null), 5000)),
+    ]);
     return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
   }
 
@@ -322,8 +332,14 @@ export function startEngineWorker(extension = null) {
             scope.postMessage(
               { type: "reply", seq: message.seq, ...fields }, transfer);
           if (message.action === "trigger") {
-            const bundle = await capture.trigger(
-              message.reason ?? "api", message.note);
+            let bundle;
+            try {
+              bundle = await capture.trigger(
+                message.reason ?? "api", message.note);
+            } catch (error) {
+              reply({ error: String(error?.message ?? error) });
+              return;
+            }
             // A copy crosses; the retained bundle stays whole
             // for stats and any later pull.
             const bytes = bundle.bytes.slice();

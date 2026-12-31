@@ -103,6 +103,7 @@ export function startEngine(canvas, options = {}) {
     async trigger(reason = "api", note) {
       const reply = await call(
         { type: "rageShake", action: "trigger", reason, note });
+      if (reply.error) throw new Error(reply.error);
       lastBundle = reply.bundle ?? lastBundle;
       return lastBundle;
     },
