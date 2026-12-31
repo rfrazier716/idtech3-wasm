@@ -13,7 +13,7 @@ list and never consumes an evaluation.
 
 Checks: forbidden-paths, check-no-assets, doc-images, generated-docs,
 rust-guardrails (includes the check negative-test documentation rule),
-cargo-fmt, cargo-check, cargo-clippy, cargo-test,
+capability-callers, cargo-fmt, cargo-check, cargo-clippy, cargo-test,
 python-syntax, check-specs.
 
 Needs no emsdk. Tools must not import loop/, so the forbidden-path
@@ -214,6 +214,15 @@ def c_guardrails(ctx):
         "a check's README.md must document its "
         "--negative-test"]
 
+
+
+def c_capability_callers(ctx):
+    script = SCRIPT_DIR / "check-capability-callers.py"
+    code, out = _run([sys.executable, str(script), "--root", str(ctx.root)],
+                     ctx.root, 120)
+    return [] if code == 0 else [
+        f"capability-callers: {out[-1500:]}\n    fix: give the method an "
+        "adapter or proof caller, or remove it (#127)"]
 
 
 def _cargo(ctx, name, args, hint, tool=None):
@@ -459,6 +468,7 @@ CHECKS = [
     ("doc-images", c_doc_images, True),
     ("generated-docs", c_generated_docs, True),
     ("rust-guardrails", c_guardrails, True),
+    ("capability-callers", c_capability_callers, True),
     ("cargo-fmt", c_fmt, True),
     ("cargo-check", c_check, False),
     ("cargo-clippy", c_clippy, False),

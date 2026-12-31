@@ -1,21 +1,26 @@
 //! [`ClientState`]: everything the typed client host owns, and the
-//! capability contexts implemented over it once. S3 fill (#199):
-//! the mechanism state that lived on the legacy
-//! `runtime::ClientHost` leg (client core, transport, platform
-//! services, console UI, cinematics, script set, screen facts)
-//! lives here in core; the cgame+ui adapter reaches it by
-//! downcasting `ClientCtx::legacy`, and native games reach only
-//! the capability traits below, whose bodies forward to the same
-//! core/services state the adapter's trap dispatch uses.
+//! capability contexts implemented over it once. Campaign #127
+//! (S3 #199, fix loop after review 1): these impls are the only
+//! bodies of the client capabilities. Native games reach them
+//! through the contexts; the cgame+ui adapter decodes each stock
+//! service trap into a call on the same contexts, and reaches this
+//! type directly (by downcasting `ClientCtx::legacy`) only for its
+//! legacy set and module plumbing. The stock side effects a trap
+//! body had (a server command's interception and argv, a catcher
+//! change releasing held keys, the `Com_Error` a future snapshot
+//! raises) live in these impls, so a native call and a QVM call are
+//! one call.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::any::Any;
 
-use client::{ClientCore, Effect, LifecycleCall, PakFacts, ScreenFacts};
+use client::{
+    ClientCore, Effect, LifecycleCall, PakFacts, RedirectTarget, ScreenCall, ScreenFacts,
+};
 use contracts::{
     Assets, ClientCapabilities, ClientCommands, Clock, CursorMode, CvarFlags, CvarHandle, CvarRead,
-    Cvars, DisplayConfig, Draw2d, GameFault, Input, KeyCatcher, Log, ModelHandle, PointLight,
+    Cvars, DisplayConfig, Draw2d, Font, GameFault, Input, KeyCatcher, Log, ModelHandle, PointLight,
     Scene, SceneEntity, SceneVertex, SceneView, ShaderHandle, SkinHandle, SnapshotCursor,
     SnapshotView, Snapshots, Sound, SoundHandle, UserCmd, Vec3, Vfs,
 };
@@ -23,9 +28,12 @@ use netcode::transport::Transport;
 
 use super::cinematics::{CinRequest, Cinematics};
 use super::console_ui::ConsoleUi;
-use super::services::{HostAction, InputService, Request, RetainedServices};
+use super::services::{FrameArgs, HostAction, InputService, Request, RetainedServices};
 use crate::observe::Record;
 use crate::output::Fault;
+
+/// Stock `CVAR_SERVERINFO` (q_shared.h).
+const CVAR_SERVERINFO: i32 = 0x0004;
 
 /// One snapshot as the scaffold ring kept it; the fill reads the
 /// client core's ring directly, and this record remains the test
@@ -73,37 +81,34 @@ pub struct ClientState {
     /// the app stages its cached pack snapshot here. `None` reads
     /// through the services' file surface instead.
     pub file_loader: Option<Box<dyn script::FileLoader>>,
-    /// Adapter entry-point outcomes, drained by the host method
-    /// that called the entry point and settled by the app in
-    /// order. Commands a module issues queue here (or in
-    /// `queued`) and run after the entry point returns; no
-    /// capability call re-enters the module.
+    /// Entry-point outcomes, drained by the host method that
+    /// called the entry point and settled by the app in order.
+    /// Capability calls and the adapter's legacy set queue here;
+    /// nothing a call queues runs inside the call, and no
+    /// capability call re-enters the game.
     pub pending_effects: Vec<Effect>,
     pub pending_requests: Vec<Request>,
     pub pending_cin_requests: Vec<CinRequest>,
     pub pending_cin_draws: Vec<i32>,
-    /// Guest entry/trap counts the adapter bumps (the transcripts
-    /// themselves are adapter state); drivers read these to prove
-    /// the guest ran.
+    /// Guest entry/trap counts and module presence the adapter
+    /// keeps (legacy only); drivers read these to prove the guest
+    /// ran.
+    #[cfg(feature = "legacy-qvm")]
     pub cgame_events: u64,
+    #[cfg(feature = "legacy-qvm")]
     pub ui_events: u64,
+    #[cfg(feature = "legacy-qvm")]
     pub cgame_loaded: bool,
+    #[cfg(feature = "legacy-qvm")]
     pub ui_loaded: bool,
-    /// The shell restart leg is in a session (vid-restart UI
-    /// half):  inGameLoad truth the core state alone
-    /// does not carry on the loopback seat.
+    /// The shell is (re)entering while a session is up: the app
+    /// knows it from its server/loopback/demo legs, which the core
+    /// session state alone does not carry on the loopback seat.
     pub shell_in_game: bool,
-    /// Argv of the console command being handled.
-    argv: Vec<Vec<u8>>,
-    /// Console text queued to run after the entry point returns.
-    queued: Vec<Vec<u8>>,
-    /// Reliable commands queued for the server.
-    to_server: Vec<Vec<u8>>,
-    /// Console commands the game registered.
-    game_commands: Vec<Vec<u8>>,
-    /// Game log output, in order (also forwarded to services).
-    log: Vec<Vec<u8>>,
     cursor_mode: CursorMode,
+    /// The last snapshot [`Snapshots::get`] lent, owned here so the
+    /// view can borrow it (the core ring answers a copy).
+    snapshot_lent: client::Snapshot,
     /// Console routing staged by the host for the adapter.
     pub console_route: super::host::ConsoleRoute,
 }
@@ -136,46 +141,31 @@ impl ClientState {
             pending_requests: Vec::new(),
             pending_cin_requests: Vec::new(),
             pending_cin_draws: Vec::new(),
+            #[cfg(feature = "legacy-qvm")]
             cgame_events: 0,
+            #[cfg(feature = "legacy-qvm")]
             ui_events: 0,
+            #[cfg(feature = "legacy-qvm")]
             cgame_loaded: false,
+            #[cfg(feature = "legacy-qvm")]
             ui_loaded: false,
             shell_in_game: false,
-            argv: Vec::new(),
-            queued: Vec::new(),
-            to_server: Vec::new(),
-            game_commands: Vec::new(),
-            log: Vec::new(),
             cursor_mode: CursorMode::default(),
+            snapshot_lent: client::Snapshot::default(),
             console_route: super::host::ConsoleRoute::Auto,
         }
     }
 
-    /// Host side: stage argv before `console_command`. The client
-    /// core's command argv mirrors it, as the trap dispatch reads
-    /// argv from the core.
+    /// Host side: stage argv before `console_command`. The core's
+    /// command argv is the one owner the [`ClientCommands`] reads
+    /// answer from (a server command read retokenizes it, as
+    /// stock `Cmd_TokenizeString` does).
     pub fn set_argv(&mut self, argv: Vec<Vec<u8>>) {
-        self.core.set_command_argv(argv.clone());
-        self.argv = argv;
+        self.core.set_command_argv(argv);
     }
 
     pub fn argv(&self) -> &[Vec<u8>] {
-        &self.argv
-    }
-
-    /// Host side: take console text queued during an entry point,
-    /// to run after it returns (never inside the call).
-    pub fn take_queued(&mut self) -> Vec<Vec<u8>> {
-        core::mem::take(&mut self.queued)
-    }
-
-    /// Host side: take reliable commands queued for the server.
-    pub fn take_to_server(&mut self) -> Vec<Vec<u8>> {
-        core::mem::take(&mut self.to_server)
-    }
-
-    pub fn log(&self) -> &[Vec<u8>] {
-        &self.log
+        &self.core.command_argv
     }
 
     pub fn catcher(&self) -> KeyCatcher {
@@ -186,8 +176,16 @@ impl ClientState {
         self.cursor_mode
     }
 
-    pub fn game_commands(&self) -> &[Vec<u8>] {
-        &self.game_commands
+    /// The frame facts screen and service calls carry: the client
+    /// clocks and the newest snapshot and usercmd, as the cgame
+    /// entry legs read them.
+    pub fn frame_args(&self) -> FrameArgs {
+        FrameArgs {
+            now_ms: self.core.realtime_ms,
+            server_time_ms: self.core.server_time_ms,
+            snapshot_num: self.core.snap.summary.message_num,
+            usercmd_time_ms: self.core.cmd_at(self.core.cmd_number).server_time_ms,
+        }
     }
 
     /// Host/test side: a parsed snapshot joins the core ring.
@@ -214,12 +212,11 @@ impl ClientState {
 
     /// Host side: session end discards session-only state. The
     /// core's snapshot ring and server commands are session state
-    /// the disconnect legs already clear in stock order; the
-    /// capability caches and queued reliable text go here. Shell
-    /// state (catcher, bindings, console, queued console text) is
-    /// preserved.
+    /// the disconnect legs already clear in stock order; the lent
+    /// snapshot goes here. Shell state (catcher, bindings, console,
+    /// queued console text) is preserved.
     pub fn clear_session(&mut self) {
-        self.to_server.clear();
+        self.snapshot_lent = client::Snapshot::default();
     }
 
     fn snapshot_view(snap: &client::Snapshot) -> SnapshotView<'_> {
@@ -230,7 +227,8 @@ impl ClientState {
             ping: snap.ping,
             player: &snap.player,
             entities: &snap.entities,
-            areamask: &snap.areamask[..snap.areamask_len.min(32)],
+            areamask: &snap.areamask[..],
+            server_command_sequence: snap.server_command_num,
         }
     }
 
@@ -240,6 +238,46 @@ impl ClientState {
             Fault::Fatal(text) => GameFault::Fatal(text),
         }
     }
+
+    /// The core's input-domain clock (`cls.realtime`), which key
+    /// releases a catcher change synthesizes are stamped with.
+    fn input_time(&self) -> u32 {
+        self.core.realtime_ms as u32
+    }
+}
+
+/// `Cmd_TokenizeString` as `CL_GetServerCommand` applies it to a
+/// server command before cgame reads its argv: whitespace splits,
+/// double quotes group.
+fn tokenize(s: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < s.len() {
+        while i < s.len() && s[i] <= b' ' {
+            i += 1;
+        }
+        if i >= s.len() {
+            break;
+        }
+        if s[i] == b'"' {
+            i += 1;
+            let start = i;
+            while i < s.len() && s[i] != b'"' {
+                i += 1;
+            }
+            out.push(s[start..i].to_vec());
+            if i < s.len() {
+                i += 1;
+            }
+        } else {
+            let start = i;
+            while i < s.len() && s[i] > b' ' {
+                i += 1;
+            }
+            out.push(s[start..i].to_vec());
+        }
+    }
+    out
 }
 
 impl ClientCapabilities for ClientState {
@@ -276,8 +314,13 @@ impl ClientCapabilities for ClientState {
     fn log(&mut self) -> &mut dyn Log {
         self
     }
+    #[cfg(feature = "legacy-qvm")]
     fn legacy(&mut self) -> Option<&mut dyn Any> {
         Some(self)
+    }
+    #[cfg(not(feature = "legacy-qvm"))]
+    fn legacy(&mut self) -> Option<&mut dyn Any> {
+        None
     }
 }
 
@@ -289,43 +332,53 @@ impl Snapshots for ClientState {
             .valid
             .then(|| Self::snapshot_view(&self.core.snap))
     }
-    fn get(&self, number: i32) -> Option<SnapshotView<'_>> {
-        if number > self.core.snap.summary.message_num
-            || self.core.snap.summary.message_num - number >= 32
-        {
-            return None;
-        }
-        let slot = self.core.snapshot_ring.get((number & 31) as usize)?;
-        (slot.summary.valid && slot.summary.message_num == number)
-            .then(|| Self::snapshot_view(slot))
+    fn get(&mut self, number: i32) -> Option<SnapshotView<'_>> {
+        // CL_GetSnapshot (cl_cgame.c:211): a number past the newest
+        // is a Com_Error, queued as the core's error effect.
+        let (snap, effects) = self.core.cgame_snapshot(number);
+        self.pending_effects.extend(effects.effects);
+        self.snapshot_lent = snap?;
+        Some(Self::snapshot_view(&self.snapshot_lent))
     }
     fn cursor(&self) -> SnapshotCursor {
-        if self.core.snap.summary.valid {
-            SnapshotCursor {
-                number: self.core.snap.summary.message_num,
-                server_time_ms: self.core.snap.summary.server_time_ms,
-            }
-        } else {
-            SnapshotCursor {
-                number: -1,
-                server_time_ms: 0,
-            }
+        let (number, server_time_ms) = self.core.current_snapshot_number();
+        SnapshotCursor {
+            number,
+            server_time_ms,
         }
     }
-    fn server_command(&self, number: i32) -> Option<&[u8]> {
-        // The core keeps reliable server commands in a 64-slot
-        // ring indexed by sequence, as CG_GETSERVERCOMMAND reads
-        // it; cycled-out and not-yet-received numbers answer
-        // None here (the trap route owns the error wording).
-        if number <= self.core.server_command_sequence - 64
-            || number > self.core.server_command_sequence
-        {
-            return None;
+    fn server_command(&mut self, number: i32) -> Option<Vec<u8>> {
+        // CL_GetServerCommand (cl_cgame.c:343): the core keeps the
+        // interception and error legs; the host legs around a
+        // delivered command follow.
+        let (cmd, effects) = self.core.get_server_command(number);
+        self.pending_effects.extend(effects.effects);
+        let cmd = cmd?;
+        if cmd.starts_with(b"map_restart") {
+            // Con_ClearNotify + cl.cmds cleared (cl_cgame.c:428);
+            // C memsets cl.cmds only, cmdNumber keeps counting.
+            let frame = self.frame_args();
+            for slot in &mut self.core.cmds {
+                *slot = Default::default();
+            }
+            if self.defer_host_actions {
+                self.pending_actions
+                    .push(HostAction::Screen(ScreenCall::ConsoleDraw, frame));
+            } else {
+                self.services.screen_call(ScreenCall::ConsoleDraw, frame);
+            }
         }
-        self.core
-            .server_commands
-            .get((number & 63) as usize)
-            .map(|text| text.as_slice())
+        if cmd.starts_with(b"clientLevelShot") && self.core.settings.local_server {
+            self.pending_requests.push(Request::RunCommand {
+                command: b"wait ; wait ; wait ; wait ; screenshot levelshot\n".to_vec(),
+                redirect: RedirectTarget::None,
+                capture: false,
+                execute_now: false,
+                insert: false,
+            });
+        }
+        self.core.set_command_argv(tokenize(&cmd));
+        Some(cmd)
     }
     fn configstring(&self, index: u32) -> &[u8] {
         self.core
@@ -335,10 +388,14 @@ impl Snapshots for ClientState {
             .unwrap_or(&[])
     }
     fn current_cmd_number(&self) -> i32 {
-        self.core.cmd_number
+        self.core.current_cmd_number()
     }
-    fn usercmd(&self, number: i32) -> Option<UserCmd> {
-        let cmd = self.core.cmd_at(number);
+    fn usercmd(&mut self, number: i32) -> Option<UserCmd> {
+        // CL_GetUserCmd (cl_cgame.c:146): a future number is the
+        // core's error effect, an overwritten one a clean miss.
+        let (cmd, effects) = self.core.get_usercmd(number);
+        self.pending_effects.extend(effects.effects);
+        let cmd = cmd?;
         Some(UserCmd {
             server_time: cmd.server_time_ms,
             angles: cmd.angles,
@@ -353,44 +410,52 @@ impl Snapshots for ClientState {
 
 impl ClientCommands for ClientState {
     fn argc(&self) -> usize {
-        self.argv.len()
+        self.core.command_argv.len()
     }
     fn argv(&self, n: usize) -> &[u8] {
-        self.argv.get(n).map(|a| a.as_slice()).unwrap_or(&[])
+        self.core
+            .command_argv
+            .get(n)
+            .map(|a| a.as_slice())
+            .unwrap_or(&[])
     }
     fn args(&self) -> Vec<u8> {
         // Stock CG_ARGS joins argv[1..] with spaces.
-        let mut out = Vec::new();
-        for (i, arg) in self.argv.iter().skip(1).enumerate() {
-            if i > 0 {
-                out.push(b' ');
-            }
-            out.extend_from_slice(arg);
+        if self.core.command_argv.len() > 1 {
+            self.core.command_argv[1..].join(&b' ')
+        } else {
+            Vec::new()
         }
-        out
     }
     fn queue(&mut self, text: &[u8]) {
-        self.queued.push(text.to_vec());
+        // Cbuf_AddText: runs after the entry point returns.
+        self.pending_requests.push(Request::RunCommand {
+            command: text.to_vec(),
+            redirect: RedirectTarget::None,
+            capture: false,
+            execute_now: false,
+            insert: false,
+        });
     }
     fn add(&mut self, name: &[u8]) {
-        if !self.game_commands.iter().any(|c| c == name) {
-            self.game_commands.push(name.to_vec());
-        }
         self.core.add_cgame_command(name);
     }
     fn remove(&mut self, name: &[u8]) {
-        self.game_commands.retain(|c| c != name);
         self.core.remove_cgame_command(name);
     }
     fn send_to_server(&mut self, text: &[u8]) {
-        self.to_server.push(text.to_vec());
+        let effects = self.core.add_reliable_command(text, false);
+        self.pending_effects.extend(effects.effects);
     }
 }
 
 impl Log for ClientState {
     fn print(&mut self, text: &[u8]) {
-        self.log.push(text.to_vec());
-        self.services.native_log(text);
+        // Com_Printf: the console and the page log, in effect order.
+        self.pending_effects.push(Effect::Console {
+            line: text.to_vec(),
+            developer: false,
+        });
     }
 }
 
@@ -402,8 +467,19 @@ impl Input for ClientState {
         KeyCatcher(self.core.input.catcher)
     }
     fn set_catcher(&mut self, catcher: KeyCatcher) {
-        self.core.input.catcher = catcher.0;
+        // Key_SetCatcher: a change releases held keys first.
+        let time = self.input_time();
+        let effects = self.core.set_key_catcher(catcher.0, time);
+        self.pending_effects.extend(effects.effects);
         self.console.set_catcher(catcher.0);
+        if self.defer_host_actions {
+            // Deferred hosts settle the retained catcher leg as an
+            // ordered action after the entry point returns.
+            self.pending_actions
+                .push(HostAction::Effect(Effect::Lifecycle {
+                    call: LifecycleCall::SetKeyCatcher { catcher: catcher.0 },
+                }));
+        }
     }
     fn set_cursor_mode(&mut self, mode: CursorMode) {
         self.cursor_mode = mode;
@@ -422,7 +498,15 @@ impl Input for ClientState {
         (key >= 0).then_some(key)
     }
     fn clear_states(&mut self) {
-        let _ = self.core.clear_key_states(self.core.realtime_ms as u32);
+        let time = self.input_time();
+        let effects = self.core.clear_key_states(time);
+        self.pending_effects.extend(effects.effects);
+        // Mirror leg: the retained down/repeat copy zeroes in
+        // settle, without re-entering key routing (the binding-up
+        // effects above already carry the releases).
+        self.pending_effects.push(Effect::Lifecycle {
+            call: LifecycleCall::ClearKeyStates,
+        });
     }
     fn set_usercmd_value(&mut self, weapon: i32, sensitivity: f32) {
         self.core.set_usercmd_value(weapon, sensitivity);
@@ -436,10 +520,12 @@ impl Assets for ClientState {
     fn register_skin(&mut self, name: &[u8]) -> SkinHandle {
         self.services.native_register_skin(name)
     }
-    fn register_shader(&mut self, name: &[u8], no_mip: bool) -> ShaderHandle {
-        self.services.native_register_shader(name, no_mip)
+    fn register_shader(&mut self, name: &[u8], no_mip: bool) -> Result<ShaderHandle, GameFault> {
+        self.services
+            .native_register_shader(name, no_mip)
+            .map_err(Self::fault)
     }
-    fn register_font(&mut self, name: &[u8], point_size: i32) {
+    fn register_font(&mut self, name: &[u8], point_size: i32) -> Option<Font> {
         self.services.native_register_font(name, point_size)
     }
     fn register_sound(&mut self, name: &[u8]) -> SoundHandle {
@@ -459,8 +545,15 @@ impl Assets for ClientState {
         self.services
             .native_tag_transform(model, start_frame, end_frame, fraction, tag)
     }
-    fn remap_shader(&mut self, old: &[u8], new: &[u8], time_offset: &[u8]) {
-        self.services.native_remap_shader(old, new, time_offset)
+    fn remap_shader(
+        &mut self,
+        old: &[u8],
+        new: &[u8],
+        time_offset: &[u8],
+    ) -> Result<(), GameFault> {
+        self.services
+            .native_remap_shader(old, new, time_offset)
+            .map_err(Self::fault)
     }
     fn load_world(&mut self, name: &[u8]) -> Result<(), GameFault> {
         self.services.native_load_world(name).map_err(Self::fault)
@@ -481,10 +574,10 @@ impl Scene for ClientState {
         self.services
             .native_scene_add_light(origin, radius, color, additive)
     }
-    fn render(&mut self, view: &SceneView) {
-        self.services.native_scene_render(view)
+    fn render(&mut self, view: &SceneView) -> Result<(), GameFault> {
+        self.services.native_scene_render(view).map_err(Self::fault)
     }
-    fn light_for_point(&mut self, point: Vec3) -> PointLight {
+    fn light_for_point(&mut self, point: Vec3) -> Option<PointLight> {
         self.services.native_light_for_point(point)
     }
     fn in_pvs(&mut self, a: Vec3, b: Vec3) -> bool {
@@ -512,8 +605,8 @@ impl Sound for ClientState {
     fn start_local_sound(&mut self, sound: SoundHandle, channel: i32) {
         self.services.native_start_local_sound(sound, channel)
     }
-    fn clear_looping(&mut self) {
-        self.services.native_clear_looping()
+    fn clear_looping(&mut self, kill_all: bool) {
+        self.services.native_clear_looping(kill_all)
     }
     fn add_looping(
         &mut self,
@@ -558,14 +651,9 @@ impl Cvars for ClientState {
         Ok(CvarHandle(handle as u32))
     }
     fn read(&self, handle: CvarHandle) -> Result<Option<CvarRead<'_>>, GameFault> {
-        Ok(self.services.native_cvar_read(handle.0 as i32).map(
-            |(count, value, integer, string)| CvarRead {
-                modification_count: count,
-                value,
-                integer,
-                string,
-            },
-        ))
+        self.services
+            .native_cvar_read(handle.0 as i32)
+            .map_err(Self::fault)
     }
     fn set(&mut self, name: &[u8], value: Option<&[u8]>) -> Result<(), GameFault> {
         self.services
@@ -575,11 +663,20 @@ impl Cvars for ClientState {
     fn integer(&self, name: &[u8]) -> i32 {
         self.services.native_cvar_integer(name)
     }
+    fn value(&self, name: &[u8]) -> f32 {
+        self.services.native_cvar_value(name)
+    }
+    fn reset(&mut self, name: &[u8]) {
+        self.services.native_cvar_reset(name)
+    }
+    fn info(&self, flags: CvarFlags) -> Vec<u8> {
+        self.services.native_cvar_info(flags.0 as u32)
+    }
     fn string(&self, name: &[u8]) -> Option<&[u8]> {
         self.services.native_cvar_string(name)
     }
     fn serverinfo(&self) -> Vec<u8> {
-        self.services.native_cvar_serverinfo()
+        self.services.native_cvar_info(CVAR_SERVERINFO as u32)
     }
 }
 
@@ -597,8 +694,8 @@ impl Clock for ClientState {
         self.services.native_clock_ms()
     }
     fn real_time(&mut self) -> contracts::RealTime {
-        // The platform clock leg carries no wall time yet (the
-        // UI_REAL_TIME trap answers the same zeroed shape).
+        // The platform clock leg carries no wall time yet: the
+        // epoch, every field zero.
         contracts::RealTime {
             seconds: 0,
             sec: 0,

@@ -1198,7 +1198,7 @@ impl Scenario {
         let game = Rc::new(RefCell::new(FakeGame::default()));
         let mut host = ServerHost::new(
             Composition {
-                server: runtime::qagame::new,
+                server: Some(runtime::qagame::new),
                 client: Some(runtime::client_game::new),
             },
             Box::new(engine),

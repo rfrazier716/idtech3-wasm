@@ -23,6 +23,10 @@ pub mod completion;
 mod composition;
 pub mod console;
 pub mod cvars;
+/// QVM guest memory views and trap words. Not gated: the server's
+/// bot raw dispatch (botlib's trap ABI, core while `BotDispatch`
+/// is core) reads guest memory through it. The client trap surface
+/// that used it is gated behind `legacy-qvm`.
 pub mod guest;
 pub mod number;
 pub mod observe;

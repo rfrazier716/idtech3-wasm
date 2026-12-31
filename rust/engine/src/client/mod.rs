@@ -14,26 +14,28 @@
 //!   the ordered step/request values mechanism returns.
 //! - `loading`: the host-stepped loading state machine that calls
 //!   the client side between steps.
-//! - `legacy`: the mechanism only the legacy capability set
-//!   (`ClientCtx::legacy`, the cgame+ui adapter) reaches:
-//!   `EXEC_NOW`, nested screen refresh, and the trap families no
-//!   native capability names.
+//! - `legacy` (`legacy-qvm` feature only): the mechanism only the
+//!   legacy capability set (`ClientCtx::legacy`, the cgame+ui
+//!   adapter) reaches: `EXEC_NOW`, nested screen refresh, and the
+//!   trap families no native capability names.
 //! - `console_ui` / `cinematics`: host mechanism moved from
 //!   runtime with the leg.
 
 pub mod cinematics;
 pub mod console_ui;
 mod host;
+#[cfg(feature = "legacy-qvm")]
 mod legacy;
 mod loading;
 pub mod services;
 mod state;
 
 pub use host::{ClientHost, ClientPhase, ConsoleOutcome, ConsoleRoute};
+#[cfg(feature = "legacy-qvm")]
 pub use legacy::{ExecWhen, NestedScreen};
 pub use loading::{LoadingState, LoadingStep};
 pub use services::{
     EXPECTED_FLIP_CROSSINGS, FrameArgs, HostAction, HostStep, InputService, NoInput, NoServices,
-    NoTransport, Request, Resume, RetainedServices, UiTrapOutcome,
+    NoTransport, Request, Resume, RetainedServices,
 };
 pub use state::{ClientState, SnapshotRecord};

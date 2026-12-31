@@ -126,8 +126,11 @@ host-web feature wiring, and the check.
 ## Server host
 
 The server host is Rust: `rust/server` owns the domain state and
-`runtime::ServerHost` owns the game VM, trap dispatch, spawn and
-shutdown sequences, and frame order. The nine C server files are
+`engine::server::ServerHost` owns the spawn and shutdown sequences
+and frame order, and drives the registered `ServerGame` only through
+`contracts` (see Game contracts below). For QVM games that game is
+the qagame adapter (`runtime::qagame`), which owns the VM and its
+trap dispatch. The nine C server files are
 out of the product build; their source stays as reference. The
 binder that once crossed to them is deleted. This section is the
 contract.
@@ -144,11 +147,16 @@ contract.
   pieces `Server` calls directly instead of C calling them through
   decision-helper seams. Those 56 seams (`removed_by = "7.1 Server
   host"`) died at M3.13 (count 56 -> 0, total 366 -> 310).
-- `runtime::ServerHost` is the composition root: it owns `Server`, the
-  game VM, frame order, trap routing, the spawn/packet state machine,
-  and operator commands registered as `runtime` console commands. It
-  holds the `Engine` trait object (below) for services that cannot
-  raise.
+- `engine::server::ServerHost` is the server's composition root: it
+  owns `Server`, the one `ServerGame` the `Composition` registers
+  (built at each spawn), frame order, the spawn/packet state machine,
+  and operator commands registered as console commands. It implements
+  the server capability contexts (`ServerCtx`) over core state and
+  holds the `Engine` trait object (below) for platform services that
+  cannot raise. It never names the VM: the qagame adapter owns it and
+  routes traps, reaching core mechanism the QVM needs at C's points
+  (drops, bot seats, botlib, guest scope) through
+  `ServerCtx::legacy`, which native games cannot name.
 - `rust/server` stays `no_std` with `forbid(unsafe_code)` and only the
   deps `abi`, `collision`, `netcode`, `formats`. Settings are read
   through the `runtime` console API as plain values, never `cvar_t *`.
@@ -326,12 +334,42 @@ faults off the observers only observe and the ledger stays
 byte-identical across the flip. The packet and net observers
 already live on the C side of `NET_SendPacket` and stay there.
 
+## Game contracts
+
+`rust/contracts` is the surface a game is written against:
+`ServerGame` and `ClientGame`, the contexts that lend capability
+traits (world, net, cvars, commands, vfs, clock, log on the server;
+snapshots, assets, scene, draw2d, sound, input, commands, cvars, vfs,
+clock, log on the client), ids, and `GameFault`. An app registers one
+constructor per side in an `engine::Composition` (with a short name
+for host logs); both `None` is the no-game build. A QVM game and a
+native game are the same thing to the hosts: the QVM adapters are
+`ServerGame` / `ClientGame` implementations in the legacy tier.
+
+Every capability method has a real caller, a legacy adapter's trap
+decode or the native proof game (`tools/check-capability-callers.py`,
+in sanity and CI). With `legacy-qvm` off, the legacy capability set
+is not compiled: `tools/check-legacy-symbols.py` scans the linked
+legacy-off modules for its symbols and strings
+(`rust/README.md`, Deletability leg (b)).
+
+The client game is application-lifetime: the host builds it once,
+and a renderer reopen (late packs, a map load, `vid_restart`) reaches
+it as `ClientGame::renderer_restarted`, after which it re-registers
+what it holds. The QVM adapter maps that notice to `UI_SHUTDOWN` then
+`UI_INIT` and keeps cgame; a native game keeps its shell and session
+state. The host has no per-game behavior: the composition's name only
+labels its log lines.
+
 ## Client host and transport
 
 The client host is Rust: `rust/client` owns connection and session
 state, snapshot parse, input and usercmd generation, downloads,
-demo state, and the server browser; `runtime::ClientHost` owns
-cgame dispatch, screen orchestration, and client frame order. It
+demo state, and the server browser; `engine::client::ClientHost`
+owns the one application-lifetime `ClientGame`, its phases (shell,
+loading, session, console fallback), screen orchestration and client
+frame order, and drives the game only through `contracts`. For QVM
+games that game is the cgame+ui adapter (`runtime::client_game`). It
 is the only product client: the ten C client and transport files
 are out of the build, their source retained as reference, with no
 flag and no C fallback. Channel sequencing and message parsing are
@@ -348,11 +386,25 @@ section is the contract.
   the sanctioned deps `abi`, `netcode`, and `formats`. Prediction
   movement stays in the cgame guest; the host moves commands, snapshot
   state, and timing inputs, not physics.
-- `runtime::ClientHost` is the composition root: cgame VM ownership,
-  trap routing, frame order with `ServerHost`, transport intake, and
-  renderer/audio/UI/console/cinematic retained-service calls. Settings
-  arrive as plain values through the runtime console API, never as
+- `engine::client::ClientHost` is the client's composition root: it
+  builds the registered `ClientGame` once per application (a renderer
+  restart is a `renderer_restarted` notice to the same instance, never
+  a rebuild), sequences frames with `ServerHost`, takes transport
+  intake, and implements the client capability contexts
+  (`ClientCtx`, `ShellCtx`, `SessionCtx`) over `ClientState` and the
+  platform services (`RetainedServices`, whose `native_*` methods are
+  the one body of each renderer, sound, file and cvar capability).
+  Settings arrive as plain values through the console API, never as
   `cvar_t *`.
+- The cgame+ui adapter owns both VMs. It decodes every capability
+  trap onto the same contexts a native game gets, so a QVM trap and a
+  native call run one implementation. Only the legacy set stays
+  trap-shaped on the services, behind the `legacy-qvm` feature: file
+  handles, `CG_CM_*` collision, PC parser, cinematics, entity tokens,
+  memory and math, clipboard, client state, LAN cache. The adapter
+  also keeps the module plumbing (`EXEC_NOW`/`EXEC_INSERT`,
+  `*_UPDATESCREEN`, the glconfig and gamestate images, the LAN
+  browser) on `ClientState`, reached through `ClientCtx::legacy`.
 - Guest memory stays guest memory. Snapshot entities and player state
   are read and written through `abi` views where the protocol or guest
   owns them; Rust does not mirror `clientActive_t`,

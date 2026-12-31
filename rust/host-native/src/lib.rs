@@ -638,6 +638,7 @@ mod tests {
         );
         assert_eq!(recv_wait(&mut right).bytes, vec![0xA5; 1400]);
     }
+    #[cfg(feature = "legacy-qvm")]
     #[test]
     fn udp_client_host_challenge_connect_disconnect_scenario() {
         if !udp_send_permitted() {
@@ -703,12 +704,10 @@ mod tests {
             userinfo: br"\name\Tester\rate\25000\snaps\20\model\sarge/default".to_vec(),
             ..ClientSettings::default()
         };
-        fn no_server() -> Box<dyn runtime::engine::contracts::ServerGame> {
-            unreachable!("client scenario never builds the server game")
-        }
         let mut host = ClientHost::new(
             Composition {
-                server: no_server,
+                name: "test",
+                server: None,
                 client: None,
             },
             ClientCore::new(settings),

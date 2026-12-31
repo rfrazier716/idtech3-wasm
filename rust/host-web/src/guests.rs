@@ -1,26 +1,25 @@
-//! Guest-host composition: cgame, UI, and game trap
-//! dispatch settled against the composed subsystems.
+//! Guest-host composition: the client host's platform services
+//! and the server host's `Engine`, settled against the composed
+//! subsystems.
 //!
-//! `GuestServices` is the `RetainedServices` the raw
-//! module's `ClientHost` carries. It owns the renderer,
-//! the composition host (files, packs, cinematics, AVI),
-//! and the mixer, so a service trap settles live against
-//! the same values the engine step settles, in trap
-//! order, with no C shim and no binder crossing. Scene
-//! submission is the cgame trap table: clear, add entity,
-//! poly, and light, render scene, set color, draw pic,
-//! register model, skin, shader, and font, load world,
-//! remap shader, model bounds, lerp tag, light for point.
-//! Sound traps settle on the mixer bank and voices.
-//! Filesystem traps settle on the storage cache and the
-//! mounted packs. Cvar traps settle on the runtime cvar
-//! store with the guest copy layout `vmCvar_t` carries.
-//! Cinematic traps settle on the composition cinematic
-//! player. Collision traps settle on a composed
-//! `collision::Space` loaded from cache or packs, PC
-//! parser traps on a shared script `SourceSet` fed by
-//! the same files, and the background track streams
-//! decoded PCM into mixer raw stream 0, intro then loop.
+//! `GuestServices` is the `RetainedServices` the raw module's
+//! `ClientHost` carries. It owns the renderer, the composition host
+//! (files, packs, cinematics, AVI) and the mixer, so a capability
+//! call settles live against the same values the engine step
+//! settles, in call order, with no C shim and no binder crossing.
+//! Its `native_*` methods are the one body of each client
+//! capability (renderer registration and scene, 2D, sound, files,
+//! cvars): a native game reaches them through `ClientCtx`, and the
+//! QVM adapter decodes its capability traps onto the same contexts.
+//! The background track streams decoded PCM into mixer raw stream
+//! 0, intro then loop.
+//!
+//! The legacy set keeps trap-shaped bodies here, behind the
+//! `legacy-qvm` feature (`cgame_trap` / `ui_trap`): file handles
+//! over the storage cache and mounted packs, `CG_CM_*` collision on
+//! a composed `collision::Space`, the PC parser on a shared script
+//! `SourceSet`, cinematics on the composition player, entity
+//! tokens, memory and math, clipboard, client state, LAN cache.
 //!
 //! `CompositionEngine` is the server host's `Engine`:
 //! filesystem over the same cache shape, packets queued
@@ -47,21 +46,26 @@ use runtime::audio::spatial::SpatialVec;
 use runtime::bots::dispatch::{BotDispatch, CBackend, DispatchAnswer};
 use runtime::bots::instance::{BotHost, HostTrace};
 use runtime::client::Step;
-use runtime::collision::{Bounds, Pose, Rules, Scratch, Space, Sweep, Trace, Vec3};
+#[cfg(feature = "legacy-qvm")]
+use runtime::collision::{Bounds, Pose, Rules, Sweep, Trace};
+use runtime::collision::{Scratch, Space, Vec3};
 use runtime::engine::client::services::{FrameArgs, InputService, RetainedServices};
 use runtime::engine::server::{
     Address, BotTrapAnswer, BotWorld, Engine, FileHandle, FsSeek, FsWriteMode, HarnessTick,
     PakChecksums, VmExport,
 };
-use runtime::guest::{GuestAccess, Trap};
+#[cfg(any(feature = "legacy-qvm", feature = "harness"))]
+use runtime::guest::GuestAccess;
+use runtime::guest::Trap;
 use runtime::render::gpu::Gpu;
 use runtime::render::renderer::Renderer;
 use runtime::render::scene3d::{SceneDef, SceneEntity, ScenePolyVert};
-use runtime::script::{FileLoader, SourceSet};
-use runtime::{ClientCore, Cvars, Fault, GuestCopy, Output};
+#[cfg(feature = "legacy-qvm")]
+use runtime::script::FileLoader;
+use runtime::script::SourceSet;
+use runtime::{ClientCore, Cvars, Fault, Output};
 
 use crate::composition::CompositionHost;
-use crate::contract::HostRequest;
 use crate::instrument::{self, Guest, Instrument};
 
 /// Input arrives as host events settled in composition;
@@ -139,8 +143,10 @@ fn decode_track(bytes: &[u8]) -> Option<(Vec<u8>, u32, u8, u16)> {
 
 /// Script file loader over the composition cache and
 /// mounted packs, the cgame PC trap feed.
+#[cfg(feature = "legacy-qvm")]
 struct HostLoader<'a>(&'a mut CompositionHost);
 
+#[cfg(feature = "legacy-qvm")]
 impl FileLoader for HostLoader<'_> {
     fn load(&mut self, filename: &str) -> Option<Vec<u8>> {
         self.0.read_named(filename)
@@ -149,8 +155,10 @@ impl FileLoader for HostLoader<'_> {
 
 /// Script file loader over a synced file snapshot, the
 /// bot PC trap feed.
+#[cfg(feature = "legacy-qvm")]
 struct SnapshotLoader<'a>(&'a BTreeMap<String, Vec<u8>>);
 
+#[cfg(feature = "legacy-qvm")]
 impl FileLoader for SnapshotLoader<'_> {
     fn load(&mut self, filename: &str) -> Option<Vec<u8>> {
         self.0.get(filename).cloned().or_else(|| {
@@ -170,7 +178,9 @@ pub struct GuestServices<G: Gpu + 'static> {
     pub mixer: Mixer,
     pub cvars: Cvars,
     pub out: Output,
+    #[cfg(feature = "legacy-qvm")]
     files: BTreeMap<i32, OpenFile>,
+    #[cfg(feature = "legacy-qvm")]
     next_file: i32,
     pub scene_traps: u64,
     pub sound_traps: u64,
@@ -198,7 +208,9 @@ impl<G: Gpu> GuestServices<G> {
             mixer,
             cvars: Cvars::default(),
             out: Output::default(),
+            #[cfg(feature = "legacy-qvm")]
             files: BTreeMap::new(),
+            #[cfg(feature = "legacy-qvm")]
             next_file: 1,
             scene_traps: 0,
             sound_traps: 0,
@@ -241,6 +253,179 @@ impl<G: Gpu> GuestServices<G> {
         host.decide(settings, frame, &self.space, &mut self.scratch)
     }
 
+    fn register_sound_named(&mut self, name: &str) -> i32 {
+        self.sound_traps += 1;
+        let now = self.host.clock_ms;
+        match self.mixer.reserve_sound(name) {
+            Ok(Reservation::Ready(id)) => id.0 as i32,
+            Ok(Reservation::NeedsLoad(id)) => {
+                // Install from the cache and packs: WAV
+                // directly, Ogg Vorbis and Opus through
+                // the formats decoders (E3 legs).
+                let installed = self.host.read_named(name).is_some_and(|bytes| {
+                    if self.mixer.install_wav_bytes(id, &bytes, now).is_ok() {
+                        return true;
+                    }
+                    if let Ok(mut decoder) = runtime::formats::vorbis::VorbisDecoder::new(&bytes) {
+                        let info = decoder.info();
+                        let mut pcm: Vec<i16> = Vec::new();
+                        loop {
+                            match decoder.read(16384) {
+                                Ok(chunk) if !chunk.is_empty() => pcm.extend_from_slice(&chunk),
+                                _ => break,
+                            }
+                        }
+                        if !pcm.is_empty() {
+                            let raw: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+                            let frames = pcm.len() / info.channels.max(1) as usize;
+                            return self
+                                .mixer
+                                .install_pcm_bytes(
+                                    id,
+                                    &raw,
+                                    info.channels as u16,
+                                    2,
+                                    info.sample_rate,
+                                    frames,
+                                    now,
+                                )
+                                .is_ok();
+                        }
+                    }
+                    if let Ok((info, pcm)) = runtime::formats::opus::decode_opus_file(&bytes) {
+                        let raw: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+                        let frames = pcm.len() / info.channels.max(1) as usize;
+                        return self
+                            .mixer
+                            .install_pcm_bytes(
+                                id,
+                                &raw,
+                                info.channels as u16,
+                                2,
+                                info.sample_rate,
+                                frames,
+                                now,
+                            )
+                            .is_ok();
+                    }
+                    false
+                });
+                if !installed {
+                    self.mixer.mark_sound_missing(id);
+                    return 0;
+                }
+                id.0 as i32
+            }
+            Err(_) => 0,
+        }
+    }
+
+    /// `S_StartBackgroundTrack(intro, loop)`: empty intro
+    /// stops, empty loop loops the intro. Decode failure
+    /// leaves no stream, as a codec open failure does.
+    pub fn start_background(&mut self, intro: &str, loop_name: &str) {
+        self.sound_traps += 1;
+        if intro.is_empty() {
+            self.stop_background();
+            return;
+        }
+        let loop_name = if loop_name.is_empty() {
+            intro
+        } else {
+            loop_name
+        };
+        self.background_track = Some((String::from(intro), String::from(loop_name)));
+        self.background = self
+            .host
+            .read_named(intro)
+            .and_then(|bytes| decode_track(&bytes))
+            .map(|(pcm, rate, width, channels)| BackgroundTrack {
+                pcm,
+                rate,
+                width,
+                channels,
+                pos_frames: 0,
+                loop_name: String::from(loop_name),
+            });
+    }
+
+    /// `S_StopBackgroundTrack`: close the stream and
+    /// reset raw stream 0.
+    pub fn stop_background(&mut self) {
+        self.background_track = None;
+        self.background = None;
+        self.mixer.reset_raw_stream(0);
+    }
+
+    /// `S_UpdateBackgroundTrack`: top mixer raw stream 0
+    /// up from the decoded track at music volume, rolling
+    /// intro into loop and loop into itself at the end.
+    pub fn feed_background(&mut self, settings: &MixSettings) {
+        loop {
+            let Some(track) = self.background.as_ref() else {
+                return;
+            };
+            let want =
+                self.mixer
+                    .music_pull_frames(track.rate, track.width, track.channels, 64 * 1024);
+            if want == 0 {
+                return;
+            }
+            let track = self.background.as_mut().expect("checked");
+            let remaining = track.frames().saturating_sub(track.pos_frames);
+            if remaining == 0 {
+                // Roll into the loop track; a loop that
+                // will not decode ends the stream.
+                let loop_name = track.loop_name.clone();
+                match self
+                    .host
+                    .read_named(&loop_name)
+                    .and_then(|bytes| decode_track(&bytes))
+                {
+                    Some((pcm, rate, width, channels)) => {
+                        self.background = Some(BackgroundTrack {
+                            pcm,
+                            rate,
+                            width,
+                            channels,
+                            pos_frames: 0,
+                            loop_name,
+                        });
+                        continue;
+                    }
+                    None => {
+                        self.background = None;
+                        return;
+                    }
+                }
+            }
+            let take = want.min(remaining);
+            let frame_bytes = usize::from(track.width) * usize::from(track.channels);
+            let start = track.pos_frames * frame_bytes;
+            let chunk: Vec<u8> = track.pcm[start..start + take * frame_bytes].to_vec();
+            let (rate, width, channels) = (track.rate, track.width, track.channels);
+            track.pos_frames += take;
+            self.mixer.push_raw_samples(
+                0,
+                take,
+                rate,
+                width,
+                channels,
+                &chunk,
+                settings.music_volume,
+                -1,
+                settings,
+            );
+            if take < want {
+                continue;
+            }
+            return;
+        }
+    }
+}
+
+#[cfg(feature = "legacy-qvm")]
+impl<G: Gpu> GuestServices<G> {
     fn bad(&self, kind: &str, number: i32) -> Fault {
         Fault::Drop(alloc::format!("Bad {kind} system trap: {number}"))
     }
@@ -254,85 +439,6 @@ impl<G: Gpu> GuestServices<G> {
             return [0.0; 3];
         }
         guest.vec3(addr as u32)
-    }
-
-    /// vmCvar_t guest copy: handle, modification count,
-    /// value, integer, string[256].
-    fn write_cvar_copy(&self, guest: &mut dyn GuestAccess, addr: i32, copy: &GuestCopy) {
-        if addr == 0 {
-            return;
-        }
-        let at = addr as u32;
-        guest.set_word(at, copy.handle);
-        guest.set_word(at + 4, copy.modification_count);
-        guest.set_float(at + 8, copy.value);
-        guest.set_word(at + 12, copy.integer);
-        guest.write_buffer(
-            at + 16,
-            256,
-            &copy.string,
-            runtime::guest::BufferFill::Strncpyz,
-        );
-    }
-
-    fn read_cvar_copy(guest: &dyn GuestAccess, addr: i32) -> GuestCopy {
-        let at = addr as u32;
-        GuestCopy {
-            handle: guest.word(at),
-            modification_count: guest.word(at + 4),
-            value: guest.float(at + 8),
-            integer: guest.word(at + 12),
-            string: Vec::new(),
-        }
-    }
-
-    fn cvar_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
-        match trap.number {
-            // Register: guest copy, name, default, flags.
-            // UI register is 50 with the same argument shape.
-            3 | 50 => {
-                let name = guest.string(trap.arg(2) as u32);
-                let value = guest.string(trap.arg(3) as u32);
-                let handle =
-                    self.cvars
-                        .register(&name, &value, trap.arg(4) as u32, &mut self.out)?;
-                let mut copy = GuestCopy {
-                    handle: handle as i32,
-                    modification_count: -1,
-                    ..GuestCopy::default()
-                };
-                self.cvars.update(&mut copy, None)?;
-                self.write_cvar_copy(guest, trap.arg(1), &copy);
-                Ok(0)
-            }
-            // Update: guest copy. UI update is 51.
-            4 | 51 => {
-                let mut copy = Self::read_cvar_copy(guest, trap.arg(1));
-                if self.cvars.update(&mut copy, None)? {
-                    self.write_cvar_copy(guest, trap.arg(1), &copy);
-                }
-                Ok(0)
-            }
-            5 => {
-                let name = guest.string(trap.arg(1) as u32);
-                let value = guest.string(trap.arg(2) as u32);
-                self.cvars
-                    .set_safe(&name, Some(value.as_slice()), &mut self.out)?;
-                Ok(0)
-            }
-            6 => {
-                let name = guest.string(trap.arg(1) as u32);
-                let value = self.cvars.string(&name);
-                guest.write_buffer(
-                    trap.arg(2) as u32,
-                    trap.arg(3),
-                    value,
-                    runtime::guest::BufferFill::Strncpyz,
-                );
-                Ok(0)
-            }
-            _ => Err(self.bad("cgame", trap.number)),
-        }
     }
 
     /// Filesystem traps shared by cgame (10-13, 89) and
@@ -445,326 +551,6 @@ impl<G: Gpu> GuestServices<G> {
         }
     }
 
-    fn sound_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
-        self.sound_traps += 1;
-        let now = self.host.clock_ms;
-        match trap.number {
-            28 => {
-                let origin = (trap.arg(1) != 0).then(|| SpatialVec(Self::vec3(guest, trap.arg(1))));
-                let _ = self.mixer.play_spatial(
-                    origin,
-                    trap.arg(2),
-                    trap.arg(3),
-                    trap.arg(4),
-                    false,
-                    now,
-                );
-                Ok(0)
-            }
-            29 | 32 => {
-                // StartLocalSound(handle, channel); UI
-                // start-local is 32 with the same shape.
-                let _ = self.mixer.play_local(trap.arg(1), trap.arg(2), now);
-                Ok(0)
-            }
-            30 => {
-                self.mixer.prune_loops(trap.arg(1) != 0);
-                Ok(0)
-            }
-            31 | 80 => {
-                let origin = SpatialVec(Self::vec3(guest, trap.arg(2)));
-                let velocity = SpatialVec(Self::vec3(guest, trap.arg(3)));
-                if trap.number == 31 {
-                    let _ = self.mixer.attach_frame_loop(
-                        trap.arg(1),
-                        origin,
-                        velocity,
-                        trap.arg(4),
-                        now,
-                        false,
-                    );
-                } else {
-                    let _ =
-                        self.mixer
-                            .attach_ambient_loop(trap.arg(1), origin, velocity, trap.arg(4));
-                }
-                Ok(0)
-            }
-            81 => {
-                self.mixer.halt_entity_loop(trap.arg(1));
-                Ok(0)
-            }
-            33 => {
-                // Respatialize(entity, origin, axis, inwater)
-                let origin = SpatialVec(Self::vec3(guest, trap.arg(2)));
-                let axis_addr = trap.arg(3) as u32;
-                let axes = [
-                    SpatialVec(guest.vec3(axis_addr)),
-                    SpatialVec(guest.vec3(axis_addr + 12)),
-                    SpatialVec(guest.vec3(axis_addr + 24)),
-                ];
-                self.mixer.update_listener(trap.arg(1), origin, axes, now);
-                Ok(0)
-            }
-            _ => Err(self.bad("cgame", trap.number)),
-        }
-    }
-
-    fn register_sound(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
-        let name = Self::guest_string(guest, trap, 1);
-        Ok(self.register_sound_named(&name))
-    }
-
-    fn register_sound_named(&mut self, name: &str) -> i32 {
-        self.sound_traps += 1;
-        let now = self.host.clock_ms;
-        match self.mixer.reserve_sound(name) {
-            Ok(Reservation::Ready(id)) => id.0 as i32,
-            Ok(Reservation::NeedsLoad(id)) => {
-                // Install from the cache and packs: WAV
-                // directly, Ogg Vorbis and Opus through
-                // the formats decoders (E3 legs).
-                let installed = self.host.read_named(name).is_some_and(|bytes| {
-                    if self.mixer.install_wav_bytes(id, &bytes, now).is_ok() {
-                        return true;
-                    }
-                    if let Ok(mut decoder) = runtime::formats::vorbis::VorbisDecoder::new(&bytes) {
-                        let info = decoder.info();
-                        let mut pcm: Vec<i16> = Vec::new();
-                        loop {
-                            match decoder.read(16384) {
-                                Ok(chunk) if !chunk.is_empty() => pcm.extend_from_slice(&chunk),
-                                _ => break,
-                            }
-                        }
-                        if !pcm.is_empty() {
-                            let raw: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
-                            let frames = pcm.len() / info.channels.max(1) as usize;
-                            return self
-                                .mixer
-                                .install_pcm_bytes(
-                                    id,
-                                    &raw,
-                                    info.channels as u16,
-                                    2,
-                                    info.sample_rate,
-                                    frames,
-                                    now,
-                                )
-                                .is_ok();
-                        }
-                    }
-                    if let Ok((info, pcm)) = runtime::formats::opus::decode_opus_file(&bytes) {
-                        let raw: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
-                        let frames = pcm.len() / info.channels.max(1) as usize;
-                        return self
-                            .mixer
-                            .install_pcm_bytes(
-                                id,
-                                &raw,
-                                info.channels as u16,
-                                2,
-                                info.sample_rate,
-                                frames,
-                                now,
-                            )
-                            .is_ok();
-                    }
-                    false
-                });
-                if !installed {
-                    self.mixer.mark_sound_missing(id);
-                    return 0;
-                }
-                id.0 as i32
-            }
-            Err(_) => 0,
-        }
-    }
-
-    fn scene_trap(
-        &mut self,
-        number: i32,
-        trap: &Trap,
-        guest: &mut dyn GuestAccess,
-    ) -> Result<i32, Fault> {
-        self.scene_traps += 1;
-        // Split borrows: renderer and host are disjoint
-        // fields; take the renderer out for the call.
-        let Some(mut renderer) = self.renderer.take() else {
-            // No GL grant yet: registration answers 0 and
-            // scene submission drops, as a renderer that
-            // never opened does in C before vid init.
-            return Ok(0);
-        };
-        let result = self.scene_trap_live(&mut renderer, number, trap, guest);
-        self.renderer = Some(renderer);
-        result
-    }
-
-    fn scene_trap_live(
-        &mut self,
-        renderer: &mut Renderer<G>,
-        number: i32,
-        trap: &Trap,
-        guest: &mut dyn GuestAccess,
-    ) -> Result<i32, Fault> {
-        let host = &mut self.host;
-        match number {
-            36 => {
-                let name = Self::guest_string(guest, trap, 1);
-                renderer
-                    .load_world(&name, host)
-                    .map_err(|f| Fault::Drop(f.message))?;
-                Ok(0)
-            }
-            37 => Ok(renderer.register_model(&Self::guest_string(guest, trap, 1), host)),
-            38 => Ok(renderer.register_skin(&Self::guest_string(guest, trap, 1), host)),
-            39 => renderer
-                .register_shader(&Self::guest_string(guest, trap, 1), true, host)
-                .map_err(|f| Fault::Drop(f.message)),
-            57 => renderer
-                .register_shader(&Self::guest_string(guest, trap, 1), false, host)
-                .map_err(|f| Fault::Drop(f.message)),
-            40 => {
-                renderer.clear_scene();
-                Ok(0)
-            }
-            41 => {
-                let entity = parse_ref_entity(guest, trap.arg(1) as u32);
-                renderer.add_ref_entity(entity, host);
-                Ok(0)
-            }
-            42 | 87 => {
-                let num_verts = trap.arg(2).max(0) as usize;
-                let num_polys = if number == 42 {
-                    1
-                } else {
-                    trap.arg(4).max(0) as usize
-                };
-                let base = trap.arg(3) as u32;
-                for poly in 0..num_polys {
-                    let mut verts = Vec::with_capacity(num_verts);
-                    for v in 0..num_verts {
-                        let at = base + ((poly * num_verts + v) * 24) as u32;
-                        let mut modulate = [0u8; 4];
-                        guest.bytes(at + 20, &mut modulate);
-                        verts.push(ScenePolyVert {
-                            xyz: guest.vec3(at),
-                            st: [guest.float(at + 12), guest.float(at + 16)],
-                            modulate,
-                        });
-                    }
-                    renderer.add_poly(trap.arg(1), &verts, host);
-                }
-                Ok(0)
-            }
-            43 | 85 => {
-                let origin = Self::vec3(guest, trap.arg(1));
-                renderer.add_light(
-                    origin,
-                    trap.float_arg(2),
-                    [trap.float_arg(3), trap.float_arg(4), trap.float_arg(5)],
-                    number == 85,
-                );
-                Ok(0)
-            }
-            44 => {
-                let scene = parse_ref_def(guest, trap.arg(1) as u32);
-                renderer
-                    .render_scene(&scene, host)
-                    .map_err(|f| Fault::Drop(f.message))?;
-                Ok(0)
-            }
-            45 => {
-                if trap.arg(1) == 0 {
-                    renderer.set_color(None);
-                } else {
-                    let at = trap.arg(1) as u32;
-                    renderer.set_color(Some([
-                        guest.float(at),
-                        guest.float(at + 4),
-                        guest.float(at + 8),
-                        guest.float(at + 12),
-                    ]));
-                }
-                Ok(0)
-            }
-            46 => {
-                renderer.draw_stretch_pic(
-                    trap.float_arg(1),
-                    trap.float_arg(2),
-                    trap.float_arg(3),
-                    trap.float_arg(4),
-                    trap.float_arg(5),
-                    trap.float_arg(6),
-                    trap.float_arg(7),
-                    trap.float_arg(8),
-                    trap.arg(9),
-                    host,
-                );
-                Ok(0)
-            }
-            47 => {
-                let bounds = renderer.model_bounds(trap.arg(1));
-                guest.write_bytes(trap.arg(2) as u32, &vec3_bytes(bounds[0]));
-                guest.write_bytes(trap.arg(3) as u32, &vec3_bytes(bounds[1]));
-                Ok(0)
-            }
-            48 => {
-                // LerpTag(tag, handle, start, end, frac, name)
-                let name = Self::guest_string(guest, trap, 6);
-                match renderer.lerp_tag(
-                    trap.arg(2),
-                    trap.arg(3),
-                    trap.arg(4),
-                    trap.float_arg(5),
-                    &name,
-                    host,
-                ) {
-                    Some(placement) => {
-                        write_placement(guest, trap.arg(1) as u32, &placement);
-                        Ok(1)
-                    }
-                    None => Ok(0),
-                }
-            }
-            59 => {
-                // RegisterFont(name, pointSize, fontInfo)
-                let name = Self::guest_string(guest, trap, 1);
-                match renderer.register_font(&name, trap.arg(2), host) {
-                    Some(font) => {
-                        write_font(guest, trap.arg(3) as u32, &font);
-                        Ok(0)
-                    }
-                    None => Ok(0),
-                }
-            }
-            73 => {
-                let point = Self::vec3(guest, trap.arg(1));
-                match renderer.light_for_point(point) {
-                    Some(light) => {
-                        guest.write_bytes(trap.arg(2) as u32, &vec3_bytes(light.ambient));
-                        guest.write_bytes(trap.arg(3) as u32, &vec3_bytes(light.directed));
-                        guest.write_bytes(trap.arg(4) as u32, &vec3_bytes(light.toward));
-                        Ok(1)
-                    }
-                    None => Ok(0),
-                }
-            }
-            79 => {
-                let old = Self::guest_string(guest, trap, 1);
-                let new = Self::guest_string(guest, trap, 2);
-                let offset = Self::guest_string(guest, trap, 3);
-                renderer
-                    .remap_shader(&old, &new, &offset, host)
-                    .map_err(|f| Fault::Drop(f.message))?;
-                Ok(0)
-            }
-            _ => Err(self.bad("cgame", number)),
-        }
-    }
-
     fn cin_trap(
         &mut self,
         number: i32,
@@ -805,109 +591,6 @@ impl<G: Gpu> GuestServices<G> {
         })
     }
 
-    /// `S_StartBackgroundTrack(intro, loop)`: empty intro
-    /// stops, empty loop loops the intro. Decode failure
-    /// leaves no stream, as a codec open failure does.
-    pub fn start_background(&mut self, intro: &str, loop_name: &str) {
-        self.sound_traps += 1;
-        if intro.is_empty() {
-            self.stop_background();
-            return;
-        }
-        let loop_name = if loop_name.is_empty() {
-            intro
-        } else {
-            loop_name
-        };
-        self.background_track = Some((String::from(intro), String::from(loop_name)));
-        self.background = self
-            .host
-            .read_named(intro)
-            .and_then(|bytes| decode_track(&bytes))
-            .map(|(pcm, rate, width, channels)| BackgroundTrack {
-                pcm,
-                rate,
-                width,
-                channels,
-                pos_frames: 0,
-                loop_name: String::from(loop_name),
-            });
-    }
-
-    /// `S_StopBackgroundTrack`: close the stream and
-    /// reset raw stream 0.
-    pub fn stop_background(&mut self) {
-        self.background_track = None;
-        self.background = None;
-        self.mixer.reset_raw_stream(0);
-    }
-
-    /// `S_UpdateBackgroundTrack`: top mixer raw stream 0
-    /// up from the decoded track at music volume, rolling
-    /// intro into loop and loop into itself at the end.
-    pub fn feed_background(&mut self, settings: &MixSettings) {
-        loop {
-            let Some(track) = self.background.as_ref() else {
-                return;
-            };
-            let want =
-                self.mixer
-                    .music_pull_frames(track.rate, track.width, track.channels, 64 * 1024);
-            if want == 0 {
-                return;
-            }
-            let track = self.background.as_mut().expect("checked");
-            let remaining = track.frames().saturating_sub(track.pos_frames);
-            if remaining == 0 {
-                // Roll into the loop track; a loop that
-                // will not decode ends the stream.
-                let loop_name = track.loop_name.clone();
-                match self
-                    .host
-                    .read_named(&loop_name)
-                    .and_then(|bytes| decode_track(&bytes))
-                {
-                    Some((pcm, rate, width, channels)) => {
-                        self.background = Some(BackgroundTrack {
-                            pcm,
-                            rate,
-                            width,
-                            channels,
-                            pos_frames: 0,
-                            loop_name,
-                        });
-                        continue;
-                    }
-                    None => {
-                        self.background = None;
-                        return;
-                    }
-                }
-            }
-            let take = want.min(remaining);
-            let frame_bytes = usize::from(track.width) * usize::from(track.channels);
-            let start = track.pos_frames * frame_bytes;
-            let chunk: Vec<u8> = track.pcm[start..start + take * frame_bytes].to_vec();
-            let (rate, width, channels) = (track.rate, track.width, track.channels);
-            track.pos_frames += take;
-            self.mixer.push_raw_samples(
-                0,
-                take,
-                rate,
-                width,
-                channels,
-                &chunk,
-                settings.music_volume,
-                -1,
-                settings,
-            );
-            if take < want {
-                continue;
-            }
-            return;
-        }
-    }
-
     fn pose(guest: &dyn GuestAccess, origin_addr: i32, angles_addr: i32) -> Pose {
         let origin = Vec3(Self::vec3(guest, origin_addr));
         let axes = if angles_addr == 0 {
@@ -933,8 +616,9 @@ impl<G: Gpu> GuestServices<G> {
         }
     }
 
-    /// Collision traps 18-27, 82-84, and in-PVS 88,
-    /// settled on the composed collision world. Load
+    /// Collision traps 18-27, 82-84 (the legacy set's
+    /// CG_CM_* family), settled on the composed collision
+    /// world. In-PVS (88) decodes onto `Scene::in_pvs`. Load
     /// model (21) has no C case in the retained dispatch
     /// and drops loudly here too.
     fn collision_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
@@ -1082,13 +766,6 @@ impl<G: Gpu> GuestServices<G> {
                 }
                 Ok(output.fragments.len() as i32)
             }
-            88 => {
-                // R_inPVS(p1, p2): no map or no visibility
-                // data answers visible, as CM_InViewPVS.
-                let eye = Vec3(Self::vec3(guest, trap.arg(1)));
-                let target = Vec3(Self::vec3(guest, trap.arg(2)));
-                Ok(i32::from(self.space.sees(eye, target).unwrap_or(true)))
-            }
             _ => Err(self.bad("cgame", trap.number)),
         }
     }
@@ -1126,6 +803,21 @@ impl<G: Gpu> GuestServices<G> {
         };
         let _ = guest;
         Ok((value as f32).to_bits() as i32)
+    }
+    /// Cgame PC parser traps 64-68 on the shared script
+    /// set, fed by the composition cache and packs. The
+    /// UI dispatch owns its set on ClientHost; both are
+    /// the same `SourceSet` contract over the same files.
+    fn pc_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
+        // Take the set out so the loader can borrow the
+        // host files while the set mutates.
+        let mut script = core::mem::replace(&mut self.script, SourceSet::new());
+        let result = pc_trap_on(&mut script, &mut HostLoader(&mut self.host), trap, guest);
+        self.script = script;
+        match result {
+            Some(value) => Ok(value),
+            None => Err(self.bad("cgame", trap.number)),
+        }
     }
 }
 
@@ -1315,6 +1007,7 @@ impl<G: Gpu> GuestServices<G> {
     }
 }
 
+#[cfg(feature = "legacy-qvm")]
 /// Writes `trace_t` (56 bytes: allsolid 0, startsolid
 /// 4, fraction 8, endpos 12, plane normal 24, dist 36,
 /// type 40, signbits 41, surfaceFlags 44, contents 48,
@@ -1335,6 +1028,7 @@ fn write_trace(guest: &mut dyn GuestAccess, at: u32, trace: &Trace) {
     guest.set_word(at + 52, trace.entity_num);
 }
 
+#[cfg(feature = "legacy-qvm")]
 fn vec3_bytes(v: [f32; 3]) -> [u8; 12] {
     let mut out = [0u8; 12];
     for (i, c) in v.iter().enumerate() {
@@ -1343,8 +1037,9 @@ fn vec3_bytes(v: [f32; 3]) -> [u8; 12] {
     out
 }
 
-/// refEntity_t guest layout, 140 bytes (binder CRefEntity
-/// asserts the same offsets against the C struct).
+/// The harness scene record format (refEntity_t layout, 140
+/// bytes); harness instrumentation only, not a trap body.
+#[cfg(feature = "harness")]
 fn parse_ref_entity(guest: &dyn GuestAccess, at: u32) -> SceneEntity {
     let axis = [
         guest.vec3(at + 28),
@@ -1384,7 +1079,9 @@ fn parse_ref_entity(guest: &dyn GuestAccess, at: u32) -> SceneEntity {
     }
 }
 
-/// refdef_t guest layout, 368 bytes.
+/// The harness scene record format (refdef_t layout, 368
+/// bytes); harness instrumentation only.
+#[cfg(feature = "harness")]
 fn parse_ref_def(guest: &dyn GuestAccess, at: u32) -> SceneDef {
     let mut areamask = [0u8; 32];
     guest.bytes(at + 80, &mut areamask);
@@ -1410,42 +1107,6 @@ fn parse_ref_def(guest: &dyn GuestAccess, at: u32) -> SceneDef {
         areamask,
         text,
     }
-}
-
-fn write_placement(
-    guest: &mut dyn GuestAccess,
-    at: u32,
-    placement: &runtime::formats::model::Placement,
-) {
-    // orientation_t: origin, then axis[3].
-    guest.write_bytes(at, &vec3_bytes(placement.origin));
-    for (i, axis) in placement.axes.iter().enumerate() {
-        guest.write_bytes(at + 12 + (i * 12) as u32, &vec3_bytes(*axis));
-    }
-}
-
-fn write_font(guest: &mut dyn GuestAccess, at: u32, font: &runtime::render::typeface::FontData) {
-    // fontInfo_t: glyphs[256] of glyphInfo_t (12 words +
-    // shaderName[32] = 80 bytes), glyphScale, name[64].
-    for (i, glyph) in font.glyphs.iter().enumerate() {
-        let g = at + (i * 80) as u32;
-        guest.set_word(g, glyph.height);
-        guest.set_word(g + 4, glyph.top);
-        guest.set_word(g + 8, glyph.bottom);
-        guest.set_word(g + 12, glyph.pitch);
-        guest.set_word(g + 16, glyph.x_skip);
-        guest.set_word(g + 20, glyph.image_width);
-        guest.set_word(g + 24, glyph.image_height);
-        guest.set_float(g + 28, glyph.s);
-        guest.set_float(g + 32, glyph.t);
-        guest.set_float(g + 36, glyph.s2);
-        guest.set_float(g + 40, glyph.t2);
-        guest.set_word(g + 44, glyph.glyph);
-        guest.write_bytes(g + 48, &glyph.shader_name);
-    }
-    let tail = at + (256 * 80) as u32;
-    guest.set_float(tail, font.glyph_scale);
-    guest.write_bytes(tail + 4, &font.name);
 }
 
 impl<G: Gpu> RetainedServices for GuestServices<G> {
@@ -1475,6 +1136,7 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
         Some(self.host.pak_facts())
     }
 
+    #[cfg(feature = "legacy-qvm")]
     fn guest_call_hook(
         &mut self,
         kind: i32,
@@ -1490,6 +1152,7 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
             instruments.ui_call(after, export, guest.data(), value);
         }
     }
+    #[cfg(feature = "legacy-qvm")]
     fn guest_trap_hook(
         &mut self,
         kind: i32,
@@ -1509,6 +1172,7 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
             instruments.trap(which, trap, guest.data());
         }
     }
+    #[cfg(feature = "legacy-qvm")]
     fn guest_load_hook(
         &mut self,
         kind: i32,
@@ -1522,6 +1186,7 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
             .borrow_mut()
             .guest_load(which, guest, restart, code_len, stack);
     }
+    #[cfg(feature = "legacy-qvm")]
     fn guest_free_hook(&mut self, kind: i32, _guest: &[u8]) {
         let which = if kind == 0 { Guest::Cgame } else { Guest::Ui };
         self.instruments.borrow_mut().guest_free(which);
@@ -1534,10 +1199,12 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
         self
     }
 
-    // Typed native capability surface: the same renderer, mixer,
-    // pack and cvar state the trap methods settle against, so a
-    // native registration and a QVM registration are one call.
-    // Counters bump as the trap legs bump them.
+    // Typed native capability surface: the only bodies. A native
+    // game reaches them through `ClientCtx`; the QVM adapter decodes
+    // its capability traps onto the same contexts, so a native
+    // registration and a QVM registration are one call (#127 review
+    // 1, B1). Only the legacy set (`cgame_trap` / `ui_trap` below)
+    // keeps trap-shaped bodies.
     fn native_register_model(&mut self, name: &[u8]) -> runtime::engine::contracts::ModelHandle {
         self.scene_traps += 1;
         let name = String::from_utf8_lossy(name).into_owned();
@@ -1562,27 +1229,57 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
         &mut self,
         name: &[u8],
         no_mip: bool,
-    ) -> runtime::engine::contracts::ShaderHandle {
+    ) -> Result<runtime::engine::contracts::ShaderHandle, Fault> {
         self.scene_traps += 1;
         let name = String::from_utf8_lossy(name).into_owned();
         let Some(mut renderer) = self.renderer.take() else {
-            return runtime::engine::contracts::ShaderHandle(0);
+            // No GL grant yet: registration answers 0, as a
+            // renderer that never opened does before vid init.
+            return Ok(runtime::engine::contracts::ShaderHandle(0));
         };
         // register_shader's mip flag is the trap table's:
         // CG_R_REGISTERSHADER (39) passes true, NOMIP (57) false.
-        let handle = renderer
+        let result = renderer
             .register_shader(&name, !no_mip, &mut self.host)
-            .unwrap_or(0);
+            .map(runtime::engine::contracts::ShaderHandle)
+            .map_err(|f| Fault::Drop(f.message));
         self.renderer = Some(renderer);
-        runtime::engine::contracts::ShaderHandle(handle)
+        result
     }
-    fn native_register_font(&mut self, name: &[u8], point_size: i32) {
+    fn native_register_font(
+        &mut self,
+        name: &[u8],
+        point_size: i32,
+    ) -> Option<runtime::engine::contracts::Font> {
         self.scene_traps += 1;
         let name = String::from_utf8_lossy(name).into_owned();
-        if let Some(mut renderer) = self.renderer.take() {
-            let _ = renderer.register_font(&name, point_size, &mut self.host);
-            self.renderer = Some(renderer);
-        }
+        let mut renderer = self.renderer.take()?;
+        let font = renderer.register_font(&name, point_size, &mut self.host);
+        self.renderer = Some(renderer);
+        let font = font?;
+        Some(runtime::engine::contracts::Font {
+            glyphs: font
+                .glyphs
+                .iter()
+                .map(|g| runtime::engine::contracts::Glyph {
+                    height: g.height,
+                    top: g.top,
+                    bottom: g.bottom,
+                    pitch: g.pitch,
+                    x_skip: g.x_skip,
+                    image_width: g.image_width,
+                    image_height: g.image_height,
+                    s: g.s,
+                    t: g.t,
+                    s2: g.s2,
+                    t2: g.t2,
+                    shader: runtime::engine::contracts::ShaderHandle(g.glyph),
+                    shader_name: g.shader_name,
+                })
+                .collect(),
+            glyph_scale: font.glyph_scale,
+            name: font.name,
+        })
     }
     fn native_register_sound(&mut self, name: &[u8]) -> runtime::engine::contracts::SoundHandle {
         let name = String::from_utf8_lossy(name).into_owned();
@@ -1612,15 +1309,19 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
             .lerp_tag(model.0, start_frame, end_frame, fraction, &tag, &self.host)
             .map(|placement| (placement.axes, placement.origin))
     }
-    fn native_remap_shader(&mut self, old: &[u8], new: &[u8], offset: &[u8]) {
+    fn native_remap_shader(&mut self, old: &[u8], new: &[u8], offset: &[u8]) -> Result<(), Fault> {
         self.scene_traps += 1;
         let old = String::from_utf8_lossy(old).into_owned();
         let new = String::from_utf8_lossy(new).into_owned();
         let offset = String::from_utf8_lossy(offset).into_owned();
-        if let Some(mut renderer) = self.renderer.take() {
-            let _ = renderer.remap_shader(&old, &new, &offset, &mut self.host);
-            self.renderer = Some(renderer);
-        }
+        let Some(mut renderer) = self.renderer.take() else {
+            return Ok(());
+        };
+        let result = renderer
+            .remap_shader(&old, &new, &offset, &mut self.host)
+            .map_err(|f| Fault::Drop(f.message));
+        self.renderer = Some(renderer);
+        result
     }
     fn native_load_world(&mut self, name: &[u8]) -> Result<(), Fault> {
         self.scene_traps += 1;
@@ -1712,10 +1413,13 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
             renderer.add_light(origin, radius, color, additive);
         }
     }
-    fn native_scene_render(&mut self, view: &runtime::engine::contracts::SceneView) {
+    fn native_scene_render(
+        &mut self,
+        view: &runtime::engine::contracts::SceneView,
+    ) -> Result<(), Fault> {
         self.scene_traps += 1;
         let Some(mut renderer) = self.renderer.take() else {
-            return;
+            return Ok(());
         };
         let scene = SceneDef {
             x: view.x,
@@ -1731,30 +1435,23 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
             areamask: view.areamask,
             text: view.text,
         };
-        let _ = renderer.render_scene(&scene, &mut self.host);
+        let result = renderer
+            .render_scene(&scene, &mut self.host)
+            .map_err(|f| Fault::Drop(f.message));
         self.renderer = Some(renderer);
+        result
     }
     fn native_light_for_point(
         &mut self,
         point: [f32; 3],
-    ) -> runtime::engine::contracts::PointLight {
+    ) -> Option<runtime::engine::contracts::PointLight> {
         self.scene_traps += 1;
-        match self
-            .renderer
-            .as_ref()
-            .and_then(|r| r.light_for_point(point))
-        {
-            Some(light) => runtime::engine::contracts::PointLight {
-                ambient: light.ambient,
-                directed: light.directed,
-                direction: light.toward,
-            },
-            None => runtime::engine::contracts::PointLight {
-                ambient: [0.0; 3],
-                directed: [0.0; 3],
-                direction: [0.0; 3],
-            },
-        }
+        let light = self.renderer.as_ref()?.light_for_point(point)?;
+        Some(runtime::engine::contracts::PointLight {
+            ambient: light.ambient,
+            directed: light.directed,
+            direction: light.toward,
+        })
     }
     fn native_in_pvs(&mut self, a: [f32; 3], b: [f32; 3]) -> bool {
         self.collision_traps += 1;
@@ -1839,9 +1536,9 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
         let now = self.host.clock_ms;
         let _ = self.mixer.play_local(sound.0, channel, now);
     }
-    fn native_clear_looping(&mut self) {
+    fn native_clear_looping(&mut self, kill_all: bool) {
         self.sound_traps += 1;
-        self.mixer.prune_loops(true);
+        self.mixer.prune_loops(kill_all);
     }
     fn native_add_looping(
         &mut self,
@@ -1927,15 +1624,27 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
         let handle = self.cvars.register(name, default, flags, &mut self.out)?;
         Ok(handle as i32)
     }
-    fn native_cvar_read(&self, handle: i32) -> Option<(i32, f32, i32, &[u8])> {
-        self.cvars.slot(handle as usize).map(|cvar| {
-            (
-                cvar.modification_count,
-                cvar.value,
-                cvar.integer,
-                cvar.string.as_slice(),
-            )
-        })
+    fn native_cvar_read(
+        &self,
+        handle: i32,
+    ) -> Result<Option<runtime::engine::contracts::CvarRead<'_>>, Fault> {
+        // Cvar_Update's range check (cvar.c): a handle past the
+        // table drops; a slot a cvar_restart cleared reads None.
+        let index = usize::try_from(handle)
+            .ok()
+            .filter(|&h| h < self.cvars.slots_used())
+            .ok_or_else(|| {
+                Fault::Drop(alloc::format!("Cvar_Update: handle {handle} out of range"))
+            })?;
+        Ok(self
+            .cvars
+            .slot(index)
+            .map(|cvar| runtime::engine::contracts::CvarRead {
+                modification_count: cvar.modification_count,
+                value: cvar.value,
+                integer: cvar.integer,
+                string: cvar.string.as_slice(),
+            }))
     }
     fn native_cvar_set(&mut self, name: &[u8], value: Option<&[u8]>) -> Result<(), Fault> {
         self.cvars.set_safe(name, value, &mut self.out)
@@ -1946,58 +1655,31 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
     fn native_cvar_string(&self, name: &[u8]) -> Option<&[u8]> {
         self.cvars.by_name(name).map(|cvar| cvar.string.as_slice())
     }
-    fn native_cvar_serverinfo(&self) -> Vec<u8> {
-        let mut out = Output::default();
-        self.cvars
-            .info_string(runtime::flag::SERVERINFO, false, &mut out)
+    fn native_cvar_value(&self, name: &[u8]) -> f32 {
+        self.cvars.value(name)
     }
-    fn native_log(&mut self, text: &[u8]) {
-        // The native game log leg (S4, #203): a log request joins
-        // the host request stream in order. Writing the shared
-        // cvar Output instead dropped the text, since that buffer
-        // is only drained and discarded by cvar callers.
-        let text = String::from_utf8_lossy(text);
-        for line in text.lines() {
-            if !line.is_empty() {
-                self.host.requests.push(HostRequest::Log {
-                    text: String::from(line),
-                });
-            }
+    fn native_cvar_reset(&mut self, name: &[u8]) {
+        if let Some(cvar) = self.cvars.by_name(name) {
+            let reset = cvar.reset.clone();
+            self.cvars.set(name, Some(&reset), true, &mut self.out);
         }
     }
+    fn native_cvar_info(&self, bit: u32) -> Vec<u8> {
+        let mut out = Output::default();
+        self.cvars.info_string(bit, false, &mut out)
+    }
 
+    // The legacy set: trap-shaped bodies the adapter does not
+    // decode onto a capability (file handles, CG_CM_*, PC
+    // parser, cinematics, entity tokens, memory, math, clipboard,
+    // client state, LAN cache). Compiled only with `legacy-qvm`.
+    #[cfg(feature = "legacy-qvm")]
     fn cgame_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
         match trap.number {
-            2 => Ok(self.host.clock_ms),
-            3..=6 => self.cvar_trap(trap, guest),
             10..=13 | 89 => self.fs_trap(trap.number, trap, guest),
-            28..=33 | 69 | 80 | 81 => {
-                if trap.number == 69 {
-                    self.stop_background();
-                    self.sound_traps += 1;
-                    return Ok(0);
-                }
-                if trap.number == 32 {
-                    // UpdateEntityPosition(entity, origin)
-                    self.sound_traps += 1;
-                    let origin = SpatialVec(Self::vec3(guest, trap.arg(2)));
-                    let _ = self.mixer.move_entity(trap.arg(1), origin);
-                    return Ok(0);
-                }
-                self.sound_trap(trap, guest)
-            }
-            34 => self.register_sound(trap, guest),
-            35 => {
-                let intro = Self::guest_string(guest, trap, 1);
-                let loop_name = Self::guest_string(guest, trap, 2);
-                self.start_background(&intro, &loop_name);
-                Ok(0)
-            }
-            18..=20 | 22..=27 | 82..=84 | 88 => self.collision_trap(trap, guest),
-            36..=48 | 57 | 59 | 73 | 79 | 85 | 87 => self.scene_trap(trap.number, trap, guest),
+            18..=20 | 22..=27 | 82..=84 => self.collision_trap(trap, guest),
             58 => Ok(64 * 1024 * 1024),
             64..=68 => self.pc_trap(trap, guest),
-            70 => Ok(0),
             74..=78 => self.cin_trap(trap.number, trap, guest),
             86 => {
                 // GetEntityToken(buffer, size)
@@ -2025,124 +1707,16 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
         }
     }
 
+    #[cfg(feature = "legacy-qvm")]
     fn ui_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
         match trap.number {
-            // Filesystem 13-17, 86 normalize to cgame
-            // numbering 10-13, 89; getfilelist is its own.
+            // Filesystem handles 13-16, 86 normalize to cgame
+            // numbering 10-13, 89.
             13 => self.fs_trap(10, trap, guest),
             14 => self.fs_trap(11, trap, guest),
             15 => self.fs_trap(12, trap, guest),
             16 => self.fs_trap(13, trap, guest),
             86 => self.fs_trap(89, trap, guest),
-            17 => {
-                // GetFileList(path, extension, buffer, size)
-                let dir = Self::guest_string(guest, trap, 1);
-                let ext = Self::guest_string(guest, trap, 2);
-                let names = self.host.list_named(&dir, &ext);
-                let mut packed = Vec::new();
-                let mut count = 0;
-                for name in &names {
-                    if packed.len() + name.len() + 1 > trap.arg(4).max(0) as usize {
-                        break;
-                    }
-                    packed.extend_from_slice(name.as_bytes());
-                    packed.push(0);
-                    count += 1;
-                }
-                guest.write_bytes(trap.arg(3) as u32, &packed);
-                Ok(count)
-            }
-            // Renderer 18-27, 55, 56, 80 normalize to
-            // cgame scene numbering.
-            18 => self.scene_trap(37, trap, guest),
-            19 => self.scene_trap(38, trap, guest),
-            20 => self.scene_trap(57, trap, guest),
-            21 => self.scene_trap(40, trap, guest),
-            22 => self.scene_trap(41, trap, guest),
-            23 => self.scene_trap(42, trap, guest),
-            24 => self.scene_trap(43, trap, guest),
-            25 => self.scene_trap(44, trap, guest),
-            26 => self.scene_trap(45, trap, guest),
-            27 => self.scene_trap(46, trap, guest),
-            55 => self.scene_trap(59, trap, guest),
-            56 => self.scene_trap(47, trap, guest),
-            80 => self.scene_trap(79, trap, guest),
-            29 => self.scene_trap(48, trap, guest),
-            // Sound 31, 32, 62, 63.
-            31 => self.register_sound(trap, guest),
-            32 => self.sound_trap(trap, guest),
-            62 => {
-                self.stop_background();
-                Ok(0)
-            }
-            63 => {
-                let intro = Self::guest_string(guest, trap, 1);
-                let loop_name = Self::guest_string(guest, trap, 2);
-                self.start_background(&intro, &loop_name);
-                Ok(0)
-            }
-            2 => Ok(self.host.clock_ms),
-            // UI cvar table 3-9 (cl_ui.c shapes): set,
-            // variable value as float bits, string buffer,
-            // set value, reset to default, create, info
-            // string buffer. Same runtime cvar table the
-            // register/update legs settle.
-            3 => {
-                let name = guest.string(trap.arg(1) as u32);
-                let value = guest.string(trap.arg(2) as u32);
-                self.cvars.set_safe(&name, Some(&value), &mut self.out)?;
-                Ok(0)
-            }
-            4 => {
-                let name = guest.string(trap.arg(1) as u32);
-                Ok(self.cvars.value(&name).to_bits() as i32)
-            }
-            5 => {
-                let name = guest.string(trap.arg(1) as u32);
-                let value = self.cvars.string(&name).to_vec();
-                guest.write_buffer(
-                    trap.arg(2) as u32,
-                    trap.arg(3),
-                    &value,
-                    runtime::guest::BufferFill::Strncpyz,
-                );
-                Ok(0)
-            }
-            6 => {
-                let name = guest.string(trap.arg(1) as u32);
-                let value = f32::from_bits(trap.arg(2) as u32);
-                let text = alloc::format!("{value}");
-                self.cvars
-                    .set_safe(&name, Some(text.as_bytes()), &mut self.out)?;
-                Ok(0)
-            }
-            7 => {
-                let name = guest.string(trap.arg(1) as u32);
-                if let Some(cvar) = self.cvars.by_name(&name) {
-                    let reset = cvar.reset.clone();
-                    self.cvars.set(&name, Some(&reset), true, &mut self.out);
-                }
-                Ok(0)
-            }
-            8 => {
-                let name = guest.string(trap.arg(1) as u32);
-                let value = guest.string(trap.arg(2) as u32);
-                self.cvars
-                    .register(&name, &value, trap.arg(3) as u32, &mut self.out)?;
-                Ok(0)
-            }
-            9 => {
-                let info = self
-                    .cvars
-                    .info_string(trap.arg(1) as u32, false, &mut self.out);
-                guest.write_buffer(
-                    trap.arg(2) as u32,
-                    trap.arg(3),
-                    &info,
-                    runtime::guest::BufferFill::Strncpyz,
-                );
-                Ok(0)
-            }
             // Clipboard data: empty until the read leg
             // settles through the host request queue.
             42 => {
@@ -2159,44 +1733,22 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
                 }
                 Ok(0)
             }
-            // Real time: zeroed qtime until the host clock
-            // leg carries wall time.
-            64 => Ok(0),
             // LAN cache load/save: no-op until the server
             // cache storage leg settles in composition.
             71 | 72 => Ok(0),
-            50 | 51 => self.cvar_trap(trap, guest),
             52 => Ok(64 * 1024 * 1024),
-            // Cinematics 75-79 normalize to 74-78.
-            75..=79 => self.cin_trap(trap.number - 1, trap, guest),
             103..=108 => self.math_trap(trap, guest),
             _ => Err(self.bad("UI", trap.number)),
         }
     }
 }
 
-impl<G: Gpu> GuestServices<G> {
-    /// Cgame PC parser traps 64-68 on the shared script
-    /// set, fed by the composition cache and packs. The
-    /// UI dispatch owns its set on ClientHost; both are
-    /// the same `SourceSet` contract over the same files.
-    fn pc_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
-        // Take the set out so the loader can borrow the
-        // host files while the set mutates.
-        let mut script = core::mem::replace(&mut self.script, SourceSet::new());
-        let result = pc_trap_on(&mut script, &mut HostLoader(&mut self.host), trap, guest);
-        self.script = script;
-        match result {
-            Some(value) => Ok(value),
-            None => Err(self.bad("cgame", trap.number)),
-        }
-    }
-}
-
-/// One PC parser trap against a script set. Trap
+/// One PC parser trap against a script set (the cgame and
+/// botlib PC traps: the legacy set). Trap
 /// numbers arrive normalized: 64 add global define,
 /// 65 load source, 66 free source, 67 read token,
 /// 68 source file and line. `None` is a bad trap.
+#[cfg(feature = "legacy-qvm")]
 fn pc_trap_on(
     script: &mut SourceSet,
     loader: &mut dyn FileLoader,
@@ -2261,6 +1813,7 @@ pub struct NoCBackend {
     pub files: BTreeMap<String, Vec<u8>>,
 }
 
+#[cfg(feature = "legacy-qvm")]
 impl NoCBackend {
     fn pc_trap(&mut self, args: &[i32; 16], guest: &mut [u8]) -> i32 {
         self.pc_traps += 1;
@@ -2313,9 +1866,16 @@ impl NoCBackend {
 impl CBackend for NoCBackend {
     fn trap(&mut self, args: &[i32; 16], guest: &mut [u8]) -> DispatchAnswer {
         self.traps += 1;
+        // Botlib PC parser traps come only from a qagame QVM's
+        // bot code: the legacy set. Without it nothing issues them,
+        // and the arm answers 0 like any other unrouted trap.
         let value = match args[0] {
+            #[cfg(feature = "legacy-qvm")]
             204 | 578..=581 => self.pc_trap(args, guest),
-            _ => 0,
+            _ => {
+                let _ = guest;
+                0
+            }
         };
         DispatchAnswer {
             value,
@@ -2494,9 +2054,10 @@ pub struct CompositionEngine {
 
 impl CompositionEngine {
     pub fn with_instruments(instruments: instrument::Shared) -> Self {
-        let mut engine = Self::default();
-        engine.instruments = instruments;
-        engine
+        Self {
+            instruments,
+            ..Self::default()
+        }
     }
 }
 

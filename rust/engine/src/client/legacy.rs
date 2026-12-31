@@ -14,16 +14,22 @@
 //!   `UI_UPDATESCREEN`): the adapter runs the nested draw/refresh
 //!   activation below the suspended trap, as `VM_Call` recursion
 //!   lays it out in C ([`NestedScreen`]);
-//! - the trap families no native capability names: client
-//!   collision (`CG_CM_*`), LAN server browsing (`UI_LAN_*`),
-//!   cinematics, the botlib PC parser, clipboard, CD key, and the
-//!   file-handle traps served from `Vfs` bytes.
+//! - the trap families no native capability names (the legacy
+//!   set): client collision (`CG_CM_*`), file handles, the PC
+//!   parser, cinematics, entity tokens, memory and math,
+//!   clipboard, client state, LAN cache. Their bodies stay
+//!   trap-shaped on the platform services
+//!   (`RetainedServices::cgame_trap` / `ui_trap`); the LAN browser,
+//!   the console catcher copy and the glconfig and gamestate images
+//!   are answered by the adapter from `ClientState` directly.
 //!
-//! S3 scaffold (#199): signatures and the inventory only; bodies
-//! land with the fill, next to the capability bodies they share
-//! state with in `state.rs`. Mirrors `engine::server::legacy`
-//! deliberately: one opaque legacy slot per side, same downcast
-//! discipline (the S2 one-way door, kept visible).
+//! Every other cgame and ui trap is decoded by the adapter onto the
+//! capability contexts, the same bodies a native game calls. This
+//! module, the trap-shaped service methods and the guest hooks are
+//! compiled only with the `legacy-qvm` feature. Mirrors
+//! `engine::server::legacy` deliberately: one opaque legacy slot per
+//! side, same downcast discipline (the S2 one-way door, kept
+//! visible).
 
 pub use crate::server::ExecWhen;
 

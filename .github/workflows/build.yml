@@ -46,8 +46,24 @@ jobs:
         run: |
           cargo test --locked -p idt3-runtime --features harness
           cargo test --locked -p idt3-host-web --features harness
+      # Legacy QVM support off (S5, #213): runtime and hosts
+      # compile and test with no interpreter or adapters, and
+      # the native proof composes in that configuration. The
+      # deletability-legacy-removed job plays it in a browser.
+      - name: Rust legacy-qvm-off tests
+        working-directory: rust
+        run: |
+          cargo test --locked -p idt3-engine
+          cargo test --locked -p idt3-runtime -p idt3-host-native --no-default-features
+          cargo test --locked -p idt3-host-web --no-default-features
+          cargo test --locked -p idt3-host-web --no-default-features --features push-cube
+          cargo test --locked -p idt3-host-web --no-default-features --features push-cube,harness
       - name: Guardrails, source checks
         run: python3 tools/check-rust-guardrails.py source
+      # #127: every contract capability method has an adapter or
+      # proof caller (seeded faults in tools/tests).
+      - name: Capability callers
+        run: python3 tools/check-capability-callers.py
       - name: Guardrails reject seeded violations
         run: python3 -m unittest discover tools/tests -v
   guest-qvm:
@@ -100,6 +116,11 @@ jobs:
         run: |
           python3 tools/check-rust-guardrails.py product
           python3 -m unittest discover tools/tests -v -k Real
+      # Positive control for deletability leg (b)'s link scan: the
+      # OpenArena product links every legacy marker, so the scan
+      # can see them where they are.
+      - name: Legacy markers linked in the product (scan control)
+        run: python3 tools/check-legacy-symbols.py --map build/host_web.map --wasm dist/host_web.wasm --expect present
       - name: Check no assets committed
         run: ./tools/check-no-assets.sh
       - name: Fetch OpenArena assets
@@ -272,11 +293,14 @@ jobs:
           path: harness/out/e2e-framework/
           if-no-files-found: ignore
 
-  push-cube-e2e:
-    # Native proof game (S4 #203): the push-cube build variant of
-    # the shipped page, judged by its boot, push and
-    # shell-session-shell scenarios. The default product build
-    # does not compose the game; this job opts in explicitly.
+  deletability-legacy-removed:
+    # Deletability leg (b), rust/README.md "Tiers" (S5 #213):
+    # with legacy QVM support off, core plus the native proof
+    # game build and play (boot, push, shell-session-shell on
+    # the shipped push-cube variant, which now builds
+    # legacy-off), and the no-game variant boots to
+    # "no game registered". The default product build composes
+    # neither; this job opts in explicitly.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -285,8 +309,27 @@ jobs:
         run: rustup toolchain install
       - name: Fetch OpenArena assets
         run: ./tools/fetch-assets.sh
-      - name: Build push-cube variant
+      - name: Assert no QVM interpreter in legacy-off graphs
+        working-directory: rust
+        run: |
+          for args in "--no-default-features" "--no-default-features --features push-cube"; do
+            if cargo tree --locked -p idt3-host-web $args | grep -q idt3-qvm; then
+              echo "idt3-qvm still in graph: $args" >&2
+              exit 1
+            fi
+          done
+      - name: Build push-cube variant (legacy off)
         run: ./tools/build.sh --push-cube
+      - name: Build no-game variant (legacy off, nothing composed)
+        run: ./tools/build.sh --no-game
+      # The linked output, not only the crate graph: no client
+      # legacy trap body, guest hook, adapter or interpreter module
+      # symbol, and no legacy-only string, in either legacy-off
+      # module (#127; seeded faults in tools/tests).
+      - name: Assert no legacy symbols or strings in legacy-off links
+        run: |
+          python3 tools/check-legacy-symbols.py --map build/host_web-pushcube.map --wasm dist-pushcube/host_web.wasm
+          python3 tools/check-legacy-symbols.py --map build/host_web-nogame.map --wasm dist-nogame/host_web.wasm
       - name: Install the end-to-end runner
         run: |
           python3 -m venv .venv
@@ -294,12 +337,14 @@ jobs:
           .venv/bin/pip install -q -e harness/e2e
           .venv/bin/playwright install --with-deps firefox
           sudo apt-get install -y -q xvfb libgl1-mesa-dri
-      - name: Push-cube scenarios (shipped build variant)
+      - name: Push-cube scenarios (legacy-off shipped variant)
         run: xvfb-run -a .venv/bin/idt3-e2e harness/e2e/games/push-cube boot push shell-session-shell
+      - name: No-game boot scenario (legacy-off, nothing composed)
+        run: xvfb-run -a .venv/bin/idt3-e2e harness/e2e/games/no-game boot
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: push-cube-e2e
+          name: deletability-legacy-removed-e2e
           retention-days: 7
           path: harness/out/e2e-framework/
           if-no-files-found: ignore

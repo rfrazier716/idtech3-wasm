@@ -116,21 +116,37 @@ pub const BASEOA_PAKS: [&str; 9] = [
     "baseoa/pak6-patch088.pk3",
 ];
 
+/// Whether this build registers no game at all: legacy QVM
+/// support off (S5, #213) and no native game composed. It
+/// boots to the host console fallback and logs
+/// "no game registered" once packs settle.
+const NO_GAME: bool = !cfg!(feature = "push-cube") && !cfg!(feature = "legacy-qvm");
+
 /// The game this build composes. Default: QVM OpenArena through
-/// the adapters. The  feature (S4, #203) composes the
-/// native proof game instead; the dependency is optional so the
-/// default product does not link the game and deletability leg
-/// (a) can remove it.
+/// the adapters. The `push-cube` feature (S4, #203) composes
+/// the native proof game instead; the dependency is optional
+/// so the default product does not link the game and
+/// deletability leg (a) can remove it. With `legacy-qvm` off
+/// (S5, #213) and no native game, nothing registers.
 fn game_composition() -> runtime::engine::Composition {
     #[cfg(feature = "push-cube")]
     {
         pushcube_app::composition()
     }
-    #[cfg(not(feature = "push-cube"))]
+    #[cfg(all(not(feature = "push-cube"), feature = "legacy-qvm"))]
     {
         runtime::engine::Composition {
-            server: runtime::qagame::new,
+            name: "openarena",
+            server: Some(runtime::qagame::new),
             client: Some(runtime::client_game::new),
+        }
+    }
+    #[cfg(all(not(feature = "push-cube"), not(feature = "legacy-qvm")))]
+    {
+        runtime::engine::Composition {
+            name: "none",
+            server: None,
+            client: None,
         }
     }
 }
@@ -139,7 +155,12 @@ fn game_composition() -> runtime::engine::Composition {
 /// always (the proof game is a mod over those assets), plus the
 /// proof game's own packs under its fs_game in push-cube builds.
 fn boot_packs() -> Vec<String> {
-    let mut packs: Vec<String> = BASEOA_PAKS.iter().map(|p| String::from(*p)).collect();
+    if NO_GAME {
+        return Vec::new();
+    }
+    let packs: Vec<String> = BASEOA_PAKS.iter().map(|p| String::from(*p)).collect();
+    #[cfg(feature = "push-cube")]
+    let mut packs = packs;
     #[cfg(feature = "push-cube")]
     for pack in pushcube_app::PACKS {
         packs.push(alloc::format!("{}/{}", pushcube_app::FS_GAME, pack));
@@ -1600,7 +1621,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
             // full int never matches the server route.
             let mut qport = 0i32;
             for i in 0..4 {
-                qport |= ((host.rand_next() % 256) as i32) << (i * 8);
+                qport |= (host.rand_next() % 256) << (i * 8);
             }
             self.client_host.state.core.settings.qport = qport & 0xffff;
             self.pending_qkey_draws = true;
@@ -1952,15 +1973,14 @@ impl<G: Gpu + 'static> EngineComposition<G> {
             let mut chars = line.text.chars().peekable();
             let mut drew = false;
             while let Some(c) = chars.next() {
-                if c == '^' {
-                    if let Some(&next) = chars.peek() {
-                        if next.is_ascii_alphanumeric() {
-                            chars.next();
-                            color = (next as u8).wrapping_sub(b'0') as usize & 7;
-                            renderer.set_color(Some(COLORS[color]));
-                            continue;
-                        }
-                    }
+                if c == '^'
+                    && let Some(&next) = chars.peek()
+                    && next.is_ascii_alphanumeric()
+                {
+                    chars.next();
+                    color = (next as u8).wrapping_sub(b'0') as usize & 7;
+                    renderer.set_color(Some(COLORS[color]));
+                    continue;
                 }
                 if c != ' ' {
                     let ch = c as u32 & 255;
@@ -3469,13 +3489,13 @@ impl<G: Gpu + 'static> EngineComposition<G> {
             let raw = i32::from_le_bytes(packet[0..4].try_into().unwrap());
             if raw != -1 {
                 let seq = raw & 0x7fff_ffff;
-                for chan in composition_engine(&mut self.server_host)
+                if let Some(chan) = composition_engine(&mut self.server_host)
                     .channels
                     .iter_mut()
                     .flatten()
+                    .next()
                 {
                     chan.receiving.sequence = seq - 1;
-                    break;
                 }
             }
         }
@@ -4199,10 +4219,13 @@ impl<G: Gpu + 'static> EngineComposition<G> {
         }
     }
 
-    /// CL_FlushMemory's UI half: the guest holds shader and
-    /// sound handles of the renderer just replaced, so it
-    /// starts again. No menu is left open in a session; the
-    /// main one opens out of it.
+    /// CL_FlushMemory's UI half: the client game holds shader
+    /// and sound handles of the renderer just replaced. The host
+    /// tells it so (`ClientGame::renderer_restarted`) and keeps
+    /// the one application-lifetime instance: a native game
+    /// re-registers its assets, the QVM adapter maps the notice
+    /// to UI_SHUTDOWN then UI_INIT. No menu is left open in a
+    /// session; the main one opens out of it.
     fn restart_ui(&mut self, requests: &mut Vec<HostRequest>) {
         let catcher = self.client_host.state.core.input.catcher;
         let now_ms = client_services::<G>(&mut self.client_host).host.clock_ms;
@@ -4210,20 +4233,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
         let in_game = self.server_running || self.loopback_connected || self.demo_feed.is_some();
         self.client_host.state.shell_in_game = in_game;
         self.stage_ui_loader();
-        // A native game is application-lifetime: a renderer
-        // restart must not reconstruct it or shell state resets
-        // on every map load (S4, #203). It re-registers its
-        // shaders against the new renderer instead. The QVM
-        // adapter still restarts, as stock UI_SHUTDOWN/UI_INIT
-        // did. A contract hook for renderer restart is the
-        // general form; flagged on #203.
-        if cfg!(feature = "push-cube") {
-            if !in_game {
-                self.set_active_menu(Menu::Main);
-            }
-            return;
-        }
-        let restarted = self.client_host.restart_game().and_then(|step| {
+        let restarted = self.client_host.renderer_restarted().and_then(|step| {
             self.settle_shell_step_collect(step);
             if in_game {
                 return Ok(());
@@ -4308,25 +4318,33 @@ impl<G: Gpu + 'static> EngineComposition<G> {
             self.default_config_run = true;
             self.exec_configs(requests);
         }
-        // Menu leg: once every pack fetch has settled,
-        // vm/ui.qvm is readable from cache or a mounted
-        // pack, and a renderer exists, load the UI guest,
-        // init it, and set the main menu, the CL_InitUI
-        // sequence. UI init registers the menu shaders, and
-        // a shader registered before its texture pack mounts
-        // keeps a missing image for the renderer's life.
-        // Failure logs once and does not retry every frame.
+        // No-game leg (S5, #213): legacy off and no native
+        // game composed. Boot settles on the host console
+        // fallback; say so once, in the words acceptance
+        // checks, and never retry a menu load.
+        if NO_GAME && !self.ui_menu_failed && !self.packs_pending() {
+            self.ui_menu_failed = true;
+            requests.push(HostRequest::Log {
+                text: String::from("raw page: no game registered"),
+            });
+        }
+        // Menu leg: once every pack fetch has settled and a
+        // renderer exists, build the client game (once per
+        // application; a session may have built it already)
+        // and set the main menu, the CL_InitUI sequence. Shell
+        // init registers the menu shaders, and a shader
+        // registered before its texture pack mounts keeps a
+        // missing image for the renderer's life. A game whose
+        // shell cannot come up faults the menu request (the
+        // QVM adapter: "VM_Create on UI failed"). Failure logs
+        // once and does not retry every frame.
         if !self.ui_menu_active
             && !self.ui_menu_failed
             && !self.packs_pending()
+            && !NO_GAME
             && client_services::<G>(&mut self.client_host)
                 .renderer
                 .is_some()
-            && (cfg!(feature = "push-cube")
-                || client_services::<G>(&mut self.client_host)
-                    .host
-                    .read_named("vm/ui.qvm")
-                    .is_some())
         {
             self.client_host.state.shell_in_game = false;
             self.stage_ui_loader();
@@ -4335,9 +4353,6 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                 .build_game()
                 .and_then(|step| {
                     self.settle_shell_step_collect(step);
-                    if !cfg!(feature = "push-cube") && !self.client_host.state.ui_loaded {
-                        return Err(Fault::Drop(String::from("VM_Create on UI failed")));
-                    }
                     self.stage_ui_loader();
                     self.client_host.set_active_menu(Menu::Main)
                 })
@@ -4346,11 +4361,10 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                 Ok(_) => {
                     self.ui_menu_active = true;
                     requests.push(HostRequest::Log {
-                        text: String::from(if cfg!(feature = "push-cube") {
-                            "raw page: pushcube shell active"
-                        } else {
-                            "raw page: UI guest loaded, main menu active"
-                        }),
+                        text: alloc::format!(
+                            "raw page: {} shell active, main menu active",
+                            self.client_host.game_name()
+                        ),
                     });
                 }
                 Err(fault) => {
@@ -5502,6 +5516,7 @@ mod tests {
 
     /// Smallest UI guest: `const 6; leave 0`, so every entry
     /// answers 6, the version `UI_GETAPIVERSION` must report.
+    #[cfg(any(feature = "push-cube", feature = "legacy-qvm"))]
     fn ui_guest_image() -> Vec<u8> {
         let code: [u8; 10] = [8, 6, 0, 0, 0, 4, 0, 0, 0, 0];
         let code_len = code.len() as i32;
@@ -5512,6 +5527,9 @@ mod tests {
         image
     }
 
+    // Needs a composed game with a menu leg; the no-game
+    // build fetches no packs and loads no menu (S5, #213).
+    #[cfg(any(feature = "push-cube", feature = "legacy-qvm"))]
     #[test]
     fn menu_waits_until_every_pack_fetch_settles() {
         use crate::contract::StorageError;
@@ -5713,8 +5731,16 @@ mod tests {
         assert!(!engine.voip_packets[0].data.is_empty());
     }
 
+    /// The QVM adapter's capability decode settles on the same
+    /// `GuestServices` bodies a native game reaches (#127 review 1,
+    /// B1): cvar and scene traps go through `CgameDispatch` over the
+    /// composed client state, and land in the native_* bodies (the
+    /// scene counter and the cvar store); the CG_CM_* legacy set
+    /// stays trap-shaped on the services.
+    #[cfg(feature = "legacy-qvm")]
     #[test]
     fn guest_service_traps_settle_scene_and_cvars() {
+        use runtime::client_game::{CgameDispatch, CgameTrapSink as _};
         use runtime::engine::client::services::RetainedServices as _;
         use runtime::guest::{GuestAccess, Trap};
         #[derive(Default)]
@@ -5750,11 +5776,29 @@ mod tests {
         // default at 3072.
         guest.0[2048..2055].copy_from_slice(b"cg_test");
         guest.0[3072..3074].copy_from_slice(b"42");
+        let decode = |engine: &mut EngineComposition<StubGpu>, trap: &Trap, guest: &mut Guest| {
+            let mut transcript = runtime::observe::Record::default();
+            let screen_facts = engine.client_host.state.screen_facts;
+            let mut sink = CgameDispatch {
+                state: &mut engine.client_host.state,
+                transcript: &mut transcript,
+                frame: Default::default(),
+                screen_facts,
+                pending_screen: Vec::new(),
+                pending_trap: None,
+            };
+            sink.dispatch(trap, guest).expect("capability trap")
+        };
         let trap = Trap::new(3, &[1024, 2048, 3072, 0]);
-        client_services::<StubGpu>(&mut engine.client_host)
-            .cgame_trap(&trap, &mut guest)
-            .expect("cvar register");
+        decode(&mut engine, &trap, &mut guest);
         assert_eq!(guest.word(1024 + 12), 42, "guest cvar integer");
+        assert_eq!(
+            client_services::<StubGpu>(&mut engine.client_host)
+                .cvars
+                .integer(b"cg_test"),
+            42,
+            "registered in the services' cvar store"
+        );
         // Scene traps: clear, add light, render with
         // RDF_NOWORLDMODEL refdef at 4096.
         guest.set_word(4096 + 76, 1); // rdflags
@@ -5776,13 +5820,24 @@ mod tests {
             ),
             Trap::new(44, &[4096]),
         ] {
-            client_services::<StubGpu>(&mut engine.client_host)
-                .cgame_trap(&trap, &mut guest)
-                .expect("scene trap");
+            decode(&mut engine, &trap, &mut guest);
         }
         assert_eq!(
             client_services::<StubGpu>(&mut engine.client_host).scene_traps,
-            3
+            3,
+            "native scene bodies counted the decoded traps"
+        );
+        // In PVS decodes onto `Scene::in_pvs`: no map, visible.
+        assert_eq!(
+            decode(&mut engine, &Trap::new(88, &[8192, 8204]), &mut guest),
+            runtime::client_game::CgameTrapStep::Answer(1)
+        );
+        // Capability traps are not the legacy set any more.
+        assert!(
+            client_services::<StubGpu>(&mut engine.client_host)
+                .cgame_trap(&Trap::new(44, &[4096]), &mut guest)
+                .is_err(),
+            "scene render is not a trap body on the services"
         );
         // Collision traps settle on the composed world:
         // no map loaded answers empty contents, zero
@@ -5800,12 +5855,6 @@ mod tests {
                 .cgame_trap(&Trap::new(19, &[]), &mut guest)
                 .expect("inline models"),
             0
-        );
-        assert_eq!(
-            services
-                .cgame_trap(&Trap::new(88, &[8192, 8204]), &mut guest)
-                .expect("in pvs"),
-            1
         );
         // Temp box handle, then box trace into 16384.
         guest.set_float(8192, -16.0);
@@ -5827,7 +5876,7 @@ mod tests {
             )
             .expect("box trace");
         assert_eq!(guest.float(16384 + 8), 1.0, "clear trace fraction");
-        assert!(services.collision_traps >= 5);
+        assert!(services.collision_traps >= 4);
         // Load model has no C case and drops loudly.
         assert!(
             services
@@ -5836,6 +5885,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "legacy-qvm")]
     #[test]
     fn pc_traps_and_background_stream_settle() {
         use runtime::engine::client::services::RetainedServices as _;
@@ -5919,6 +5969,7 @@ mod tests {
         assert!(services.background.is_none());
     }
 
+    #[cfg(feature = "legacy-qvm")]
     #[test]
     fn bot_pc_traps_serve_from_script_set() {
         use runtime::bots::dispatch::CBackend as _;
@@ -5941,6 +5992,26 @@ mod tests {
         assert_eq!(answer.value, 1);
         assert_eq!(&guest[4096 + 16..4096 + 23], b"botword");
         assert_eq!(backend.pc_traps, 2);
+    }
+
+    /// Legacy off, the botlib PC route is not compiled: nothing can
+    /// issue those traps without a qagame QVM, and the raw dispatch
+    /// answers them 0 like any unrouted trap, writing nothing.
+    #[cfg(not(feature = "legacy-qvm"))]
+    #[test]
+    fn bot_pc_traps_are_unrouted_without_legacy() {
+        use runtime::bots::dispatch::CBackend as _;
+        let mut backend = crate::guests::NoCBackend::default();
+        let mut guest = alloc::vec![0u8; 65536];
+        guest[2048..2065].copy_from_slice(b"botfiles/test.txt");
+        let before = guest.clone();
+        let mut args = [0i32; 16];
+        args[0] = 578;
+        args[1] = 2048;
+        assert_eq!(backend.trap(&args, &mut guest).value, 0);
+        assert_eq!(backend.traps, 1);
+        assert_eq!(backend.pc_traps, 0);
+        assert_eq!(guest, before);
     }
 
     #[test]
@@ -6370,5 +6441,54 @@ mod tests {
         engine.settle_commands_pass(0, &mut requests);
         assert!(engine.pending_commands.is_empty());
         assert_eq!(engine.settings.get("marker"), Some("1"));
+    }
+
+    /// S5 (#213): feature selection registers exactly the game
+    /// the build names: push-cube, legacy OpenArena, or none.
+    #[test]
+    fn game_selection_matches_features() {
+        let composition = game_composition();
+        let expect_game = cfg!(feature = "push-cube") || cfg!(feature = "legacy-qvm");
+        assert_eq!(composition.server.is_some(), expect_game);
+        assert_eq!(composition.client.is_some(), expect_game);
+        assert_eq!(NO_GAME, !expect_game);
+        if NO_GAME {
+            assert!(boot_packs().is_empty());
+        }
+    }
+
+    /// S5 (#213): the no-game build boots to the host console
+    /// fallback and logs the verdict once, fetching no packs.
+    #[cfg(all(not(feature = "push-cube"), not(feature = "legacy-qvm")))]
+    #[test]
+    fn no_game_build_boots_to_no_game_registered() {
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        let mut logs = Vec::new();
+        for _ in 0..4 {
+            let (_legs, requests) = engine.step(&FrameInput::default());
+            for request in &requests {
+                if let HostRequest::Log { text } = request {
+                    logs.push(text.clone());
+                }
+            }
+            assert!(
+                !requests.iter().any(|r| matches!(
+                    r,
+                    HostRequest::Storage(StorageRequest {
+                        kind: StorageKind::Fetch,
+                        ..
+                    })
+                )),
+                "no-game build fetches no packs: {requests:?}"
+            );
+        }
+        assert_eq!(
+            logs.iter()
+                .filter(|l| l.contains("no game registered"))
+                .count(),
+            1,
+            "{logs:?}"
+        );
+        assert!(!engine.ui_menu_active);
     }
 }

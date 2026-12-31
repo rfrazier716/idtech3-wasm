@@ -9,5 +9,11 @@ publish.workspace = true
 [lib]
 name = "host_native"
 
+[features]
+default = ["legacy-qvm"]
+# Legacy QVM support (S5, #213): forwards to runtime. The
+# adapter scenario test is gated on it.
+legacy-qvm = ["runtime/legacy-qvm"]
+
 [dependencies]
-runtime = { package = "idt3-runtime", path = "../runtime" }
+runtime = { package = "idt3-runtime", path = "../runtime", default-features = false }

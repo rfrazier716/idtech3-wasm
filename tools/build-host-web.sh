@@ -15,16 +15,34 @@ if ! command -v node >/dev/null; then
 fi
 
 export PATH="$HOME/.cargo/bin:$PATH"
+# Feature assembly. Legacy QVM support (S5, #213) is a default
+# feature of the host crate; IDT3_LEGACY_QVM=0 builds without
+# the QVM interpreter or adapters (--no-default-features), for
+# the native push-cube variant and the no-game boot check.
+# The other switches add opt-in features on top.
+feature_list=""
+no_default=""
+case "${IDT3_LEGACY_QVM:-}" in
+    ""|1) ;;
+    0)
+        no_default="--no-default-features"
+        echo "IDT3_LEGACY_QVM=0: build without legacy QVM support" >&2
+        ;;
+    *)
+        echo "IDT3_LEGACY_QVM must be unset, 0, or 1 (got '${IDT3_LEGACY_QVM}')" >&2
+        exit 1
+        ;;
+esac
 # Cbot, the client-side bot test instrument, is excluded from
 # distribution builds: a shipped client must not be able to
 # turn it on. IDT3_CBOT=1 opts in for local profiling and
 # harness runs only; even then cl_cbot defaults off. Never
-# set it for a build anyone else receives.
-features=""
+# set it for a build anyone else receives. cbot drives the
+# QVM client, so it implies legacy-qvm in the crate graph.
 case "${IDT3_CBOT:-}" in
     ""|0) ;;
     1)
-        features="--features cbot"
+        feature_list="${feature_list:+$feature_list,}cbot"
         echo "IDT3_CBOT=1: profiling build with the cbot instrument; do not distribute" >&2
         ;;
     *)
@@ -39,8 +57,7 @@ esac
 case "${IDT3_HARNESS:-}" in
     ""|0) ;;
     1)
-        features="${features:+$features,harness}"
-        features="${features:---features harness}"
+        feature_list="${feature_list:+$feature_list,}harness"
         echo "IDT3_HARNESS=1: debug build with the harness instrumentation; do not distribute" >&2
         ;;
     *)
@@ -49,13 +66,13 @@ case "${IDT3_HARNESS:-}" in
         ;;
 esac
 # Native proof game (S4, #203): IDT3_PUSH_CUBE=1 composes
-# push-cube instead of QVM OpenArena (tools/build.sh --push-cube).
+# push-cube instead of QVM OpenArena (tools/build.sh
+# --push-cube, which also turns legacy off, S5 #213).
 # Off by default: the product build is unchanged.
 case "${IDT3_PUSH_CUBE:-}" in
     ""|0) ;;
     1)
-        features="${features:+$features,push-cube}"
-        features="${features:---features push-cube}"
+        feature_list="${feature_list:+$feature_list,}push-cube"
         echo "IDT3_PUSH_CUBE=1: native push-cube build; not the OpenArena product" >&2
         ;;
     *)
@@ -63,11 +80,15 @@ case "${IDT3_PUSH_CUBE:-}" in
         exit 1
         ;;
 esac
+features=""
+if [ -n "$feature_list" ]; then
+    features="--features $feature_list"
+fi
 mkdir -p dist-host
 root="$(pwd)"
 # Linker map for the guardrails product retired-C check: every
 # linked object must be a Rust codegen unit.
-(cd rust && RUSTFLAGS="-C link-arg=-Map=$root/dist-host/host_web.map" cargo build -p idt3-host-web --target wasm32-unknown-unknown --release $features)
+(cd rust && RUSTFLAGS="-C link-arg=-Map=$root/dist-host/host_web.map" cargo build -p idt3-host-web --target wasm32-unknown-unknown --release $no_default $features)
 
 cp rust/target/wasm32-unknown-unknown/release/host_web.wasm dist-host/host_web.wasm
 cp web/host.js dist-host/

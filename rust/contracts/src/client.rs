@@ -1,10 +1,18 @@
 //! The client side: [`ClientGame`], [`ClientCtx`] with its phase
 //! views ([`ShellCtx`], [`SessionCtx`]) and the client capability
-//! contexts. S3 (#199, campaign #127): the typed host drives the
-//! cgame+ui adapter through these entry points in the product;
-//! capability bodies live in core over renderer/audio/console/
-//! packs/input, and the adapter's trap dispatch reaches the
-//! legacy set for the trap families no native capability names.
+//! contexts. Campaign #127 (S3 #199, fix loop after review 1): the
+//! typed host drives the cgame+ui adapter through these entry
+//! points, and the adapter decodes every cgame/ui service trap
+//! that names a capability family into a call on that capability.
+//! The capability bodies live once in core (`engine::client`) over
+//! renderer/audio/console/packs/input; there is no second, trap-
+//! shaped body. The adapter's legacy set keeps only what no
+//! capability names: immediate console execution (`EXEC_NOW` /
+//! `EXEC_INSERT`), nested screen refresh (`*_UPDATESCREEN`),
+//! client collision (`CG_CM_*`), LAN browsing (`UI_LAN_*`), the
+//! botlib PC parser, cinematics, file handles, and the module
+//! plumbing (memory, math, entity tokens, clipboard, CD key,
+//! `glconfig_t` / `uiClientState_t` images).
 //!
 //! Verdict V1 (Dec 29, 2026): two sides, one application-lifetime
 //! `ClientGame`, no separate `UiGame` slot. The game is constructed
@@ -19,29 +27,24 @@
 //! points take the shared [`ClientCtx`]: neither `CG_KEY_EVENT` /
 //! `UI_KEY_EVENT` nor the console exports read snapshots, and the
 //! adapter routes them between its two modules by key catcher, as
-//! stock does.
+//! stock does. A renderer restart reaches the game as
+//! [`ClientGame::renderer_restarted`]; the host never rebuilds the
+//! game for it.
 //!
 //! Each method's doc ends with `Caller:`, the one-line justification
 //! the campaign requires: the `cgameImport_t` / `uiImport_t` trap or
-//! export the adapter maps onto it, and whether the native proof
-//! game (push-cube, S4) needs it. A method with neither caller is
-//! removed before merge. Fill count: 77 new game-facing methods
-//! (11 entry points including `query`, 14 context accessors, 52
-//! capability methods), plus 11 reused shared methods (cvars 6,
-//! vfs 2, clock 2, log 1). No capability method was trimmed at
-//! fill: each maps a named adapter trap onto the same service
-//! body the capability implementation forwards to, and the
-//! native surface is exercised by the engine contract test;
-//! flagged for frontier review on #199.
+//! export the adapter decodes onto it (adapter), and whether the
+//! native proof game (push-cube, S4) calls it (proof). A method with
+//! neither caller is removed before merge; `tools/check-capability-
+//! callers.py` enforces that rule over the adapter and proof
+//! sources.
 //!
-//! Deliberately not capabilities (adapter-only legacy set, see
-//! [`ClientCtx::legacy`]): client collision traces (`CG_CM_*`),
-//! server-browser LAN traps (`UI_LAN_*`), cinematics, the botlib PC
-//! parser, clipboard and CD-key traps. The #127 capability list
-//! names none of them and the proof calls none; a native game that
-//! later wants client-side prediction traces or server browsing
-//! proposes a contract addition on its own merits. Flagged for
-//! frontier review on #199.
+//! The adapter, which reaches core state through
+//! [`ClientCtx::legacy`], may call session capabilities from a
+//! shell-phase module where stock does (`UI_GETCONFIGSTRING` reads
+//! the gamestate): that is the legacy adapter's privilege, not a
+//! phase rule a native game can break, since only [`SessionCtx`]
+//! lends [`Snapshots`] to a game.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -72,8 +75,10 @@ pub trait ClientGame {
     /// set, loading progress between the host's loading steps.
     /// Returns whether the shell covers the screen, which the host
     /// needs to order the console and route keys. Caller:
-    /// `UI_REFRESH`, `UI_DRAW_CONNECT_SCREEN` while loading, and
-    /// `UI_IS_FULLSCREEN` folded into the return (adapter); proof.
+    /// `UI_REFRESH` (adapter; while loading the UI draws its
+    /// connect screen from its own state, and the fullscreen
+    /// answer is a host fact the legacy leg never asked the guest
+    /// for); proof.
     fn shell_frame(
         &mut self,
         ctx: &mut ShellCtx<'_>,
@@ -82,8 +87,9 @@ pub trait ClientGame {
 
     /// A session begins (connected, gamestate received): build
     /// session state; shell state is preserved. Caller: `CG_INIT`
-    /// and `UI_INIT` with `inGameLoad` true (adapter, which loads
-    /// `vm/cgame.qvm` through `vfs`); proof (shell-to-session).
+    /// (adapter, which loads `vm/cgame.qvm` through `vfs` and does
+    /// not re-init the UI: shell state persists in the ui module);
+    /// proof (shell-to-session).
     fn session_begin(
         &mut self,
         ctx: &mut SessionCtx<'_>,
@@ -142,13 +148,26 @@ pub trait ClientGame {
     /// `UI_SHUTDOWN` (adapter); proof.
     fn shutdown(&mut self, ctx: &mut ShellCtx<'_>) -> Result<(), GameFault>;
 
+    /// The host replaced the renderer (a map load's renderer
+    /// reopen, `vid_restart`): every model, shader, skin and font
+    /// handle the game holds is stale, and a loaded world must be
+    /// loaded again. Register again what the game draws; shell and
+    /// session state are otherwise untouched, and the phase does
+    /// not change. The host calls this instead of rebuilding the
+    /// application-lifetime game. Caller: the adapter maps it to
+    /// stock `UI_SHUTDOWN` then `UI_INIT` on the ui module inside
+    /// the one game (`CL_FlushMemory`'s UI half); proof (re-
+    /// registers its shell shaders and session models).
+    fn renderer_restarted(&mut self, ctx: &mut ShellCtx<'_>) -> Result<(), GameFault>;
+
     /// A host query the session side answers with a client
-    /// number or nothing. Added in the S3 fill: the host's
-    /// messagemode/escape legs need these answers and no other
-    /// entry point carries a return value for them. Caller:
-    /// `CG_CROSSHAIR_PLAYER`, `CG_LAST_ATTACKER`,
-    /// `CG_EVENT_HANDLING` (adapter). Flagged for frontier
-    /// review on #199 as an eleventh entry point.
+    /// number or nothing: the cgame exports the host's
+    /// `messagemode3`/`messagemode4` and event legs read. Native
+    /// games answer `None`. One-way door, recorded for Ryan on
+    /// #127 (review 1 adjudication): this is QVM-shaped surface a
+    /// native game must implement; a later contract may replace it
+    /// with typed host-side state. Caller: `CG_CROSSHAIR_PLAYER`,
+    /// `CG_LAST_ATTACKER`, `CG_EVENT_HANDLING` (adapter).
     fn query(
         &mut self,
         ctx: &mut ClientCtx<'_>,
@@ -475,21 +494,27 @@ pub struct SnapshotView<'a> {
     /// Round-trip ping the host measured for this snapshot.
     pub ping: i32,
     /// The local player's state words (stock `playerState_t`
-    /// layout, borrowed from the host ring without a copy; the
-    /// fill changed this from the scaffold's wrapper type so the
-    /// view is genuinely zero-copy).
+    /// layout, borrowed from the host ring without a copy).
     pub player: &'a PlayerState,
     /// Entity state words (stock `entityState_t` layout), in
-    /// snapshot order.
+    /// snapshot order, at most 256 (stock `MAX_ENTITIES_IN_SNAPSHOT`).
     pub entities: &'a [EntityState],
-    /// Area visibility mask bytes (`areamask`).
+    /// Area visibility mask bytes (stock `areamask`, all
+    /// `MAX_MAP_AREA_BYTES` of them; bytes past the server's count
+    /// are zero).
     pub areamask: &'a [u8],
+    /// The reliable server command sequence as of this snapshot
+    /// (stock `serverCommandSequence`): commands up to it are
+    /// readable through [`Snapshots::server_command`].
+    pub server_command_sequence: i32,
 }
 
-/// Where the snapshot ring currently stands.
+/// Where the snapshot ring currently stands (stock
+/// `CL_GetCurrentSnapshotNumber`: the newest snapshot's number and
+/// time, zero before the first).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SnapshotCursor {
-    /// Latest snapshot number, negative before the first.
+    /// Latest snapshot number.
     pub number: i32,
     /// Its server time, in milliseconds.
     pub server_time_ms: i32,
@@ -498,34 +523,45 @@ pub struct SnapshotCursor {
 /// Session state the host lends the game: borrowed snapshots,
 /// server commands, configstrings and usercmd history. Session
 /// phase only, through [`SessionCtx::snapshots`].
+///
+/// Requests the stock client treats as errors (a snapshot or
+/// usercmd from the future, a server command never received)
+/// answer `None` and the host ends the session with the stock
+/// `Drop` wording after the calling entry point returns, as the
+/// stock client's `Com_Error` does.
 pub trait Snapshots {
     /// The latest snapshot, `None` before the first arrives.
-    /// Caller: `CG_GETSNAPSHOT` on the current number (adapter);
-    /// proof.
+    /// Caller: proof (interpolation and prediction ground truth).
     fn current(&self) -> Option<SnapshotView<'_>>;
 
-    /// Snapshot `number` if the ring still holds it. Caller:
-    /// `CG_GETSNAPSHOT` (adapter: interpolation between snaps).
-    fn get(&self, number: i32) -> Option<SnapshotView<'_>>;
+    /// Snapshot `number` if the ring still holds it valid.
+    /// Caller: `CG_GETSNAPSHOT` (adapter).
+    fn get(&mut self, number: i32) -> Option<SnapshotView<'_>>;
 
     /// Caller: `CG_GETCURRENTSNAPSHOTNUMBER` (adapter).
     fn cursor(&self) -> SnapshotCursor;
 
-    /// Reliable server command `number`, `None` if not (or no
-    /// longer) held. Caller: `CG_GETSERVERCOMMAND` (adapter).
-    fn server_command(&self, number: i32) -> Option<&[u8]>;
+    /// Reliable server command `number`, `None` when it was
+    /// swallowed by the host (configstring updates, disconnects,
+    /// `bcs*` fragments) or is not held. Reading it marks it
+    /// executed and makes its tokens the [`ClientCommands`] argv,
+    /// as stock `CL_GetServerCommand` does. Caller:
+    /// `CG_GETSERVERCOMMAND` (adapter).
+    fn server_command(&mut self, number: i32) -> Option<Vec<u8>>;
 
     /// Gamestate configstring `index`, empty when unset. Caller:
-    /// `CG_GETGAMESTATE` and `UI_GETCONFIGSTRING` (adapter).
+    /// `CG_GETGAMESTATE` and `UI_GETCONFIGSTRING` (adapter); proof
+    /// (serverinfo map name).
     fn configstring(&self, index: u32) -> &[u8];
 
-    /// Number of the latest usercmd the host sent. Caller:
-    /// `CG_GETCURRENTCMDNUMBER` (adapter: prediction replay).
+    /// Number of the latest usercmd the host built. Caller:
+    /// `CG_GETCURRENTCMDNUMBER` (adapter); proof (prediction).
     fn current_cmd_number(&self) -> i32;
 
     /// Usercmd `number` from the sent history, for prediction
-    /// replay. Caller: `CG_GETUSERCMD` (adapter); proof.
-    fn usercmd(&self, number: i32) -> Option<UserCmd>;
+    /// replay; `None` once overwritten. Caller: `CG_GETUSERCMD`
+    /// (adapter); proof.
+    fn usercmd(&mut self, number: i32) -> Option<UserCmd>;
 }
 
 /// A registered model. Zero is the stock no-model handle.
@@ -541,8 +577,39 @@ pub struct SkinHandle(pub i32);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SoundHandle(pub i32);
 
+/// One glyph of a registered font (stock `glyphInfo_t`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Glyph {
+    pub height: i32,
+    pub top: i32,
+    pub bottom: i32,
+    pub pitch: i32,
+    pub x_skip: i32,
+    pub image_width: i32,
+    pub image_height: i32,
+    pub s: f32,
+    pub t: f32,
+    pub s2: f32,
+    pub t2: f32,
+    /// The glyph page shader.
+    pub shader: ShaderHandle,
+    /// The glyph page shader's name, NUL padded.
+    pub shader_name: [u8; 32],
+}
+
+/// A registered font (stock `fontInfo_t`): 256 glyphs by byte
+/// value, the scale to draw them at, and the font's name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Font {
+    pub glyphs: Vec<Glyph>,
+    pub glyph_scale: f32,
+    /// NUL padded.
+    pub name: [u8; 64],
+}
+
 /// Asset registration into handles, and the model queries scene
 /// submission needs. Registration is idempotent by name, as stock.
+/// A host with no renderer open answers zero handles and `None`.
 pub trait Assets {
     /// Caller: `CG_R_REGISTERMODEL` / `UI_R_REGISTERMODEL`
     /// (adapter); proof.
@@ -552,26 +619,28 @@ pub trait Assets {
     fn register_skin(&mut self, name: &[u8]) -> SkinHandle;
 
     /// `no_mip` folds `CG_R_REGISTERSHADERNOMIP` /
-    /// `UI_R_REGISTERSHADERNOMIP` into the one registration.
-    /// Caller: `CG_R_REGISTERSHADER` (adapter); proof.
-    fn register_shader(&mut self, name: &[u8], no_mip: bool) -> ShaderHandle;
+    /// `UI_R_REGISTERSHADERNOMIP` into the one registration. A
+    /// shader script the renderer refuses is the stock `Drop`.
+    /// Caller: `CG_R_REGISTERSHADER`, the two `NOMIP` traps
+    /// (adapter); proof.
+    fn register_shader(&mut self, name: &[u8], no_mip: bool) -> Result<ShaderHandle, GameFault>;
 
-    /// Registers a font at `point_size`; glyph metrics are read
-    /// back through the legacy set until a native caller needs
-    /// them typed (flagged on #199). Caller: `CG_R_REGISTERFONT` /
+    /// Registers a font at `point_size`, `None` when the renderer
+    /// has none by that name. Caller: `CG_R_REGISTERFONT` /
     /// `UI_R_REGISTERFONT` (adapter).
-    fn register_font(&mut self, name: &[u8], point_size: i32);
+    fn register_font(&mut self, name: &[u8], point_size: i32) -> Option<Font>;
 
     /// Caller: `CG_S_REGISTERSOUND` / `UI_S_REGISTERSOUND`
     /// (adapter).
     fn register_sound(&mut self, name: &[u8]) -> SoundHandle;
 
-    /// Model bounds (mins, maxs), `None` for no model. Caller:
+    /// Model bounds (mins, maxs), `None` with no renderer. Caller:
     /// `CG_R_MODELBOUNDS` / `UI_R_MODELBOUNDS` (adapter).
     fn model_bounds(&mut self, model: ModelHandle) -> Option<(Vec3, Vec3)>;
 
     /// A model tag's orientation at an animation lerp: axis rows
-    /// and origin. Caller: `CG_R_LERPTAG` (adapter).
+    /// and origin. Caller: `CG_R_LERPTAG` / `UI_CM_LERPTAG`
+    /// (adapter); proof (player model parts).
     fn tag_transform(
         &mut self,
         model: ModelHandle,
@@ -583,7 +652,8 @@ pub trait Assets {
 
     /// Swaps one shader for another from `time_offset` on.
     /// Caller: `CG_R_REMAP_SHADER` / `UI_R_REMAP_SHADER` (adapter).
-    fn remap_shader(&mut self, old: &[u8], new: &[u8], time_offset: &[u8]);
+    fn remap_shader(&mut self, old: &[u8], new: &[u8], time_offset: &[u8])
+    -> Result<(), GameFault>;
 
     /// Loads the world map for rendering (the collision half is
     /// legacy-set business). Caller: `CG_R_LOADWORLDMAP`
@@ -677,15 +747,18 @@ pub trait Scene {
     /// `UI_R_ADDLIGHTTOSCENE` (adapter).
     fn add_light(&mut self, origin: Vec3, radius: f32, color: Vec3, additive: bool);
 
-    /// Renders the submitted scene from `view`. Caller:
-    /// `CG_R_RENDERSCENE` / `UI_R_RENDERSCENE` (adapter); proof.
-    fn render(&mut self, view: &SceneView);
+    /// Renders the submitted scene from `view`; a renderer failure
+    /// is the stock `Drop`. Caller: `CG_R_RENDERSCENE` /
+    /// `UI_R_RENDERSCENE` (adapter); proof.
+    fn render(&mut self, view: &SceneView) -> Result<(), GameFault>;
 
+    /// The light grid at `point`, `None` with no world loaded.
     /// Caller: `CG_R_LIGHTFORPOINT` (adapter).
-    fn light_for_point(&mut self, point: Vec3) -> PointLight;
+    fn light_for_point(&mut self, point: Vec3) -> Option<PointLight>;
 
-    /// Potential visibility between two points. Caller:
-    /// `CG_R_INPVS` (adapter).
+    /// Potential visibility between two points; visible when no
+    /// map or no visibility data is loaded. Caller: `CG_R_INPVS`
+    /// (adapter).
     fn in_pvs(&mut self, a: Vec3, b: Vec3) -> bool;
 }
 
@@ -714,8 +787,10 @@ pub trait Draw2d {
     /// (adapter); proof.
     fn draw_pic(&mut self, x: f32, y: f32, w: f32, h: f32, st: [f32; 4], shader: ShaderHandle);
 
-    /// Caller: `CG_GETGLCONFIG` / `UI_GETGLCONFIG` (adapter);
-    /// proof (HUD layout).
+    /// Caller: proof (HUD and shell layout). The QVM modules read
+    /// the whole stock `glconfig_t` image the adapter writes from
+    /// core (`CG_GETGLCONFIG` / `UI_GETGLCONFIG`), which carries
+    /// more than layout facts; that image is legacy-set business.
     fn display(&self) -> DisplayConfig;
 }
 
@@ -731,8 +806,10 @@ pub trait Sound {
     /// (adapter).
     fn start_local_sound(&mut self, sound: SoundHandle, channel: i32);
 
-    /// Caller: `CG_S_CLEARLOOPINGSOUNDS` (adapter).
-    fn clear_looping(&mut self);
+    /// Drops this frame's looping sounds; `kill_all` also stops
+    /// the ones still playing out. Caller:
+    /// `CG_S_CLEARLOOPINGSOUNDS` (adapter).
+    fn clear_looping(&mut self, kill_all: bool);
 
     /// `real` folds `CG_S_ADDREALLOOPINGSOUND` (velocity-carrying)
     /// into the one looping submission. Caller:
@@ -784,17 +861,24 @@ pub trait Input {
     /// Caller: `CG_KEY_ISDOWN` / `UI_KEY_ISDOWN` (adapter); proof.
     fn is_down(&self, key: i32) -> bool;
 
-    /// Caller: `CG_KEY_GETCATCHER` / `UI_KEY_GETCATCHER`
-    /// (adapter).
+    /// Caller: `CG_KEY_GETCATCHER` (adapter). (`UI_KEY_GETCATCHER`
+    /// answers from the console's catcher copy, a second owner the
+    /// adapter keeps reading until the host names one.)
     fn catcher(&self) -> KeyCatcher;
 
-    /// Caller: `CG_KEY_SETCATCHER` / `UI_KEY_SETCATCHER`
-    /// (adapter); proof (shell/session pointer ownership).
+    /// Sets the catcher bits as given; a change releases every held
+    /// key first, as stock `Key_SetCatcher` does. The console bit is
+    /// the host's: a game that wants the console left as it is
+    /// passes [`Input::catcher`]'s console bit through, as the stock
+    /// modules' traps do (the adapter applies each module's stock
+    /// mask). Caller: `CG_KEY_SETCATCHER` /
+    /// `UI_KEY_SETCATCHER` (adapter); proof (shell/session pointer
+    /// ownership).
     fn set_catcher(&mut self, catcher: KeyCatcher);
 
     /// Requests pointer lock or a visible cursor; the host owns
-    /// the platform call. Caller: the catcher transitions above,
-    /// made explicit for native games; proof.
+    /// the platform call. No stock trap carries it (the QVM's
+    /// catcher bits imply it). Caller: proof.
     fn set_cursor_mode(&mut self, mode: CursorMode);
 
     /// The command bound to `key`, empty when unbound. Caller:
@@ -827,23 +911,24 @@ pub trait Input {
 /// (`EXEC_NOW`), never a native capability.
 pub trait ClientCommands {
     /// Arguments of the command being handled
-    /// ([`ClientGame::console_command`]). Caller: `CG_ARGC` /
-    /// `UI_ARGC` (adapter).
+    /// ([`ClientGame::console_command`], or the server command
+    /// [`Snapshots::server_command`] last returned). Caller:
+    /// `CG_ARGC` / `UI_ARGC` (adapter).
     fn argc(&self) -> usize;
 
     /// Argument `n`, empty past the end. Caller: `CG_ARGV` /
     /// `UI_ARGV` (adapter).
     fn argv(&self, n: usize) -> &[u8];
 
-    /// The arguments joined, as stock `CG_ARGS` builds them.
+    /// The arguments after the command name, joined with spaces.
     /// Caller: `CG_ARGS` (adapter).
     fn args(&self) -> Vec<u8>;
 
     /// Appends console text to run after the calling entry point
     /// returns; it never runs inside the call. Caller:
-    /// `CG_SENDCONSOLECOMMAND` with `EXEC_APPEND` and
-    /// `UI_CMD_EXECUTETEXT` append (adapter); proof (connect /
-    /// disconnect requests).
+    /// `CG_SENDCONSOLECOMMAND` and `UI_CMD_EXECUTETEXT` with
+    /// `EXEC_APPEND` (adapter); proof (connect / disconnect
+    /// requests).
     fn queue(&mut self, text: &[u8]);
 
     /// Registers a console command the game answers in
@@ -855,7 +940,7 @@ pub trait ClientCommands {
     fn remove(&mut self, name: &[u8]);
 
     /// Sends a reliable command to the server. Caller:
-    /// `CG_SENDCLIENTCOMMAND` (adapter); proof.
+    /// `CG_SENDCLIENTCOMMAND` (adapter).
     fn send_to_server(&mut self, text: &[u8]);
 }
 

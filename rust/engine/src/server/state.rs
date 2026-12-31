@@ -1176,10 +1176,11 @@ impl World for Scope<'_> {
         Ok(())
     }
 
-    fn set_brush_model(&mut self, num: EntityNum, name: &[u8]) -> Result<(), GameFault> {
+    fn set_brush_model(&mut self, num: EntityNum, name: &[u8]) -> Result<(Vec3, Vec3), GameFault> {
         // SV_SetBrushModel (sv_game.c:112): modelindex from "*N",
         // bounds from the submodel, bmodel set, contents -1, then
-        // link.
+        // link. An N the map lacks is CM_InlineModel's drop
+        // (cm_load.c:704), before anything is written.
         if name.first() != Some(&b'*') {
             return Err(GameFault::Drop(format!(
                 "SV_SetBrushModel: {} isn't a brush model",
@@ -1190,26 +1191,27 @@ impl World for Scope<'_> {
             .trim()
             .parse()
             .unwrap_or(0);
+        let bad = || GameFault::Drop(String::from("CM_InlineModel: bad number"));
+        let space = self.core.space.as_ref().ok_or_else(bad)?;
+        let bounds = space
+            .submodel_handle(index)
+            .ok()
+            .and_then(|handle| space.bounds_of(handle).ok())
+            .ok_or_else(bad)?;
         let number = num.index();
-        if let (Some(located), Some(space)) = (self.located, self.core.space.as_ref()) {
-            let bounds = space
-                .submodel_handle(index)
-                .ok()
-                .and_then(|handle| space.bounds_of(handle).ok());
+        if let Some(located) = self.located {
             let fields = located.entities.fields;
             let base = located.entities.base + number * located.entities.stride;
             self.set_word(base + fields.modelindex, index);
-            if let Some(bounds) = bounds {
-                for i in 0..3 {
-                    self.set_word(
-                        base + fields.mins + 4 * i,
-                        bounds.mins.0[i].to_bits() as i32,
-                    );
-                    self.set_word(
-                        base + fields.maxs + 4 * i,
-                        bounds.maxs.0[i].to_bits() as i32,
-                    );
-                }
+            for i in 0..3 {
+                self.set_word(
+                    base + fields.mins + 4 * i,
+                    bounds.mins.0[i].to_bits() as i32,
+                );
+                self.set_word(
+                    base + fields.maxs + 4 * i,
+                    bounds.maxs.0[i].to_bits() as i32,
+                );
             }
             self.set_word(base + fields.bmodel, 1);
             self.set_word(base + fields.contents, -1);
@@ -1217,7 +1219,7 @@ impl World for Scope<'_> {
             let mut entities = GuestEntities::new(self.memory, located.entities);
             self.core.server.link_entity(&mut entities, space, number);
         }
-        Ok(())
+        Ok((bounds.mins.0, bounds.maxs.0))
     }
 
     fn entities_in_box(&mut self, mins: Vec3, maxs: Vec3, limit: usize) -> Vec<EntityNum> {
@@ -1571,6 +1573,26 @@ impl Cvars for Scope<'_> {
         self.core.console.cvars.integer(name)
     }
 
+    fn value(&self, name: &[u8]) -> f32 {
+        self.core.console.cvars.value(name)
+    }
+
+    fn reset(&mut self, name: &[u8]) {
+        let (cvars, out) = self.core.console.cvars_and_out();
+        if let Some(reset) = cvars.by_name(name).map(|cvar| cvar.reset.clone()) {
+            cvars.set(name, Some(&reset), true, out);
+        }
+        self.drain_console();
+    }
+
+    fn info(&self, flags: CvarFlags) -> Vec<u8> {
+        let mut out = crate::output::Output::default();
+        self.core
+            .console
+            .cvars
+            .info_string(flags.0 as u32, false, &mut out)
+    }
+
     fn string(&self, name: &[u8]) -> Option<&[u8]> {
         self.core
             .console
@@ -1699,8 +1721,13 @@ impl ServerCapabilities for ServerState {
     fn log(&mut self) -> &mut dyn Log {
         self
     }
+    #[cfg(feature = "legacy-qvm")]
     fn legacy(&mut self) -> Option<&mut dyn Any> {
         Some(self)
+    }
+    #[cfg(not(feature = "legacy-qvm"))]
+    fn legacy(&mut self) -> Option<&mut dyn Any> {
+        None
     }
 }
 
@@ -1734,7 +1761,7 @@ impl World for ServerState {
     fn unlink(&mut self, num: EntityNum) -> Result<(), GameFault> {
         self.scope().unlink(num)
     }
-    fn set_brush_model(&mut self, num: EntityNum, name: &[u8]) -> Result<(), GameFault> {
+    fn set_brush_model(&mut self, num: EntityNum, name: &[u8]) -> Result<(Vec3, Vec3), GameFault> {
         self.scope().set_brush_model(num, name)
     }
     fn entities_in_box(&mut self, mins: Vec3, maxs: Vec3, limit: usize) -> Vec<EntityNum> {
@@ -1841,6 +1868,19 @@ impl Cvars for ServerState {
     }
     fn integer(&self, name: &[u8]) -> i32 {
         self.core.console.cvars.integer(name)
+    }
+    fn value(&self, name: &[u8]) -> f32 {
+        self.core.console.cvars.value(name)
+    }
+    fn reset(&mut self, name: &[u8]) {
+        self.scope().reset(name)
+    }
+    fn info(&self, flags: CvarFlags) -> Vec<u8> {
+        let mut out = crate::output::Output::default();
+        self.core
+            .console
+            .cvars
+            .info_string(flags.0 as u32, false, &mut out)
     }
     fn string(&self, name: &[u8]) -> Option<&[u8]> {
         self.core

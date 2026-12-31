@@ -242,7 +242,7 @@ impl Default for ClientSettings {
 
 /// One server-browser entry. Identity and spelling come from transport
 /// endpoint facts; retained `cl_ui.c` (8.1) reads these through
-/// `runtime::ClientHost`, never through `net_ip.c`.
+/// `engine::client::ClientHost`, never through `net_ip.c`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BrowserEntry {
     pub endpoint: EndpointFacts,
