@@ -8,10 +8,6 @@
 //! The sample shape, the store and the trace are this test game's own
 //! decisions, exactly as a real game's are: antilag never sees them.
 
-// Scaffold only: every case is still a fill point, so the fakes are
-// unused until the fill. The fill deletes this allow.
-#![allow(dead_code)]
-
 use core::num::NonZeroUsize;
 
 use antilag::{
@@ -122,8 +118,42 @@ impl Store {
     /// Nearest linked entity whose bounds the segment enters, skipping
     /// `pass` (the shooter): the game's trace, slab test per entity.
     fn trace(&self, start: Vec3, end: Vec3, pass: usize) -> Option<usize> {
-        let _ = (start, end, pass);
-        todo!("fill: slab test each linked entity, nearest entry fraction wins")
+        let mut best: Option<(f32, usize)> = None;
+        for (slot, ent) in self.ents.iter().enumerate() {
+            if slot == pass || !ent.linked {
+                continue;
+            }
+            let (mins, maxs) = ent.hull.bounds();
+            let mut t_min = 0.0f32;
+            let mut t_max = 1.0f32;
+            let mut hit = true;
+            for axis in 0..3 {
+                let dir = end[axis] - start[axis];
+                if dir == 0.0 {
+                    if start[axis] < mins[axis] || start[axis] > maxs[axis] {
+                        hit = false;
+                        break;
+                    }
+                    continue;
+                }
+                let inv = 1.0 / dir;
+                let mut t0 = (mins[axis] - start[axis]) * inv;
+                let mut t1 = (maxs[axis] - start[axis]) * inv;
+                if t0 > t1 {
+                    core::mem::swap(&mut t0, &mut t1);
+                }
+                t_min = t_min.max(t0);
+                t_max = t_max.min(t1);
+                if t_min > t_max {
+                    hit = false;
+                    break;
+                }
+            }
+            if hit && best.is_none_or(|(best_t, _)| t_min < best_t) {
+                best = Some((t_min, slot));
+            }
+        }
+        best.map(|(_, slot)| slot)
     }
 }
 
@@ -217,98 +247,401 @@ fn _uses(_: RewindError<Fault>) {}
 
 // ---- Acceptance cases ----
 
+fn hull(x: f32, y: f32) -> Hull {
+    Hull {
+        origin: [x, y, 0.0],
+        mins: [-16.0, -16.0, 0.0],
+        maxs: [16.0, 16.0, 72.0],
+        crouched: false,
+    }
+}
+
+fn store(present: &[Hull]) -> Store {
+    Store {
+        ents: present
+            .iter()
+            .map(|&hull| Ent { hull, linked: true })
+            .collect(),
+        ..Store::default()
+    }
+}
+
+/// Shooter in slot 0; target in slot 1 strafes +x at 1 unit/ms,
+/// recorded every 50 ms from t=0 (x=0) to t=200 (x=200, present).
+fn strafing() -> (HistoryTable<Hull>, Store) {
+    let mut table = table(4, 8);
+    for tick in 0..=4 {
+        table
+            .record(1, tick * 50, 0, hull(tick as f32 * 50.0, 0.0))
+            .unwrap();
+    }
+    let store = store(&[hull(-500.0, 0.0), hull(200.0, 0.0)]);
+    (table, store)
+}
+
+/// A shot along +y at the given x, at hull height.
+fn shot_at(x: f32) -> (Vec3, Vec3) {
+    ([x, -500.0, 36.0], [x, 500.0, 36.0])
+}
+
 #[test]
-#[ignore = "fill: history"]
 fn record_and_sample_round_trip_through_the_game_record() {
-    todo!()
+    let (table, _store) = strafing();
+    let sampled = table.sample_at(1, 100).unwrap().unwrap();
+    assert_eq!(sampled.state, hull(100.0, 0.0));
+    let sampled = table.sample_at(1, 125).unwrap().unwrap();
+    assert_eq!(sampled.state.origin, [125.0, 0.0, 0.0]);
+    assert_eq!(table.newest(1).unwrap().unwrap().time_ms, 200);
 }
 
 #[test]
-#[ignore = "fill: history"]
 fn interpolation_takes_discrete_fields_from_the_older_sample() {
-    todo!()
+    let mut table = table(2, 4);
+    let mut older = hull(0.0, 0.0);
+    older.crouched = true;
+    table.record(1, 0, 0, older).unwrap();
+    table.record(1, 100, 0, hull(100.0, 0.0)).unwrap();
+    let sampled = table.sample_at(1, 50).unwrap().unwrap();
+    assert_eq!(sampled.state.origin[0], 50.0);
+    assert!(sampled.state.crouched);
 }
 
 #[test]
-#[ignore = "fill: history"]
 fn respawn_reset_means_the_shot_never_hits_the_old_place() {
     // Player dies at A, respawns at B (reset): a shot rewound to before
     // the respawn traces at B (clamped oldest), never at A.
-    todo!()
+    let mut table = table(4, 8);
+    table.record(1, 0, 0, hull(0.0, 0.0)).unwrap();
+    table.record(1, 50, 0, hull(0.0, 0.0)).unwrap();
+    table.reset(1, 100, 1, hull(500.0, 0.0)).unwrap();
+    table.record(1, 150, 1, hull(500.0, 0.0)).unwrap();
+    let mut store = store(&[hull(-500.0, 0.0), hull(500.0, 0.0)]);
+    // The clamped sample is at B, and the corridor cull therefore
+    // leaves the target untouched for a shot at A: no ghost, no apply.
+    assert_eq!(
+        table.sample_at(1, 0).unwrap().unwrap().state.origin[0],
+        500.0
+    );
+    let (start, end) = shot_at(0.0);
+    let hit = fire_hitscan(&mut table, &mut store, 0, start, end, 0, &[1], &[]).unwrap();
+    assert_eq!(hit, None);
+    assert!(store.apply_calls.is_empty());
+    let (start, end) = shot_at(500.0);
+    let hit = fire_hitscan(&mut table, &mut store, 0, start, end, 0, &[1], &[]).unwrap();
+    assert_eq!(hit, Some(1));
+    assert_eq!(store.ents[1].hull, hull(500.0, 0.0));
+    assert!(store.ents[1].linked);
 }
 
 #[test]
-#[ignore = "fill: history"]
 fn teleport_epoch_change_refuses_to_interpolate_across_it() {
     // Record without calling reset, epoch bumped at the teleport: a
     // target time between the two places never answers a blend.
-    todo!()
+    let mut table = table(4, 8);
+    table.record(1, 0, 0, hull(0.0, 0.0)).unwrap();
+    table.record(1, 50, 0, hull(0.0, 0.0)).unwrap();
+    table.record(1, 100, 1, hull(500.0, 0.0)).unwrap();
+    let sampled = table.sample_at(1, 75).unwrap().unwrap();
+    assert_eq!(sampled.state.origin[0], 500.0);
+    let mut store = store(&[hull(-500.0, 0.0), hull(500.0, 0.0)]);
+    let (start, end) = shot_at(250.0);
+    let hit = fire_hitscan(&mut table, &mut store, 0, start, end, 75, &[1], &[]).unwrap();
+    assert_eq!(hit, None);
 }
 
 #[test]
-#[ignore = "fill: with_rewound + trace"]
 fn hitscan_hits_where_the_target_was_and_misses_where_it_is() {
     // Target strafes +x each tick; the shot aimed at its position
     // 100 ms ago hits with the rewind and misses without it, and the
     // store equals its present state afterwards.
-    todo!()
+    let (mut table, mut store) = strafing();
+    let present = store.ents.clone();
+    let (start, end) = shot_at(100.0);
+    // Without the rewind the present hull at x=200 is not on this ray.
+    assert_eq!(store.trace(start, end, 0), None);
+    let hit = fire_hitscan(&mut table, &mut store, 0, start, end, 100, &[1], &[]).unwrap();
+    assert_eq!(hit, Some(1));
+    assert_eq!(store.ents, present);
+    // Aimed at the present place but rewound without culling, it
+    // misses: the hull the query traces is at x=100, not x=200.
+    let request = RewindRequest {
+        target_time_ms: 100,
+        candidates: &[1],
+        exclude: &[],
+        cull: Cull::None,
+    };
+    let hit = table
+        .with_rewound(
+            &mut store,
+            &request,
+            |s: &mut Store, slot| s.present(slot),
+            |s: &mut Store, slot, hull: &Hull| s.apply(slot, hull),
+            |s: &mut Store, slot, hull: &Hull| s.restore(slot, hull),
+            |scope| {
+                let (start, end) = shot_at(200.0);
+                Ok(scope.ctx().trace(start, end, 0))
+            },
+        )
+        .unwrap();
+    assert_eq!(hit, None);
+    assert_eq!(store.ents, present);
 }
 
 #[test]
-#[ignore = "fill: with_rewound + trace"]
 fn corridor_culling_leaves_far_targets_untouched() {
     // Targets far from the ray get no present, apply or restore call.
-    todo!()
+    let (mut table, mut store) = strafing();
+    table.record(2, 0, 0, hull(100.0, 5000.0)).unwrap();
+    table.record(2, 200, 0, hull(100.0, 5000.0)).unwrap();
+    table.record(3, 0, 0, hull(5000.0, 0.0)).unwrap();
+    table.record(3, 200, 0, hull(5000.0, 0.0)).unwrap();
+    store.ents.push(Ent {
+        hull: hull(100.0, 5000.0),
+        linked: true,
+    });
+    store.ents.push(Ent {
+        hull: hull(5000.0, 0.0),
+        linked: true,
+    });
+    let (start, end) = shot_at(100.0);
+    let hit = fire_hitscan(&mut table, &mut store, 0, start, end, 100, &[1, 2, 3], &[]).unwrap();
+    assert_eq!(hit, Some(1));
+    assert_eq!(store.present_calls, vec![1]);
+    assert_eq!(store.apply_calls.len(), 1);
+    assert_eq!(store.restore_calls, vec![1]);
 }
 
 #[test]
-#[ignore = "fill: with_rewound + trace"]
 fn contact_exclusion_keeps_the_touched_target_at_present() {
     // A target the shooter's movement touched this frame is excluded:
     // it is traced at its present place, never applied or restored.
-    todo!()
+    let (mut table, mut store) = strafing();
+    let (start, end) = shot_at(200.0);
+    let hit = fire_hitscan(&mut table, &mut store, 0, start, end, 100, &[1], &[1]).unwrap();
+    assert_eq!(hit, Some(1));
+    assert!(store.present_calls.is_empty());
+    assert!(store.apply_calls.is_empty());
+    assert!(store.restore_calls.is_empty());
 }
 
 #[test]
-#[ignore = "fill: with_rewound + trace"]
 fn spread_shot_backs_up_and_applies_each_target_once() {
     // fire_spread with several pellets: present and apply once per
     // target, every pellet traces the rewound store, all restored.
-    todo!()
+    let (mut table, mut store) = strafing();
+    let pellets: Vec<Vec3> = (0..8)
+        .map(|i| [90.0 + i as f32 * 3.0, 500.0, 36.0])
+        .collect();
+    let hits = fire_spread(
+        &mut table,
+        &mut store,
+        0,
+        [100.0, -500.0, 36.0],
+        &pellets,
+        100,
+        &[1],
+    )
+    .unwrap();
+    assert_eq!(hits, vec![Some(1); 8]);
+    assert_eq!(store.present_calls, vec![1]);
+    assert_eq!(store.apply_calls.len(), 1);
+    assert_eq!(store.restore_calls, vec![1]);
+    assert_eq!(store.ents[1].hull, hull(200.0, 0.0));
+    assert!(store.ents[1].linked);
 }
 
 #[test]
-#[ignore = "fill: with_rewound + trace"]
 fn piercing_shot_unlinks_hits_and_every_target_is_restored_linked() {
     // The query traces, unlinks the hit, traces again until clear;
     // after the scope every touched target is linked at present.
-    todo!()
+    let mut table = table(4, 8);
+    for slot in 1..=2 {
+        table
+            .record(slot, 0, 0, hull(100.0, slot as f32 * 200.0))
+            .unwrap();
+        table
+            .record(slot, 100, 0, hull(100.0, slot as f32 * 200.0))
+            .unwrap();
+    }
+    let mut store = store(&[hull(-500.0, 0.0), hull(900.0, 200.0), hull(900.0, 400.0)]);
+    let request = RewindRequest {
+        target_time_ms: 50,
+        candidates: &[1, 2],
+        exclude: &[],
+        cull: Cull::None,
+    };
+    let hits = table
+        .with_rewound(
+            &mut store,
+            &request,
+            |s: &mut Store, slot| s.present(slot),
+            |s: &mut Store, slot, hull: &Hull| s.apply(slot, hull),
+            |s: &mut Store, slot, hull: &Hull| s.restore(slot, hull),
+            |scope| {
+                let mut hits = Vec::new();
+                let (start, end) = shot_at(100.0);
+                while let Some(slot) = scope.ctx().trace(start, end, 0) {
+                    hits.push(slot);
+                    scope.ctx().ents[slot].linked = false;
+                }
+                assert_eq!(touched_slots(scope), vec![1, 2]);
+                Ok(hits)
+            },
+        )
+        .unwrap();
+    assert_eq!(hits, vec![1, 2]);
+    for ent in &store.ents[1..=2] {
+        assert!(ent.linked);
+        assert_eq!(ent.hull.origin[0], 900.0);
+    }
 }
 
 #[test]
-#[ignore = "fill: with_rewound + trace"]
 fn nested_secondary_check_at_another_time_restores_true_present() {
     // A headshot-style second rewind to a different time inside the
     // query; restore writes the pre-rewind state, not the first rewind.
-    todo!()
+    let (mut table, mut store) = strafing();
+    let request = RewindRequest {
+        target_time_ms: 100,
+        candidates: &[1],
+        exclude: &[],
+        cull: Cull::None,
+    };
+    let (first, second) = table
+        .with_rewound(
+            &mut store,
+            &request,
+            |s: &mut Store, slot| s.present(slot),
+            |s: &mut Store, slot, hull: &Hull| s.apply(slot, hull),
+            |s: &mut Store, slot, hull: &Hull| s.restore(slot, hull),
+            |scope| {
+                let (start, end) = shot_at(100.0);
+                let first = scope.ctx().trace(start, end, 0);
+                scope.rewind(&RewindRequest {
+                    target_time_ms: 0,
+                    candidates: &[1],
+                    exclude: &[],
+                    cull: Cull::None,
+                })?;
+                let (start, end) = shot_at(0.0);
+                let second = scope.ctx().trace(start, end, 0);
+                Ok((first, second))
+            },
+        )
+        .unwrap();
+    assert_eq!((first, second), (Some(1), Some(1)));
+    assert_eq!(store.present_calls, vec![1]);
+    assert_eq!(store.apply_calls.len(), 2);
+    assert_eq!(store.ents[1].hull, hull(200.0, 0.0));
+    assert!(store.ents[1].linked);
 }
 
 #[test]
-#[ignore = "fill: with_rewound"]
 fn apply_fault_mid_rewind_restores_everyone_and_returns_the_fault() {
-    todo!()
+    let (mut table, mut store) = strafing();
+    table.record(2, 0, 0, hull(100.0, 100.0)).unwrap();
+    table.record(2, 200, 0, hull(100.0, 100.0)).unwrap();
+    store.ents.push(Ent {
+        hull: hull(900.0, 100.0),
+        linked: true,
+    });
+    store.fail_apply = Some(2);
+    let (start, end) = shot_at(100.0);
+    let err = fire_hitscan(&mut table, &mut store, 0, start, end, 100, &[1, 2], &[]).unwrap_err();
+    assert_eq!(err, WithRewoundError::Rewind(RewindError::Caller(Fault(2))));
+    assert_eq!(store.restore_calls, vec![1, 2]);
+    assert_eq!(store.ents[1].hull, hull(200.0, 0.0));
+    assert_eq!(store.ents[2].hull, hull(900.0, 100.0));
+    assert!(store.ents[1].linked && store.ents[2].linked);
 }
 
 #[test]
-#[ignore = "fill: with_rewound"]
 fn restore_fault_is_reported_with_its_cause_and_the_rest_restored() {
-    todo!()
+    let (mut table, mut store) = strafing();
+    table.record(2, 0, 0, hull(100.0, 100.0)).unwrap();
+    table.record(2, 200, 0, hull(100.0, 100.0)).unwrap();
+    store.ents.push(Ent {
+        hull: hull(900.0, 100.0),
+        linked: true,
+    });
+    store.fail_restore = vec![1];
+    let request = RewindRequest {
+        target_time_ms: 100,
+        candidates: &[1, 2],
+        exclude: &[],
+        cull: Cull::None,
+    };
+    let err = table
+        .with_rewound(
+            &mut store,
+            &request,
+            |s: &mut Store, slot| s.present(slot),
+            |s: &mut Store, slot, hull: &Hull| s.apply(slot, hull),
+            |s: &mut Store, slot, hull: &Hull| s.restore(slot, hull),
+            |_scope| Err::<(), _>(RewindError::Caller(Fault(99))),
+        )
+        .unwrap_err();
+    assert_eq!(
+        err,
+        WithRewoundError::Restore {
+            slot: 1,
+            error: Fault(1),
+            failed: 1,
+            during: Some(RewindError::Caller(Fault(99))),
+        }
+    );
+    assert_eq!(store.restore_calls, vec![1, 2]);
+    assert_eq!(store.ents[2].hull, hull(900.0, 100.0));
+    assert!(store.ents[2].linked);
 }
 
 #[test]
-#[ignore = "fill: determinism"]
 fn same_ticks_and_shots_give_identical_bits_and_call_logs() {
     // Two independent tables and stores fed the same ticks, resets and
     // shots compare equal: hits, store bits, and closure call logs.
-    todo!()
+    fn run() -> (Vec<Option<usize>>, Store) {
+        let (mut table, mut store) = strafing();
+        table.reset(2, 0, 0, hull(100.0, 300.0)).unwrap();
+        table.record(2, 200, 0, hull(100.0, 300.0)).unwrap();
+        store.ents.push(Ent {
+            hull: hull(900.0, 300.0),
+            linked: true,
+        });
+        let mut hits = Vec::new();
+        for (x, target) in [(100.0, 100), (125.0, 125), (0.0, 0), (200.0, 100)] {
+            let (start, end) = shot_at(x);
+            hits.push(
+                fire_hitscan(&mut table, &mut store, 0, start, end, target, &[1, 2], &[]).unwrap(),
+            );
+        }
+        let pellets: Vec<Vec3> = (0..4).map(|i| [95.0 + i as f32, 500.0, 36.0]).collect();
+        hits.extend(
+            fire_spread(
+                &mut table,
+                &mut store,
+                0,
+                [100.0, -500.0, 36.0],
+                &pellets,
+                100,
+                &[1],
+            )
+            .unwrap(),
+        );
+        (hits, store)
+    }
+    let (hits_a, store_a) = run();
+    let (hits_b, store_b) = run();
+    assert_eq!(hits_a, hits_b);
+    assert_eq!(store_a.ents, store_b.ents);
+    assert_eq!(store_a.present_calls, store_b.present_calls);
+    assert_eq!(store_a.apply_calls, store_b.apply_calls);
+    assert_eq!(store_a.restore_calls, store_b.restore_calls);
+    let bits = |store: &Store| {
+        store
+            .ents
+            .iter()
+            .flat_map(|ent| ent.hull.origin.map(f32::to_bits))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(bits(&store_a), bits(&store_b));
 }

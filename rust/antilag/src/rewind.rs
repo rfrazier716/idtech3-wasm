@@ -167,13 +167,43 @@ impl<S: Interpolate + Bounded, C, P, A> Rewound<'_, S, C, P, A> {
         P: FnMut(&mut C, usize) -> Result<S, E>,
         A: FnMut(&mut C, usize, &S) -> Result<(), E>,
     {
-        let _ = request;
-        let _ = (&mut self.present, &mut self.apply);
-        todo!(
-            "fill: bounds-check every candidate and exclude slot first; per candidate skip \
-             excluded, empty and culled; first touch saves present (push, capacity never grows); \
-             skip when applied_ms == target; else apply, recording applied_ms only on Ok"
-        )
+        for &slot in request.candidates.iter().chain(request.exclude.iter()) {
+            self.table.check_slot(slot).map_err(RewindError::Table)?;
+        }
+        for &slot in request.candidates {
+            if request.exclude.contains(&slot) {
+                continue;
+            }
+            let Some(sampled) = self
+                .table
+                .sample_at(slot, request.target_time_ms)
+                .map_err(RewindError::Table)?
+            else {
+                continue;
+            };
+            let (mins, maxs) = sampled.state.bounds();
+            if !request.cull.admits(mins, maxs) {
+                continue;
+            }
+            let index = match self.table.saved.iter().position(|saved| saved.slot == slot) {
+                Some(index) => index,
+                None => {
+                    let present = (self.present)(self.ctx, slot).map_err(RewindError::Caller)?;
+                    self.table.saved.push(Saved {
+                        slot,
+                        present,
+                        applied_ms: None,
+                    });
+                    self.table.saved.len() - 1
+                }
+            };
+            if self.table.saved[index].applied_ms == Some(request.target_time_ms) {
+                continue;
+            }
+            (self.apply)(self.ctx, slot, &sampled.state).map_err(RewindError::Caller)?;
+            self.table.saved[index].applied_ms = Some(request.target_time_ms);
+        }
+        Ok(())
     }
 }
 
@@ -198,118 +228,470 @@ impl<S: Interpolate + Bounded> HistoryTable<S> {
         Rs: FnMut(&mut C, usize, &S) -> Result<(), E>,
         Q: FnOnce(&mut Rewound<'_, S, C, P, A>) -> Result<R, RewindError<E>>,
     {
-        let _ = (request, &mut present, &mut apply, &mut restore, query);
-        let _ = Rewound {
-            table: self,
-            ctx,
-            present: &mut present,
-            apply: &mut apply,
+        // A leftover backup can only come from a panic in an earlier
+        // scope; it is discarded, never restored from (module docs).
+        self.saved.clear();
+        let outcome = {
+            let mut scope = Rewound {
+                table: self,
+                ctx,
+                present: &mut present,
+                apply: &mut apply,
+            };
+            match scope.rewind(request) {
+                Ok(()) => query(&mut scope),
+                Err(error) => Err(error),
+            }
         };
-        todo!(
-            "fill: discard a stale backup; build the scope; run the first request and, if it \
-             succeeded, the query; then restore every saved slot in touch order through \
-             restore, continuing past failures; clear the backup; fold the outcome into \
-             Ok / Rewind / Restore"
-        )
+        let mut first_failure: Option<(usize, E)> = None;
+        let mut failed = 0usize;
+        for saved in &self.saved {
+            let slot = saved.slot;
+            if let Err(error) = restore(ctx, slot, &saved.present) {
+                failed += 1;
+                if first_failure.is_none() {
+                    first_failure = Some((slot, error));
+                }
+            }
+        }
+        self.saved.clear();
+        match (outcome, first_failure) {
+            (Ok(value), None) => Ok(value),
+            (Err(error), None) => Err(WithRewoundError::Rewind(error)),
+            (outcome, Some((slot, error))) => Err(WithRewoundError::Restore {
+                slot,
+                error,
+                failed,
+                during: outcome.err(),
+            }),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    #[ignore = "fill: with_rewound"]
-    fn normal_query_sees_rewound_state_and_present_is_restored() {
-        todo!()
+    use super::*;
+    use crate::history::lerp;
+    use crate::{Bounded, Vec3};
+    use alloc::vec::Vec;
+    use core::num::NonZeroUsize;
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct P(f32);
+
+    impl Interpolate for P {
+        fn interpolate(&self, later: &Self, frac: f32) -> Self {
+            P(lerp(self.0, later.0, frac))
+        }
+    }
+
+    impl Bounded for P {
+        fn bounds(&self) -> (Vec3, Vec3) {
+            ([self.0, -1.0, -1.0], [self.0 + 1.0, 1.0, 1.0])
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct Fault(usize);
+
+    #[derive(Clone, Debug, Default)]
+    struct Ctx {
+        ents: Vec<f32>,
+        present_calls: Vec<usize>,
+        apply_calls: Vec<(usize, f32)>,
+        restore_calls: Vec<usize>,
+        fail_present: Option<usize>,
+        fail_apply: Option<usize>,
+        fail_restore: Vec<usize>,
+    }
+
+    impl Ctx {
+        fn present(&mut self, slot: usize) -> Result<P, Fault> {
+            self.present_calls.push(slot);
+            if self.fail_present == Some(slot) {
+                return Err(Fault(slot));
+            }
+            Ok(P(self.ents[slot]))
+        }
+        fn apply(&mut self, slot: usize, state: &P) -> Result<(), Fault> {
+            self.apply_calls.push((slot, state.0));
+            self.ents[slot] = state.0;
+            if self.fail_apply == Some(slot) {
+                return Err(Fault(slot));
+            }
+            Ok(())
+        }
+        fn restore(&mut self, slot: usize, state: &P) -> Result<(), Fault> {
+            self.restore_calls.push(slot);
+            if self.fail_restore.contains(&slot) {
+                return Err(Fault(slot));
+            }
+            self.ents[slot] = state.0;
+            Ok(())
+        }
+    }
+
+    /// Slot i: history 0 -> i*100, 100 -> i*100+50; present i*100+1000.
+    /// A rewind to t=50 applies i*100+25.
+    fn setup(slots: usize) -> (HistoryTable<P>, Ctx) {
+        let mut table = HistoryTable::new(slots, NonZeroUsize::new(4).unwrap());
+        let mut ctx = Ctx::default();
+        for slot in 0..slots {
+            table.record(slot, 0, 0, P(slot as f32 * 100.0)).unwrap();
+            table
+                .record(slot, 100, 0, P(slot as f32 * 100.0 + 50.0))
+                .unwrap();
+            ctx.ents.push(slot as f32 * 100.0 + 1000.0);
+        }
+        (table, ctx)
+    }
+
+    fn request<'a>(candidates: &'a [usize]) -> RewindRequest<'a> {
+        RewindRequest {
+            target_time_ms: 50,
+            candidates,
+            exclude: &[],
+            cull: Cull::None,
+        }
+    }
+
+    type PresentFn = fn(&mut Ctx, usize) -> Result<P, Fault>;
+    type ApplyFn = fn(&mut Ctx, usize, &P) -> Result<(), Fault>;
+
+    fn run<R>(
+        table: &mut HistoryTable<P>,
+        ctx: &mut Ctx,
+        req: &RewindRequest<'_>,
+        query: impl FnOnce(
+            &mut Rewound<'_, P, Ctx, PresentFn, ApplyFn>,
+        ) -> Result<R, RewindError<Fault>>,
+    ) -> Result<R, WithRewoundError<Fault>> {
+        let present: PresentFn = |c, slot| c.present(slot);
+        let apply: ApplyFn = |c, slot, state| c.apply(slot, state);
+        table.with_rewound(
+            ctx,
+            req,
+            present,
+            apply,
+            |c: &mut Ctx, slot, state: &P| c.restore(slot, state),
+            query,
+        )
     }
 
     #[test]
-    #[ignore = "fill: with_rewound"]
+    fn normal_query_sees_rewound_state_and_present_is_restored() {
+        let (mut table, mut ctx) = setup(3);
+        let seen = run(&mut table, &mut ctx, &request(&[0, 2]), |scope| {
+            assert_eq!(scope.touched().collect::<Vec<_>>(), alloc::vec![0, 2]);
+            assert_eq!(scope.present_of(0), Some(&P(1000.0)));
+            assert_eq!(scope.rewound_to(2), Some(50));
+            assert_eq!(scope.rewound_to(1), None);
+            assert_eq!(scope.history().slot_count(), 3);
+            Ok(scope.ctx().ents.clone())
+        })
+        .unwrap();
+        assert_eq!(seen, alloc::vec![25.0, 1100.0, 225.0]);
+        assert_eq!(ctx.ents, alloc::vec![1000.0, 1100.0, 1200.0]);
+        assert_eq!(ctx.present_calls, alloc::vec![0, 2]);
+        assert_eq!(ctx.restore_calls, alloc::vec![0, 2]);
+    }
+
+    #[test]
     fn query_error_still_restores_every_touched_slot() {
         // Query returns Err after the rewind; Rewind(Caller) comes back.
-        todo!()
+        let (mut table, mut ctx) = setup(3);
+        let err = run::<()>(&mut table, &mut ctx, &request(&[0, 1, 2]), |_scope| {
+            Err(RewindError::Caller(Fault(99)))
+        })
+        .unwrap_err();
+        assert_eq!(
+            err,
+            WithRewoundError::Rewind(RewindError::Caller(Fault(99)))
+        );
+        assert_eq!(ctx.ents, alloc::vec![1000.0, 1100.0, 1200.0]);
+        assert_eq!(ctx.restore_calls, alloc::vec![0, 1, 2]);
     }
 
     #[test]
-    #[ignore = "fill: with_rewound"]
     fn early_return_from_query_restores() {
         // `?` on a failing inner step and a plain early `return Ok(..)`.
-        todo!()
+        let (mut table, mut ctx) = setup(2);
+        let value = run(&mut table, &mut ctx, &request(&[0, 1]), |scope| {
+            if scope.ctx().ents[0] == 25.0 {
+                return Ok(7);
+            }
+            Ok(0)
+        })
+        .unwrap();
+        assert_eq!(value, 7);
+        assert_eq!(ctx.ents, alloc::vec![1000.0, 1100.0]);
+
+        let (mut table, mut ctx) = setup(2);
+        let err = run::<()>(&mut table, &mut ctx, &request(&[0, 1]), |scope| {
+            scope.rewind(&RewindRequest {
+                target_time_ms: 50,
+                candidates: &[9],
+                exclude: &[],
+                cull: Cull::None,
+            })?;
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            WithRewoundError::Rewind(RewindError::Table(AntilagError::SlotOutOfRange {
+                slot: 9,
+                ..
+            }))
+        ));
+        assert_eq!(ctx.ents, alloc::vec![1000.0, 1100.0]);
+        assert_eq!(ctx.restore_calls, alloc::vec![0, 1]);
     }
 
     #[test]
-    #[ignore = "fill: rewind"]
     fn apply_error_mid_rewind_restores_applied_and_partial_slots() {
         // apply fails on the third of four candidates: slots one to
         // three are restored (three partially applied), four never
         // touched; Rewind(Caller) comes back.
-        todo!()
+        let (mut table, mut ctx) = setup(4);
+        ctx.fail_apply = Some(2);
+        let mut queried = false;
+        let err = run::<()>(&mut table, &mut ctx, &request(&[0, 1, 2, 3]), |_scope| {
+            queried = true;
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(!queried);
+        assert_eq!(err, WithRewoundError::Rewind(RewindError::Caller(Fault(2))));
+        assert_eq!(ctx.present_calls, alloc::vec![0, 1, 2]);
+        assert_eq!(ctx.restore_calls, alloc::vec![0, 1, 2]);
+        assert_eq!(ctx.ents, alloc::vec![1000.0, 1100.0, 1200.0, 1300.0]);
     }
 
     #[test]
-    #[ignore = "fill: rewind"]
     fn present_error_touches_nothing_for_that_slot() {
-        todo!()
+        let (mut table, mut ctx) = setup(3);
+        ctx.fail_present = Some(1);
+        let err =
+            run::<()>(&mut table, &mut ctx, &request(&[0, 1, 2]), |_scope| Ok(())).unwrap_err();
+        assert_eq!(err, WithRewoundError::Rewind(RewindError::Caller(Fault(1))));
+        // Slot 0 was applied and restored; slot 1 never applied or
+        // restored; slot 2 never reached.
+        assert_eq!(ctx.apply_calls, alloc::vec![(0, 25.0)]);
+        assert_eq!(ctx.restore_calls, alloc::vec![0]);
+        assert_eq!(ctx.ents, alloc::vec![1000.0, 1100.0, 1200.0]);
     }
 
     #[test]
-    #[ignore = "fill: with_rewound"]
     fn restore_error_keeps_restoring_and_reports_first_failure_and_cause() {
         // Two restores fail: the first is reported, failed == 2, every
         // other slot restored, `during` carries the query's error.
-        todo!()
+        let (mut table, mut ctx) = setup(4);
+        ctx.fail_restore = alloc::vec![1, 3];
+        let err = run::<()>(&mut table, &mut ctx, &request(&[0, 1, 2, 3]), |_scope| {
+            Err(RewindError::Caller(Fault(99)))
+        })
+        .unwrap_err();
+        assert_eq!(
+            err,
+            WithRewoundError::Restore {
+                slot: 1,
+                error: Fault(1),
+                failed: 2,
+                during: Some(RewindError::Caller(Fault(99))),
+            }
+        );
+        assert_eq!(ctx.restore_calls, alloc::vec![0, 1, 2, 3]);
+        assert_eq!(ctx.ents[0], 1000.0);
+        assert_eq!(ctx.ents[2], 1200.0);
+        // Failed restores leave those slots rewound: reported, not hidden.
+        assert_eq!(ctx.ents[1], 125.0);
+        assert_eq!(ctx.ents[3], 325.0);
     }
 
     #[test]
-    #[ignore = "fill: rewind"]
     fn nested_rewind_to_another_time_keeps_the_true_present_backup() {
         // Rewind to t1, then inside the query to t2: present called
         // once per slot, restore writes the pre-t1 present state.
-        todo!()
+        let (mut table, mut ctx) = setup(2);
+        run(&mut table, &mut ctx, &request(&[0, 1]), |scope| {
+            assert_eq!(scope.ctx().ents, alloc::vec![25.0, 125.0]);
+            scope.rewind(&RewindRequest {
+                target_time_ms: 0,
+                candidates: &[0, 1],
+                exclude: &[],
+                cull: Cull::None,
+            })?;
+            assert_eq!(scope.ctx().ents, alloc::vec![0.0, 100.0]);
+            assert_eq!(scope.present_of(1), Some(&P(1100.0)));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(ctx.present_calls, alloc::vec![0, 1]);
+        assert_eq!(ctx.ents, alloc::vec![1000.0, 1100.0]);
     }
 
     #[test]
-    #[ignore = "fill: rewind"]
     fn repeated_rewind_to_same_time_is_idempotent() {
         // Multi-pellet: one rewind per pellet at one time applies each
         // slot once and backs it up once.
-        todo!()
+        let (mut table, mut ctx) = setup(2);
+        run(&mut table, &mut ctx, &request(&[0, 1, 0, 1]), |scope| {
+            for _ in 0..7 {
+                scope.rewind(&request(&[0, 1]))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(ctx.present_calls, alloc::vec![0, 1]);
+        assert_eq!(ctx.apply_calls, alloc::vec![(0, 25.0), (1, 125.0)]);
+        assert_eq!(ctx.restore_calls, alloc::vec![0, 1]);
+        assert_eq!(ctx.ents, alloc::vec![1000.0, 1100.0]);
     }
 
     #[test]
-    #[ignore = "fill: rewind"]
     fn piercing_query_that_changes_rewound_entities_is_restored_whole() {
-        todo!()
+        let (mut table, mut ctx) = setup(2);
+        run(&mut table, &mut ctx, &request(&[0, 1]), |scope| {
+            // The query unlinks/kills what it hit: arbitrary world edits.
+            scope.ctx().ents[0] = -1.0;
+            scope.ctx().ents[1] = -2.0;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(ctx.ents, alloc::vec![1000.0, 1100.0]);
     }
 
     #[test]
-    #[ignore = "fill: rewind"]
     fn excluded_slots_are_never_touched() {
-        todo!()
+        let (mut table, mut ctx) = setup(3);
+        let req = RewindRequest {
+            target_time_ms: 50,
+            candidates: &[0, 1, 2],
+            exclude: &[1],
+            cull: Cull::None,
+        };
+        run(&mut table, &mut ctx, &req, |scope| {
+            assert_eq!(scope.ctx().ents, alloc::vec![25.0, 1100.0, 225.0]);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(ctx.present_calls, alloc::vec![0, 2]);
+        assert_eq!(ctx.restore_calls, alloc::vec![0, 2]);
     }
 
     #[test]
-    #[ignore = "fill: rewind"]
     fn culled_and_empty_slots_are_never_touched() {
-        todo!()
+        let (mut table, mut ctx) = setup(3);
+        table.clear(2).unwrap();
+        let req = RewindRequest {
+            target_time_ms: 50,
+            candidates: &[0, 1, 2],
+            exclude: &[],
+            cull: Cull::Range(crate::RangeFilter {
+                origin: [25.0, 0.0, 0.0],
+                radius: 10.0,
+            }),
+        };
+        run(&mut table, &mut ctx, &req, |scope| {
+            assert_eq!(scope.touched().collect::<Vec<_>>(), alloc::vec![0]);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(ctx.present_calls, alloc::vec![0]);
+        assert_eq!(ctx.restore_calls, alloc::vec![0]);
+        assert_eq!(ctx.ents, alloc::vec![1000.0, 1100.0, 1200.0]);
     }
 
     #[test]
-    #[ignore = "fill: rewind"]
     fn out_of_range_slot_refuses_the_request_before_any_closure() {
-        todo!()
+        let (mut table, mut ctx) = setup(2);
+        for req in [
+            request(&[0, 5]),
+            RewindRequest {
+                target_time_ms: 50,
+                candidates: &[0],
+                exclude: &[5],
+                cull: Cull::None,
+            },
+        ] {
+            let err = run::<()>(&mut table, &mut ctx, &req, |_scope| Ok(())).unwrap_err();
+            assert!(matches!(
+                err,
+                WithRewoundError::Rewind(RewindError::Table(AntilagError::SlotOutOfRange {
+                    slot: 5,
+                    slot_count: 2
+                }))
+            ));
+        }
+        assert!(ctx.present_calls.is_empty());
+        assert!(ctx.apply_calls.is_empty());
+        assert!(ctx.restore_calls.is_empty());
+        assert_eq!(ctx.ents, alloc::vec![1000.0, 1100.0]);
     }
 
     #[test]
-    #[ignore = "fill: with_rewound"]
     fn backup_is_empty_and_history_unchanged_after_every_exit() {
-        todo!()
+        // Normal, query-error, apply-error and restore-error exits all
+        // leave the backup empty and the history exactly as recorded,
+        // and a fresh scope afterwards behaves normally.
+        for mode in 0..4 {
+            let (mut table, mut ctx) = setup(2);
+            match mode {
+                2 => ctx.fail_apply = Some(1),
+                3 => ctx.fail_restore = alloc::vec![0],
+                _ => {}
+            }
+            let _ = run::<()>(&mut table, &mut ctx, &request(&[0, 1]), |_scope| {
+                if mode == 1 {
+                    Err(RewindError::Caller(Fault(99)))
+                } else {
+                    Ok(())
+                }
+            });
+            assert!(table.saved.is_empty(), "mode {mode}");
+            for slot in 0..2 {
+                let samples: Vec<(i32, f32)> = table
+                    .samples(slot)
+                    .unwrap()
+                    .map(|s| (s.time_ms, s.state.0))
+                    .collect();
+                assert_eq!(
+                    samples,
+                    alloc::vec![(0, slot as f32 * 100.0), (100, slot as f32 * 100.0 + 50.0)],
+                    "mode {mode}"
+                );
+            }
+            ctx.fail_apply = None;
+            ctx.fail_restore.clear();
+            run(&mut table, &mut ctx, &request(&[0]), |scope| {
+                assert_eq!(scope.ctx().ents[0], 25.0);
+                Ok(())
+            })
+            .unwrap();
+        }
     }
 
     #[test]
-    #[ignore = "fill: with_rewound"]
     fn rewind_never_grows_the_backup_allocation() {
         // Capacity before == capacity after, with every slot touched
         // and duplicate candidates.
-        todo!()
+        let (mut table, mut ctx) = setup(8);
+        let capacity = table.saved.capacity();
+        assert_eq!(capacity, 8);
+        run(
+            &mut table,
+            &mut ctx,
+            &request(&[0, 1, 2, 3, 4, 5, 6, 7, 0, 7, 3]),
+            |scope| {
+                for _ in 0..3 {
+                    scope.rewind(&request(&[7, 6, 5, 4, 3, 2, 1, 0]))?;
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(table.saved.capacity(), capacity);
+        assert_eq!(ctx.present_calls.len(), 8);
     }
 }

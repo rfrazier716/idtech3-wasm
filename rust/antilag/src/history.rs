@@ -65,14 +65,16 @@ pub trait Interpolate: Clone {
 
 /// `a + frac * (b - a)`, the client's interpolation arithmetic.
 pub fn lerp(a: f32, b: f32, frac: f32) -> f32 {
-    let _ = (a, b, frac);
-    todo!("fill: a + frac * (b - a), this exact order")
+    a + frac * (b - a)
 }
 
 /// [`lerp`] per component.
 pub fn lerp_vec3(a: Vec3, b: Vec3, frac: f32) -> Vec3 {
-    let _ = (a, b, frac);
-    todo!("fill: lerp each of the three components")
+    [
+        a[0] + frac * (b[0] - a[0]),
+        a[1] + frac * (b[1] - a[1]),
+        a[2] + frac * (b[2] - a[2]),
+    ]
 }
 
 /// One recorded sample.
@@ -118,8 +120,6 @@ pub enum AntilagError {
 
 /// One slot's samples, oldest first; never longer than the table's
 /// `history_len` and never holding two epochs.
-// Scaffold: read only by fill bodies; the fill deletes this allow.
-#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub(crate) struct Ring<S> {
     pub(crate) samples: VecDeque<Sample<S>>,
@@ -168,14 +168,17 @@ impl<S: Clone> HistoryTable<S> {
 
     /// Empties every slot (map change, shutdown). Capacity is kept.
     pub fn clear_all(&mut self) {
-        todo!("fill: clear every ring, keep capacity")
+        for ring in &mut self.rings {
+            ring.samples.clear();
+        }
     }
 
     /// Empties one slot (disconnect, death, the entity freed): it has
     /// no history and a rewind skips it until it is recorded again.
     pub fn clear(&mut self, slot: usize) -> Result<(), AntilagError> {
-        let _ = slot;
-        todo!("fill: bounds check, then clear that ring")
+        self.check_slot(slot)?;
+        self.rings[slot].samples.clear();
+        Ok(())
     }
 
     /// Appends a sample at the end of a tick. A different `epoch` from
@@ -189,11 +192,32 @@ impl<S: Clone> HistoryTable<S> {
         epoch: u32,
         state: S,
     ) -> Result<(), AntilagError> {
-        let _ = (slot, time_ms, epoch, state);
-        todo!(
-            "fill: bounds check; epoch change restarts; equal time replaces newest; \
-             wrapping-earlier time is TimeWentBackwards; full ring pops oldest"
-        )
+        self.check_slot(slot)?;
+        let history_len = self.history_len;
+        let ring = &mut self.rings[slot].samples;
+        if let Some(newest) = ring.back() {
+            if newest.epoch != epoch {
+                ring.clear();
+            } else if time_ms == newest.time_ms {
+                ring.back_mut().expect("newest exists").state = state;
+                return Ok(());
+            } else if time_ms.wrapping_sub(newest.time_ms) < 0 {
+                return Err(AntilagError::TimeWentBackwards {
+                    slot,
+                    newest_ms: newest.time_ms,
+                    time_ms,
+                });
+            }
+        }
+        ring.push_back(Sample {
+            time_ms,
+            epoch,
+            state,
+        });
+        while ring.len() > history_len {
+            ring.pop_front();
+        }
+        Ok(())
     }
 
     /// Drops the slot's history and starts it at this sample (spawn,
@@ -206,20 +230,27 @@ impl<S: Clone> HistoryTable<S> {
         epoch: u32,
         state: S,
     ) -> Result<(), AntilagError> {
-        let _ = (slot, time_ms, epoch, state);
-        todo!("fill: bounds check, clear the ring, push this sample")
+        self.check_slot(slot)?;
+        let ring = &mut self.rings[slot].samples;
+        ring.clear();
+        ring.push_back(Sample {
+            time_ms,
+            epoch,
+            state,
+        });
+        Ok(())
     }
 
     /// The slot's samples, oldest first.
     pub fn samples(&self, slot: usize) -> Result<vec_deque::Iter<'_, Sample<S>>, AntilagError> {
-        let _ = slot;
-        todo!("fill: bounds check, iterate the ring oldest first")
+        self.check_slot(slot)?;
+        Ok(self.rings[slot].samples.iter())
     }
 
     /// The slot's newest sample.
     pub fn newest(&self, slot: usize) -> Result<Option<&Sample<S>>, AntilagError> {
-        let _ = slot;
-        todo!("fill: bounds check, back of the ring")
+        self.check_slot(slot)?;
+        Ok(self.rings[slot].samples.back())
     }
 
     /// The slot's state at `target_time_ms` by the sandwich search in
@@ -232,115 +263,341 @@ impl<S: Clone> HistoryTable<S> {
     where
         S: Interpolate,
     {
-        let _ = (slot, target_time_ms);
-        todo!(
-            "fill: bounds check; empty is None; wrapping-compare against oldest/newest for clamps; \
-             scan for exact hit or adjacent pair and interpolate with the Unlagged frac"
-        )
+        self.check_slot(slot)?;
+        let ring = &self.rings[slot].samples;
+        let (Some(oldest), Some(newest)) = (ring.front(), ring.back()) else {
+            return Ok(None);
+        };
+        if oldest.time_ms.wrapping_sub(target_time_ms) > 0 {
+            return Ok(Some(Sampled {
+                state: oldest.state.clone(),
+                kind: SampleKind::ClampedOldest,
+            }));
+        }
+        if target_time_ms.wrapping_sub(newest.time_ms) > 0 {
+            return Ok(Some(Sampled {
+                state: newest.state.clone(),
+                kind: SampleKind::ClampedNewest,
+            }));
+        }
+        let mut older: Option<&Sample<S>> = None;
+        for sample in ring.iter() {
+            if sample.time_ms == target_time_ms {
+                return Ok(Some(Sampled {
+                    state: sample.state.clone(),
+                    kind: SampleKind::Exact,
+                }));
+            }
+            if let Some(older) = older
+                && target_time_ms.wrapping_sub(older.time_ms) > 0
+                && sample.time_ms.wrapping_sub(target_time_ms) > 0
+            {
+                let frac = target_time_ms.wrapping_sub(older.time_ms) as f32
+                    / sample.time_ms.wrapping_sub(older.time_ms) as f32;
+                return Ok(Some(Sampled {
+                    state: older.state.interpolate(&sample.state, frac),
+                    kind: SampleKind::Interpolated { frac },
+                }));
+            }
+            older = Some(sample);
+        }
+        // The clamp checks above bound the target inside the ring, so
+        // an exact or adjacent pair always answered. Keep a total
+        // fallback rather than panicking if that reasoning ever breaks.
+        Ok(Some(Sampled {
+            state: newest.state.clone(),
+            kind: SampleKind::ClampedNewest,
+        }))
     }
 
-    // Scaffold: called only by fill bodies; the fill deletes this allow.
-    #[allow(dead_code)]
     pub(crate) fn check_slot(&self, slot: usize) -> Result<(), AntilagError> {
-        let _ = slot;
-        todo!("fill: SlotOutOfRange when slot >= slot_count")
+        if slot >= self.rings.len() {
+            return Err(AntilagError::SlotOutOfRange {
+                slot,
+                slot_count: self.rings.len(),
+            });
+        }
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use core::cell::Cell;
+    use core::num::NonZeroUsize;
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct P(f32);
+
+    impl Interpolate for P {
+        fn interpolate(&self, later: &Self, frac: f32) -> Self {
+            P(lerp(self.0, later.0, frac))
+        }
+    }
+
+    fn table(slots: usize, len: usize) -> HistoryTable<P> {
+        HistoryTable::new(slots, NonZeroUsize::new(len).unwrap())
+    }
+
+    fn times(table: &HistoryTable<P>, slot: usize) -> alloc::vec::Vec<i32> {
+        table.samples(slot).unwrap().map(|s| s.time_ms).collect()
+    }
+
     #[test]
-    #[ignore = "fill: lerp"]
     fn lerp_matches_client_arithmetic_bit_for_bit() {
         // a + frac * (b - a) in that order, compared with to_bits on
         // values where (1 - frac) * a + frac * b rounds differently.
-        todo!()
+        let cases = [
+            (0.1f32, 0.3f32, 0.7f32),
+            (1.0e8, 1.0, 0.5),
+            (-1234.5, 987.25, 0.1),
+            (0.0, 1.0, 0.25),
+            (5.0, 5.0, 0.9),
+        ];
+        for (a, b, frac) in cases {
+            assert_eq!(lerp(a, b, frac).to_bits(), (a + frac * (b - a)).to_bits());
+        }
+        assert_eq!(lerp(2.0, 6.0, 0.0).to_bits(), 2.0f32.to_bits());
+        let v = lerp_vec3([0.1, 1.0e8, -3.0], [0.3, 1.0, 7.0], 0.7);
+        assert_eq!(v[0].to_bits(), lerp(0.1, 0.3, 0.7).to_bits());
+        assert_eq!(v[1].to_bits(), lerp(1.0e8, 1.0, 0.5 + 0.2).to_bits());
+        assert_eq!(v[2], 4.0);
     }
 
     #[test]
-    #[ignore = "fill: record/samples"]
     fn record_then_samples_round_trip_oldest_first() {
-        todo!()
+        let mut t = table(2, 4);
+        t.record(1, 0, 0, P(0.0)).unwrap();
+        t.record(1, 50, 0, P(5.0)).unwrap();
+        t.record(1, 100, 0, P(10.0)).unwrap();
+        assert_eq!(times(&t, 1), alloc::vec![0, 50, 100]);
+        let states: alloc::vec::Vec<f32> = t.samples(1).unwrap().map(|s| s.state.0).collect();
+        assert_eq!(states, alloc::vec![0.0, 5.0, 10.0]);
+        assert_eq!(t.newest(1).unwrap().unwrap().time_ms, 100);
+        assert!(t.samples(0).unwrap().next().is_none());
+        assert!(t.newest(0).unwrap().is_none());
+        assert_eq!(t.slot_count(), 2);
+        assert_eq!(t.history_len(), 4);
     }
 
     #[test]
-    #[ignore = "fill: record"]
     fn full_ring_drops_oldest_sample() {
-        todo!()
+        let mut t = table(1, 3);
+        for i in 0..6 {
+            t.record(0, i * 50, 0, P(i as f32)).unwrap();
+        }
+        assert_eq!(times(&t, 0), alloc::vec![150, 200, 250]);
+        let sampled = t.sample_at(0, 0).unwrap().unwrap();
+        assert_eq!(sampled.kind, SampleKind::ClampedOldest);
+        assert_eq!(sampled.state, P(3.0));
     }
 
     #[test]
-    #[ignore = "fill: record"]
     fn record_at_newest_time_replaces_it() {
-        todo!()
+        let mut t = table(1, 4);
+        t.record(0, 0, 0, P(0.0)).unwrap();
+        t.record(0, 50, 0, P(5.0)).unwrap();
+        t.record(0, 50, 0, P(7.0)).unwrap();
+        assert_eq!(times(&t, 0), alloc::vec![0, 50]);
+        assert_eq!(t.newest(0).unwrap().unwrap().state, P(7.0));
     }
 
     #[test]
-    #[ignore = "fill: record"]
     fn record_before_newest_is_refused_and_changes_nothing() {
-        todo!()
+        let mut t = table(1, 4);
+        t.record(0, 100, 0, P(10.0)).unwrap();
+        let err = t.record(0, 50, 0, P(5.0)).unwrap_err();
+        assert_eq!(
+            err,
+            AntilagError::TimeWentBackwards {
+                slot: 0,
+                newest_ms: 100,
+                time_ms: 50
+            }
+        );
+        assert_eq!(times(&t, 0), alloc::vec![100]);
+        assert_eq!(t.newest(0).unwrap().unwrap().state, P(10.0));
     }
 
     #[test]
-    #[ignore = "fill: record"]
     fn record_with_new_epoch_restarts_history() {
-        todo!()
+        let mut t = table(1, 4);
+        t.record(0, 0, 0, P(0.0)).unwrap();
+        t.record(0, 50, 0, P(5.0)).unwrap();
+        t.record(0, 100, 1, P(500.0)).unwrap();
+        assert_eq!(times(&t, 0), alloc::vec![100]);
+        assert_eq!(t.newest(0).unwrap().unwrap().epoch, 1);
+        // Even an earlier time restarts when the epoch changes.
+        t.record(0, 10, 2, P(900.0)).unwrap();
+        assert_eq!(times(&t, 0), alloc::vec![10]);
     }
 
     #[test]
-    #[ignore = "fill: reset"]
     fn reset_clears_history_and_starts_at_the_sample() {
-        todo!()
+        let mut t = table(1, 4);
+        t.record(0, 0, 0, P(0.0)).unwrap();
+        t.record(0, 50, 0, P(5.0)).unwrap();
+        t.reset(0, 25, 7, P(500.0)).unwrap();
+        assert_eq!(times(&t, 0), alloc::vec![25]);
+        assert_eq!(t.newest(0).unwrap().unwrap().epoch, 7);
+        t.record(0, 75, 7, P(505.0)).unwrap();
+        assert_eq!(times(&t, 0), alloc::vec![25, 75]);
     }
 
     #[test]
-    #[ignore = "fill: clear/clear_all"]
     fn clear_and_clear_all_empty_slots_and_sample_at_answers_none() {
-        todo!()
+        let mut t = table(2, 4);
+        t.record(0, 0, 0, P(0.0)).unwrap();
+        t.record(1, 0, 0, P(1.0)).unwrap();
+        t.clear(0).unwrap();
+        assert!(t.sample_at(0, 0).unwrap().is_none());
+        assert!(t.sample_at(1, 0).unwrap().is_some());
+        t.clear_all();
+        assert!(t.sample_at(1, 0).unwrap().is_none());
+        // Recording again after a clear works, any epoch and time.
+        t.record(1, -500, 3, P(9.0)).unwrap();
+        assert_eq!(t.newest(1).unwrap().unwrap().state, P(9.0));
     }
 
     #[test]
-    #[ignore = "fill: bounds"]
     fn every_operation_refuses_slot_out_of_range() {
-        todo!()
+        let mut t = table(2, 4);
+        let err = AntilagError::SlotOutOfRange {
+            slot: 2,
+            slot_count: 2,
+        };
+        assert_eq!(t.record(2, 0, 0, P(0.0)).unwrap_err(), err);
+        assert_eq!(t.reset(2, 0, 0, P(0.0)).unwrap_err(), err);
+        assert_eq!(t.clear(2).unwrap_err(), err);
+        assert_eq!(t.samples(2).unwrap_err(), err);
+        assert_eq!(t.newest(2).unwrap_err(), err);
+        assert_eq!(t.sample_at(2, 0).unwrap_err(), err);
+        assert_eq!(t.record(99, 0, 0, P(0.0)).unwrap_err().slot(), 99);
+    }
+
+    impl AntilagError {
+        fn slot(&self) -> usize {
+            match self {
+                AntilagError::SlotOutOfRange { slot, .. } => *slot,
+                AntilagError::TimeWentBackwards { slot, .. } => *slot,
+            }
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    struct Counted {
+        v: f32,
+        calls: Cell<u32>,
+    }
+
+    impl Interpolate for Counted {
+        fn interpolate(&self, later: &Self, frac: f32) -> Self {
+            self.calls.set(self.calls.get() + 1);
+            Counted {
+                v: lerp(self.v, later.v, frac),
+                calls: Cell::new(0),
+            }
+        }
     }
 
     #[test]
-    #[ignore = "fill: sample_at"]
     fn sample_at_exact_hit_returns_sample_without_interpolating() {
         // An Interpolate impl that counts calls proves zero calls.
-        todo!()
+        let mut t = HistoryTable::new(1, NonZeroUsize::new(4).unwrap());
+        t.record(
+            0,
+            0,
+            0,
+            Counted {
+                v: 0.0,
+                calls: Cell::new(0),
+            },
+        )
+        .unwrap();
+        t.record(
+            0,
+            100,
+            0,
+            Counted {
+                v: 10.0,
+                calls: Cell::new(0),
+            },
+        )
+        .unwrap();
+        let sampled = t.sample_at(0, 100).unwrap().unwrap();
+        assert_eq!(sampled.kind, SampleKind::Exact);
+        assert_eq!(sampled.state.v, 10.0);
+        assert_eq!(t.samples(0).unwrap().next().unwrap().state.calls.get(), 0);
+        let sampled = t.sample_at(0, 0).unwrap().unwrap();
+        assert_eq!(sampled.kind, SampleKind::Exact);
+        assert_eq!(t.samples(0).unwrap().next().unwrap().state.calls.get(), 0);
     }
 
     #[test]
-    #[ignore = "fill: sample_at"]
     fn sample_at_midpoint_interpolates_with_unlagged_frac() {
-        todo!()
+        let mut t = table(1, 4);
+        t.record(0, 0, 0, P(0.0)).unwrap();
+        t.record(0, 100, 0, P(10.0)).unwrap();
+        t.record(0, 300, 0, P(50.0)).unwrap();
+        let sampled = t.sample_at(0, 50).unwrap().unwrap();
+        assert_eq!(sampled.kind, SampleKind::Interpolated { frac: 0.5 });
+        assert_eq!(sampled.state, P(5.0));
+        let sampled = t.sample_at(0, 150).unwrap().unwrap();
+        assert_eq!(sampled.kind, SampleKind::Interpolated { frac: 0.25 });
+        assert_eq!(sampled.state.0.to_bits(), lerp(10.0, 50.0, 0.25).to_bits());
     }
 
     #[test]
-    #[ignore = "fill: sample_at"]
     fn sample_at_before_oldest_clamps_to_oldest() {
-        todo!()
+        let mut t = table(1, 4);
+        t.record(0, 100, 0, P(10.0)).unwrap();
+        t.record(0, 200, 0, P(20.0)).unwrap();
+        let sampled = t.sample_at(0, -1000).unwrap().unwrap();
+        assert_eq!(sampled.kind, SampleKind::ClampedOldest);
+        assert_eq!(sampled.state, P(10.0));
     }
 
     #[test]
-    #[ignore = "fill: sample_at"]
     fn sample_at_after_newest_clamps_to_newest() {
-        todo!()
+        let mut t = table(1, 4);
+        t.record(0, 100, 0, P(10.0)).unwrap();
+        t.record(0, 200, 0, P(20.0)).unwrap();
+        let sampled = t.sample_at(0, 100_000).unwrap().unwrap();
+        assert_eq!(sampled.kind, SampleKind::ClampedNewest);
+        assert_eq!(sampled.state, P(20.0));
     }
 
     #[test]
-    #[ignore = "fill: sample_at"]
     fn sample_at_never_interpolates_across_an_epoch_change() {
         // Record t=0,50 epoch 0, t=100 epoch 1: target 75 clamps to
         // the epoch-1 sample, never blends toward the epoch-0 place.
-        todo!()
+        let mut t = table(1, 4);
+        t.record(0, 0, 0, P(0.0)).unwrap();
+        t.record(0, 50, 0, P(5.0)).unwrap();
+        t.record(0, 100, 1, P(500.0)).unwrap();
+        let sampled = t.sample_at(0, 75).unwrap().unwrap();
+        assert_eq!(sampled.kind, SampleKind::ClampedOldest);
+        assert_eq!(sampled.state, P(500.0));
     }
 
     #[test]
-    #[ignore = "fill: sample_at"]
     fn sample_at_orders_times_across_i32_wrap() {
-        todo!()
+        let mut t = table(1, 4);
+        let base = i32::MAX - 50;
+        t.record(0, base, 0, P(0.0)).unwrap();
+        t.record(0, base.wrapping_add(100), 0, P(10.0)).unwrap();
+        // Recording backwards across the wrap is still refused.
+        assert!(matches!(
+            t.record(0, base, 0, P(1.0)),
+            Err(AntilagError::TimeWentBackwards { .. })
+        ));
+        let sampled = t.sample_at(0, base.wrapping_add(50)).unwrap().unwrap();
+        assert_eq!(sampled.kind, SampleKind::Interpolated { frac: 0.5 });
+        assert_eq!(sampled.state, P(5.0));
+        let sampled = t.sample_at(0, base.wrapping_sub(10)).unwrap().unwrap();
+        assert_eq!(sampled.kind, SampleKind::ClampedOldest);
+        let sampled = t.sample_at(0, base.wrapping_add(200)).unwrap().unwrap();
+        assert_eq!(sampled.kind, SampleKind::ClampedNewest);
     }
 }
