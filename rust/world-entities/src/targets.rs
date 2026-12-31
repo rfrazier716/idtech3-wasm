@@ -30,25 +30,20 @@ impl<'a, Id: Copy> TargetIndex<'a, Id> {
     /// field holds); whether an empty `target` means "no target" is the
     /// game's call before it looks up.
     pub fn insert(&mut self, targetname: &'a [u8], id: Id) {
-        let _ = (targetname, id);
-        todo!("fill: push")
+        self.entries.push((targetname, id));
     }
 
     /// Every id carrying `name`, in insertion order.
     pub fn named<'s>(&'s self, name: &'s [u8]) -> impl Iterator<Item = Id> + 's {
         self.entries
             .iter()
-            .filter(move |(n, _)| {
-                let _ = (n, name);
-                todo!("fill: ASCII case-insensitive equality")
-            })
+            .filter(move |(n, _)| n.eq_ignore_ascii_case(name))
             .map(|&(_, id)| id)
     }
 
     /// The first id carrying `name`.
     pub fn first(&self, name: &[u8]) -> Option<Id> {
-        let _ = name;
-        todo!("fill: first of named()")
+        self.named(name).next()
     }
 
     /// Number of named entries.

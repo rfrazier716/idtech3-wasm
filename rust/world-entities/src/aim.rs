@@ -46,6 +46,39 @@ pub enum AimFault {
 /// The launch velocity that peaks at `apex` from `start` under
 /// `gravity` (units per second squared, pulling along `-z`).
 pub fn aim_at_apex(start: Vec3, apex: Vec3, gravity: f32) -> Result<Vec3, AimFault> {
-    let _ = (start, apex, gravity);
-    todo!("fill: transcribe AimAtTarget in f32 with deterministic_math::sqrt; faults first")
+    if !gravity.is_finite() || gravity <= 0.0 {
+        return Err(AimFault::BadGravity);
+    }
+    if start.iter().chain(apex.iter()).any(|v| !v.is_finite()) {
+        return Err(AimFault::NonFinite);
+    }
+    let height = apex[2] - start[2];
+    if height <= 0.0 {
+        return Err(AimFault::ApexNotAbove);
+    }
+    let time = deterministic_math::sqrt(height / (0.5 * gravity));
+    let mut origin2 = [apex[0] - start[0], apex[1] - start[1], 0.0];
+    let dist = vector_normalize_stock(&mut origin2);
+    let forward = dist / time;
+    origin2 = deterministic_math::scale(origin2, forward);
+    origin2[2] = time * gravity;
+    if origin2.iter().any(|v| !v.is_finite()) {
+        return Err(AimFault::NonFinite);
+    }
+    Ok(origin2)
+}
+
+/// `VectorNormalize` (`q_math.c`) transcribed: the squared length, one
+/// reciprocal square root through the leaf, the length rescaled by it.
+/// A zero vector is left alone and returns 0.
+fn vector_normalize_stock(v: &mut Vec3) -> f32 {
+    let mut length = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    if length != 0.0 {
+        let ilength = 1.0 / deterministic_math::sqrt(length);
+        length *= ilength;
+        v[0] *= ilength;
+        v[1] *= ilength;
+        v[2] *= ilength;
+    }
+    length
 }

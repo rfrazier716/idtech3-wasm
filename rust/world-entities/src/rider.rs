@@ -48,15 +48,19 @@ impl RiderDelta {
     /// `(origin + translation) + rotation_offset`, the stock server
     /// order.
     pub fn apply_sequential(&self, origin: Vec3) -> Vec3 {
-        let _ = origin;
-        todo!("fill: two vector adds in the stock server order")
+        deterministic_math::add(
+            deterministic_math::add(origin, self.translation),
+            self.rotation_offset,
+        )
     }
 
     /// `origin + (translation + rotation_offset)`, the stock client
     /// order.
     pub fn apply_combined(&self, origin: Vec3) -> Vec3 {
-        let _ = origin;
-        todo!("fill: sum the deltas first, then add")
+        deterministic_math::add(
+            origin,
+            deterministic_math::add(self.translation, self.rotation_offset),
+        )
     }
 }
 
@@ -69,6 +73,18 @@ pub fn mover_rider_delta(
     angle_delta: Vec3,
     rider_origin: Vec3,
 ) -> RiderDelta {
-    let _ = (pivot, translation, angle_delta, rider_origin);
-    todo!("fill: angles_to_axis(angle_delta), transpose, rotate (rider - pivot), subtract")
+    let axis = deterministic_math::angles_to_axis(angle_delta);
+    let offset = deterministic_math::sub(rider_origin, pivot);
+    // G_RotatePoint over the transposed axis rows: row i of the
+    // transpose is column i of the axis.
+    let rotated = [
+        deterministic_math::dot([axis[0][0], axis[1][0], axis[2][0]], offset),
+        deterministic_math::dot([axis[0][1], axis[1][1], axis[2][1]], offset),
+        deterministic_math::dot([axis[0][2], axis[1][2], axis[2][2]], offset),
+    ];
+    RiderDelta {
+        translation,
+        rotation_offset: deterministic_math::sub(rotated, offset),
+        yaw_deg: angle_delta[1],
+    }
 }

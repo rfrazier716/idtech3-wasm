@@ -70,21 +70,65 @@ impl<'a> FieldValue<'a> {
 
     /// bg_lib `atoi`.
     pub fn i32_stock(&self) -> i32 {
-        todo!("fill: transcribe bg_lib atoi; skip <= ' ' (signed), sign, digits, wrapping")
+        let mut cur = Cursor { s: self.0, pos: 0 };
+        if !cur.skip_stock_whitespace() {
+            return 0;
+        }
+        let sign = cur.stock_sign();
+        let mut value: i32 = 0;
+        loop {
+            let c = cur.next_byte();
+            if !c.is_ascii_digit() {
+                break;
+            }
+            value = value.wrapping_mul(10).wrapping_add((c - b'0') as i32);
+        }
+        value.wrapping_mul(sign)
     }
 
     /// bg_lib `atof`, all f32.
     pub fn f32_stock(&self) -> f32 {
-        todo!(
-            "fill: transcribe bg_lib atof in f32: value*10+c, then value += c*fraction, \
-             fraction *= 0.1, result value*sign"
-        )
+        let mut cur = Cursor { s: self.0, pos: 0 };
+        if !cur.skip_stock_whitespace() {
+            return 0.0;
+        }
+        let sign = cur.stock_sign() as f32;
+        let mut value: f32 = 0.0;
+        let mut c = cur.peek();
+        if c != b'.' {
+            loop {
+                c = cur.next_byte();
+                if !c.is_ascii_digit() {
+                    break;
+                }
+                value = value * 10.0 + (c - b'0') as f32;
+            }
+        } else {
+            cur.pos += 1;
+        }
+        if c == b'.' {
+            let mut fraction: f32 = 0.1;
+            loop {
+                c = cur.next_byte();
+                if !c.is_ascii_digit() {
+                    break;
+                }
+                value += (c - b'0') as f32 * fraction;
+                fraction *= 0.1;
+            }
+        }
+        value * sign
     }
 
     /// bg_lib `sscanf(value, "%f %f %f")`: three successive `_atof`
     /// reads, missing components 0.
     pub fn vec3_stock(&self) -> Vec3 {
-        todo!("fill: three _atof reads in sequence, exactly as bg_lib consumes the string")
+        let mut cur = Cursor { s: self.0, pos: 0 };
+        [
+            underscore_atof(&mut cur),
+            underscore_atof(&mut cur),
+            underscore_atof(&mut cur),
+        ]
     }
 
     /// `spawnflags` as stock reads it (`atoi`), as bits.
@@ -94,18 +138,44 @@ impl<'a> FieldValue<'a> {
 
     /// A clean decimal `i32`.
     pub fn i32_strict(&self) -> Result<i32, FieldError> {
-        todo!("fill: trim ASCII whitespace, sign, digits only, checked range")
+        let (lo, hi) = trim_ascii(self.0);
+        parse_i32_strict(&self.0[lo..hi], lo)
     }
 
     /// A clean, finite decimal float (fraction and exponent allowed),
     /// correctly rounded to f32 by `core`'s `str::parse`.
     pub fn f32_strict(&self) -> Result<f32, FieldError> {
-        todo!("fill: grammar check, then core str::parse::<f32>, reject non-finite")
+        let (lo, hi) = trim_ascii(self.0);
+        parse_f32_strict(&self.0[lo..hi], lo)
     }
 
     /// Exactly three clean floats separated by ASCII whitespace.
     pub fn vec3_strict(&self) -> Result<Vec3, FieldError> {
-        todo!("fill: split on ASCII whitespace, three f32_strict components")
+        let mut parts: [(usize, usize); 4] = [(0, 0); 4];
+        let mut found = 0usize;
+        let mut i = 0usize;
+        while i < self.0.len() {
+            if self.0[i].is_ascii_whitespace() {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < self.0.len() && !self.0[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if found < parts.len() {
+                parts[found] = (start, i);
+            }
+            found += 1;
+        }
+        if found != 3 {
+            return Err(FieldError::WrongArity { found });
+        }
+        Ok([
+            parse_f32_strict(&self.0[parts[0].0..parts[0].1], parts[0].0)?,
+            parse_f32_strict(&self.0[parts[1].0..parts[1].1], parts[1].0)?,
+            parse_f32_strict(&self.0[parts[2].0..parts[2].1], parts[2].0)?,
+        ])
     }
 }
 
@@ -114,8 +184,15 @@ impl<'a> FieldValue<'a> {
 /// (`vec3_stock`), `"angle"` sets `[0, v, 0]` (`f32_stock`), and the
 /// last of either wins. `[0, 0, 0]` when neither is present.
 pub fn angles_stock(record: &crate::EntityRecord<'_>) -> Vec3 {
-    let _ = record;
-    todo!("fill: fold pairs(); F_VECTOR for angles, F_ANGLEHACK for angle")
+    let mut angles = [0.0; 3];
+    for (key, value) in record.pairs() {
+        if key.eq_ignore_ascii_case(b"angles") {
+            angles = value.vec3_stock();
+        } else if key.eq_ignore_ascii_case(b"angle") {
+            angles = [0.0, value.f32_stock(), 0.0];
+        }
+    }
+    angles
 }
 
 /// The stock `G_SetMovedir`: angles exactly `[0, -1, 0]` mean straight
@@ -124,6 +201,213 @@ pub fn angles_stock(record: &crate::EntityRecord<'_>) -> Vec3 {
 /// the forward row of [`deterministic_math::angles_to_axis`]. The stock
 /// function also clears the entity's angles; that write is the game's.
 pub fn movedir_from_angles(angles: Vec3) -> Vec3 {
-    let _ = angles;
-    todo!("fill: the two special cases, else angles_to_axis(angles)[0]")
+    // VectorCompare: exact == per lane, so -0.0 matches 0.0 and NaN
+    // matches nothing.
+    if angles == [0.0, -1.0, 0.0] {
+        [0.0, 0.0, 1.0]
+    } else if angles == [0.0, -2.0, 0.0] {
+        [0.0, 0.0, -1.0]
+    } else {
+        deterministic_math::angles_to_axis(angles)[0]
+    }
+}
+
+/// A read position in a value, for the bg_lib transcriptions. Reading
+/// past the end (or at a NUL byte, which ends the C string) yields 0
+/// and does not advance, so a later read sees the same end; stock
+/// `sscanf` would read past the terminator, which no value from the
+/// lump can make it do.
+struct Cursor<'a> {
+    s: &'a [u8],
+    pos: usize,
+}
+
+impl Cursor<'_> {
+    fn peek(&self) -> u8 {
+        self.s.get(self.pos).copied().unwrap_or(0)
+    }
+
+    /// `c = *string++`, with the end held in place.
+    fn next_byte(&mut self) -> u8 {
+        let c = self.peek();
+        if c != 0 {
+            self.pos += 1;
+        }
+        c
+    }
+
+    /// `while (*string <= ' ')`: signed-char compare, so high bytes are
+    /// whitespace too. False at the end, where bg_lib returns 0.
+    fn skip_stock_whitespace(&mut self) -> bool {
+        loop {
+            let c = self.peek();
+            if c == 0 {
+                return false;
+            }
+            if (c as i8) > b' ' as i8 {
+                return true;
+            }
+            self.pos += 1;
+        }
+    }
+
+    fn stock_sign(&mut self) -> i32 {
+        match self.peek() {
+            b'+' => {
+                self.pos += 1;
+                1
+            }
+            b'-' => {
+                self.pos += 1;
+                -1
+            }
+            _ => 1,
+        }
+    }
+}
+
+/// bg_lib `_atof`, all f32. Unlike `atof` it does not accept a leading
+/// `.`: `c` starts as `'0'`, the digit loop is skipped, and the decimal
+/// check fails, so it returns 0 having consumed only whitespace and
+/// sign. After a number it has consumed the one byte that ended it.
+fn underscore_atof(cur: &mut Cursor<'_>) -> f32 {
+    if !cur.skip_stock_whitespace() {
+        return 0.0;
+    }
+    let sign = cur.stock_sign() as f32;
+    let mut value: f32 = 0.0;
+    let mut c: u8 = b'0';
+    if cur.peek() != b'.' {
+        loop {
+            c = cur.next_byte();
+            if !c.is_ascii_digit() {
+                break;
+            }
+            value = value * 10.0 + (c - b'0') as f32;
+        }
+    }
+    if c == b'.' {
+        let mut fraction: f32 = 0.1;
+        loop {
+            c = cur.next_byte();
+            if !c.is_ascii_digit() {
+                break;
+            }
+            value += (c - b'0') as f32 * fraction;
+            fraction *= 0.1;
+        }
+    }
+    value * sign
+}
+
+/// The span left after trimming ASCII whitespace from both ends.
+fn trim_ascii(s: &[u8]) -> (usize, usize) {
+    let mut lo = 0;
+    let mut hi = s.len();
+    while lo < hi && s[lo].is_ascii_whitespace() {
+        lo += 1;
+    }
+    while hi > lo && s[hi - 1].is_ascii_whitespace() {
+        hi -= 1;
+    }
+    (lo, hi)
+}
+
+/// A clean decimal `i32` in `s`, reporting offsets from `base`.
+fn parse_i32_strict(s: &[u8], base: usize) -> Result<i32, FieldError> {
+    if s.is_empty() {
+        return Err(FieldError::Empty);
+    }
+    let mut i = 0;
+    let negative = match s[0] {
+        b'+' => {
+            i = 1;
+            false
+        }
+        b'-' => {
+            i = 1;
+            true
+        }
+        _ => false,
+    };
+    if i >= s.len() {
+        return Err(FieldError::Empty);
+    }
+    if !s[i].is_ascii_digit() {
+        return Err(FieldError::Unexpected { at: base + i });
+    }
+    let mut value: i64 = 0;
+    while i < s.len() && s[i].is_ascii_digit() {
+        value = value * 10 + (s[i] - b'0') as i64;
+        if value > i32::MAX as i64 + 1 {
+            return Err(FieldError::OutOfRange);
+        }
+        i += 1;
+    }
+    if i < s.len() {
+        return Err(FieldError::Unexpected { at: base + i });
+    }
+    let value = if negative { -value } else { value };
+    i32::try_from(value).map_err(|_| FieldError::OutOfRange)
+}
+
+/// A clean, finite decimal float in `s`, reporting offsets from `base`:
+/// sign, digits with an optional fraction (or a leading `.` with
+/// digits), an optional exponent, nothing else.
+fn parse_f32_strict(s: &[u8], base: usize) -> Result<f32, FieldError> {
+    if s.is_empty() {
+        return Err(FieldError::Empty);
+    }
+    let mut i = 0;
+    if s[i] == b'+' || s[i] == b'-' {
+        i += 1;
+    }
+    let mut digits = 0usize;
+    while i < s.len() && s[i].is_ascii_digit() {
+        i += 1;
+        digits += 1;
+    }
+    if i < s.len() && s[i] == b'.' {
+        i += 1;
+        while i < s.len() && s[i].is_ascii_digit() {
+            i += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return Err(if i < s.len() {
+            FieldError::Unexpected { at: base + i }
+        } else {
+            FieldError::Empty
+        });
+    }
+    if i < s.len() && (s[i] == b'e' || s[i] == b'E') {
+        i += 1;
+        if i < s.len() && (s[i] == b'+' || s[i] == b'-') {
+            i += 1;
+        }
+        let exp_start = i;
+        while i < s.len() && s[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == exp_start {
+            return Err(if i < s.len() {
+                FieldError::Unexpected { at: base + i }
+            } else {
+                FieldError::Empty
+            });
+        }
+    }
+    if i < s.len() {
+        return Err(FieldError::Unexpected { at: base + i });
+    }
+    // The grammar above is ASCII, so this cannot fail to decode, and
+    // core's parser is correctly rounded.
+    let text = core::str::from_utf8(s).map_err(|_| FieldError::Unexpected { at: base })?;
+    let value: f32 = text.parse().map_err(|_| FieldError::OutOfRange)?;
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(FieldError::OutOfRange)
+    }
 }

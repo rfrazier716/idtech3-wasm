@@ -141,19 +141,25 @@ impl<'a> EntityRecord<'a> {
 
     /// Every pair in lump order, duplicates included.
     pub fn pairs(&self) -> Pairs<'a> {
-        todo!("fill: tokenizer over self.body, yielding (key, value) until the closing key")
+        Pairs {
+            body: self.body,
+            pos: 0,
+        }
     }
 
     /// The first value whose key equals `key` ASCII case-insensitively.
     pub fn get(&self, key: &str) -> Option<FieldValue<'a>> {
-        let _ = key;
-        todo!("fill: first match over pairs(), Q_stricmp semantics")
+        self.pairs()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key.as_bytes()))
+            .map(|(_, v)| v)
     }
 
     /// The last value whose key equals `key` ASCII case-insensitively.
     pub fn get_last(&self, key: &str) -> Option<FieldValue<'a>> {
-        let _ = key;
-        todo!("fill: last match over pairs()")
+        self.pairs()
+            .filter(|(k, _)| k.eq_ignore_ascii_case(key.as_bytes()))
+            .last()
+            .map(|(_, v)| v)
     }
 }
 
@@ -168,8 +174,27 @@ impl<'a> Iterator for Pairs<'a> {
     type Item = (&'a [u8], FieldValue<'a>);
 
     fn next(&mut self) -> Option<Self::Item> {
-        let _ = (self.body, self.pos);
-        todo!("fill: key token; a key starting with a closing brace ends; value token")
+        let key = match next_token(self.body, self.pos) {
+            TokenAt::Token(t) => t,
+            TokenAt::Eof(_) => {
+                self.pos = self.body.len();
+                return None;
+            }
+        };
+        if key.text.first() == Some(&b'}') {
+            self.pos = self.body.len();
+            return None;
+        }
+        let value = match next_token(self.body, key.end) {
+            TokenAt::Token(t) => t,
+            // The walk proved a value follows; stay total anyway.
+            TokenAt::Eof(_) => {
+                self.pos = self.body.len();
+                return None;
+            }
+        };
+        self.pos = value.end;
+        Some((key.text, FieldValue(value.text)))
     }
 }
 
@@ -188,11 +213,86 @@ impl<'a> Iterator for EntityLump<'a> {
     type Item = Result<EntityRecord<'a>, LumpFault>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let _ = (self.lump, self.pos, self.next_index, self.limits, self.done);
-        todo!(
-            "fill: G_ParseSpawnVars over the stock tokenizer; no token -> None; \
-             fault -> Some(Err) then fused"
-        )
+        if self.done {
+            return None;
+        }
+        let open = match next_token(self.lump, self.pos) {
+            TokenAt::Token(t) => t,
+            TokenAt::Eof(_) => {
+                self.done = true;
+                return None;
+            }
+        };
+        if open.text.first() != Some(&b'{') {
+            self.done = true;
+            return Some(Err(LumpFault::ExpectedOpenBrace {
+                offset: open.offset,
+            }));
+        }
+        let body_start = open.end;
+        let mut pos = open.end;
+        let mut pairs = 0usize;
+        let mut chars = 0usize;
+        loop {
+            let key = match next_token(self.lump, pos) {
+                TokenAt::Token(t) => t,
+                TokenAt::Eof(offset) => {
+                    self.done = true;
+                    return Some(Err(LumpFault::UnterminatedEntity { offset }));
+                }
+            };
+            if key.text.first() == Some(&b'}') {
+                self.pos = key.end;
+                let record = EntityRecord {
+                    body: &self.lump[body_start..key.end],
+                    offset: open.offset,
+                    index: self.next_index,
+                    pairs,
+                };
+                self.next_index += 1;
+                return Some(Ok(record));
+            }
+            let value = match next_token(self.lump, key.end) {
+                TokenAt::Token(t) => t,
+                TokenAt::Eof(offset) => {
+                    self.done = true;
+                    return Some(Err(LumpFault::UnterminatedEntity { offset }));
+                }
+            };
+            if value.text.first() == Some(&b'}') {
+                self.done = true;
+                return Some(Err(LumpFault::MissingValue {
+                    offset: value.offset,
+                }));
+            }
+            // Stock order: pair capacity, then key chars, then value chars.
+            if let Some(max) = self.limits.max_pairs
+                && pairs >= max
+            {
+                self.done = true;
+                return Some(Err(LumpFault::TooManyPairs {
+                    offset: open.offset,
+                }));
+            }
+            if let Some(max) = self.limits.max_chars {
+                chars += key.text.len() + 1;
+                if chars > max {
+                    self.done = true;
+                    return Some(Err(LumpFault::TooManyChars {
+                        offset: open.offset,
+                    }));
+                }
+                chars += value.text.len() + 1;
+                if chars > max {
+                    self.done = true;
+                    return Some(Err(LumpFault::TooManyChars {
+                        offset: open.offset,
+                    }));
+                }
+            }
+            pairs += 1;
+            pos = value.end;
+        }
     }
 }
 
@@ -211,5 +311,86 @@ pub fn parse_entity_lump_with(lump: &[u8], limits: LumpLimits) -> EntityLump<'_>
         next_index: 0,
         limits,
         done: false,
+    }
+}
+
+/// One token: its capped text, where it starts in the lump (the opening
+/// quote for a quoted token), and where the next token search begins.
+struct Token<'a> {
+    text: &'a [u8],
+    offset: usize,
+    end: usize,
+}
+
+enum TokenAt<'a> {
+    Token(Token<'a>),
+    /// No token left; the offset is the NUL byte or the lump's end,
+    /// after whitespace and comments.
+    Eof(usize),
+}
+
+/// `COM_ParseExt` with line breaks allowed, over bytes: skip signed-char
+/// whitespace and both comment forms, then read a quoted token or an
+/// unquoted word, capping the text at [`MAX_TOKEN_BYTES`]. The lump
+/// ends at its first NUL byte.
+fn next_token(lump: &[u8], mut pos: usize) -> TokenAt<'_> {
+    let byte_at = |i: usize| lump.get(i).copied().unwrap_or(0);
+    loop {
+        // SkipWhitespace: signed-char compare, NUL ends the lump.
+        loop {
+            match lump.get(pos) {
+                None => return TokenAt::Eof(lump.len()),
+                Some(0) => return TokenAt::Eof(pos),
+                Some(&b) if (b as i8) <= b' ' as i8 => pos += 1,
+                Some(_) => break,
+            }
+        }
+        if lump[pos] == b'/' && byte_at(pos + 1) == b'/' {
+            pos += 2;
+            while pos < lump.len() && lump[pos] != 0 && lump[pos] != b'\n' {
+                pos += 1;
+            }
+        } else if lump[pos] == b'/' && byte_at(pos + 1) == b'*' {
+            pos += 2;
+            while pos < lump.len()
+                && lump[pos] != 0
+                && !(lump[pos] == b'*' && byte_at(pos + 1) == b'/')
+            {
+                pos += 1;
+            }
+            if pos < lump.len() && lump[pos] != 0 {
+                pos += 2;
+            }
+        } else {
+            break;
+        }
+    }
+    if lump[pos] == b'"' {
+        let start = pos + 1;
+        let mut q = start;
+        while q < lump.len() && lump[q] != 0 && lump[q] != b'"' {
+            q += 1;
+        }
+        let text = &lump[start..q.min(start + MAX_TOKEN_BYTES)];
+        let end = if q < lump.len() && lump[q] == b'"' {
+            q + 1
+        } else {
+            q
+        };
+        TokenAt::Token(Token {
+            text,
+            offset: pos,
+            end,
+        })
+    } else {
+        let mut q = pos;
+        while q < lump.len() && (lump[q] as i8) > b' ' as i8 {
+            q += 1;
+        }
+        TokenAt::Token(Token {
+            text: &lump[pos..q.min(pos + MAX_TOKEN_BYTES)],
+            offset: pos,
+            end: q,
+        })
     }
 }
