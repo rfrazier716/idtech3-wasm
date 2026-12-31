@@ -20,7 +20,6 @@ use core::cell::RefCell;
 
 use runtime::ClientCore;
 use runtime::bots::dispatch::BotDispatch;
-use runtime::client_host::{CgameCall, UiCall};
 use runtime::engine::server::{HarnessTick, VmExport};
 use runtime::guest::{GuestAccess, Trap};
 
@@ -141,8 +140,22 @@ pub trait Instrument: Default {
     ) {
     }
     fn guest_free(&mut self, _guest: Guest) {}
-    fn ui_call(&mut self, _after: bool, _call: UiCall, _memory: &[u8], _value: i32) {}
-    fn cgame_call(&mut self, _after: bool, _call: CgameCall, _memory: &[u8], _value: i32) {}
+    fn ui_call(
+        &mut self,
+        _after: bool,
+        _export: (i32, [i32; 3], usize),
+        _memory: &[u8],
+        _value: i32,
+    ) {
+    }
+    fn cgame_call(
+        &mut self,
+        _after: bool,
+        _export: (i32, [i32; 3], usize),
+        _memory: &[u8],
+        _value: i32,
+    ) {
+    }
     fn game_call(
         &mut self,
         _after: bool,

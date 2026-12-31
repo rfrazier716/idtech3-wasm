@@ -5,11 +5,15 @@
 //! fake cgame, fake retained services.
 
 use client::{ClientCore, ClientSettings, PakFacts, SessionState, Step};
-use runtime::ClientHost;
-use runtime::client_host::{
-    CgameCall, CgameEvent, CgameGuest, CgameTrapSink, CgameTrapStep, EXPECTED_FLIP_CROSSINGS,
-    FrameArgs, InputService, RetainedServices,
+use runtime::client_game::{
+    CgameCall, CgameDispatch, CgameGuest, CgameTrapSink, CgameTrapStep, QvmClient, QvmUi,
 };
+use runtime::engine::Composition;
+use runtime::engine::client::ClientHost;
+use runtime::engine::client::services::{
+    EXPECTED_FLIP_CROSSINGS, FrameArgs, HostAction, InputService, Request, RetainedServices,
+};
+use runtime::engine::contracts::SessionEndReason;
 use runtime::guest::{GuestAccess, GuestBytes, Trap};
 use runtime::transport::{
     AdapterError, Capabilities, Destination, EndpointFacts, EndpointId, InMemoryTransport, Inbound,
@@ -18,6 +22,10 @@ use runtime::transport::{
 
 struct FakeTransport;
 impl Transport for FakeTransport {
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             max_datagram: 1400,
@@ -142,6 +150,9 @@ struct FakeServices {
     trap_count: usize,
     /// Answer pak facts that name how far the guest got.
     tracks_paks: bool,
+    trap_numbers: Vec<i32>,
+    last_guest: Vec<u8>,
+    draw_enters: usize,
 }
 impl RetainedServices for FakeServices {
     fn pak_facts(&mut self) -> Option<PakFacts> {
@@ -150,8 +161,39 @@ impl RetainedServices for FakeServices {
             ..PakFacts::default()
         })
     }
-    fn cgame_trap_hook(&mut self, after: bool, _: &Trap, _: &dyn GuestAccess, _: i32) {
-        self.trap_count += usize::from(after);
+    fn guest_trap_hook(
+        &mut self,
+        kind: i32,
+        after: bool,
+        trap: &Trap,
+        _: &dyn GuestAccess,
+        _: i32,
+    ) {
+        if kind == 0 && after {
+            self.trap_count += 1;
+            self.trap_numbers.push(trap.number);
+        }
+    }
+    fn guest_call_hook(
+        &mut self,
+        kind: i32,
+        after: bool,
+        export: (i32, [i32; 3], usize),
+        guest: &dyn GuestAccess,
+        _: i32,
+    ) {
+        if kind == 0 && after {
+            self.last_guest = guest.data().to_vec();
+        }
+        if kind == 0 && !after && export.0 == 3 {
+            self.draw_enters += 1;
+        }
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
     fn screen_call(&mut self, call: client::ScreenCall, _args: FrameArgs) -> Step {
         self.screen.push(call);
@@ -188,6 +230,50 @@ impl RetainedServices for FakeServices {
     }
 }
 
+fn no_server() -> Box<dyn runtime::engine::contracts::ServerGame> {
+    unreachable!("client tests never build the server game")
+}
+
+fn make_host<T: Transport + 'static>(
+    core: ClientCore,
+    transport: T,
+    services: FakeServices,
+) -> ClientHost {
+    let mut host = ClientHost::new(
+        Composition {
+            server: no_server,
+            client: None,
+        },
+        core,
+        Box::new(transport),
+        Box::new(services),
+        Box::new(FakeInput),
+    );
+    host.build_game_with(Box::new(QvmClient::with_guests(
+        Box::new(QvmUi::empty()),
+        Box::new(FakeCgame::default()),
+        None,
+    )))
+    .unwrap();
+    host
+}
+
+fn host_transport(host: &mut ClientHost) -> &mut InMemoryTransport {
+    host.state
+        .transport
+        .as_any_mut()
+        .downcast_mut::<InMemoryTransport>()
+        .expect("in-memory transport")
+}
+
+fn services(host: &mut ClientHost) -> &mut FakeServices {
+    host.state
+        .services
+        .as_any_mut()
+        .downcast_mut::<FakeServices>()
+        .expect("fake services")
+}
+
 struct FakeInput;
 impl InputService for FakeInput {
     fn poll(&mut self, _core: &mut ClientCore) -> Step {
@@ -197,12 +283,10 @@ impl InputService for FakeInput {
 
 #[test]
 fn scaffold_host_composes_with_fakes() {
-    let host = ClientHost::new(
+    let host = make_host(
         ClientCore::default(),
         FakeTransport,
-        FakeCgame::default(),
         FakeServices::default(),
-        FakeInput,
     );
     assert!(host.browser_entries(client::BrowserList::Global).is_empty());
     assert!(!EXPECTED_FLIP_CROSSINGS.is_empty());
@@ -243,17 +327,15 @@ fn m6_1_connect_challenge_reconnect_timeout() {
         userinfo: br"\name\Tester\rate\25000\snaps\20\model\sarge/default".to_vec(),
         ..ClientSettings::default()
     };
-    let mut host = ClientHost::new(
+    let mut host = make_host(
         ClientCore::new(settings),
         transport,
-        FakeCgame::default(),
         FakeServices::default(),
-        FakeInput,
     );
     host.client_init();
     host.connect(EndpointId(1), 10_000);
-    assert_eq!(host.core.state, SessionState::Connecting);
-    assert!(host.transport.take_sent().is_some());
+    assert_eq!(host.state.core.state, SessionState::Connecting);
+    assert!(host_transport(&mut host).take_sent().is_some());
     host.packet(
         Inbound {
             from: facts.clone(),
@@ -262,7 +344,7 @@ fn m6_1_connect_challenge_reconnect_timeout() {
         10_100,
         &PakFacts::default(),
     );
-    assert_eq!(host.core.state, SessionState::Challenging);
+    assert_eq!(host.state.core.state, SessionState::Challenging);
     // Connect packet goes out next frame, not inline.
     host.frame(16, 10_101, &PakFacts::default()).unwrap();
     host.packet(
@@ -273,15 +355,15 @@ fn m6_1_connect_challenge_reconnect_timeout() {
         10_200,
         &PakFacts::default(),
     );
-    assert_eq!(host.core.state, SessionState::Connected);
-    host.core.settings.timeout_ms = 10;
+    assert_eq!(host.state.core.state, SessionState::Connected);
+    host.state.core.settings.timeout_ms = 10;
     for i in 0..6 {
         host.frame(16, 20_000 + i, &PakFacts::default()).unwrap();
     }
-    assert_eq!(host.core.state, SessionState::Disconnected);
+    assert_eq!(host.state.core.state, SessionState::Disconnected);
     host.reconnect(21_000, 4242);
-    assert_eq!(host.core.state, SessionState::Connecting);
-    assert_eq!(host.core.challenge, 4242);
+    assert_eq!(host.state.core.state, SessionState::Connecting);
+    assert_eq!(host.state.core.challenge, 4242);
 }
 
 #[test]
@@ -328,16 +410,10 @@ fn m6_1_pure_facts_judgment_used_by_host() {
         },
         vec![facts.clone()],
     );
-    let mut host = ClientHost::new(
-        ClientCore::default(),
-        transport,
-        FakeCgame::default(),
-        FakeServices::default(),
-        FakeInput,
-    );
-    host.core.state = SessionState::Active;
-    host.core.server = Some(EndpointId(1));
-    host.core.pure_server = true;
+    let mut host = make_host(ClientCore::default(), transport, FakeServices::default());
+    host.state.core.state = SessionState::Active;
+    host.state.core.server = Some(EndpointId(1));
+    host.state.core.pure_server = true;
     let mut bad = paks.clone();
     bad.referenced_pure_report = b"111 -222 @ 1".to_vec();
     host.packet(
@@ -348,9 +424,10 @@ fn m6_1_pure_facts_judgment_used_by_host() {
         1000,
         &bad,
     );
-    assert_eq!(host.core.state, SessionState::Active);
+    assert_eq!(host.state.core.state, SessionState::Active);
     assert!(
         !host
+            .state
             .core
             .reliable_out
             .iter()
@@ -360,13 +437,13 @@ fn m6_1_pure_facts_judgment_used_by_host() {
     // request through adapter resolution.
     host.local_servers_scan();
     let mut destinations = Vec::new();
-    while let Some((destination, _)) = host.transport.take_sent() {
+    while let Some((destination, _)) = host_transport(&mut host).take_sent() {
         destinations.push(destination);
     }
     assert_eq!(destinations.len(), 16);
-    host.core.settings.master_servers[0] = b"203.0.113.1:27960".to_vec();
+    host.state.core.settings.master_servers[0] = b"203.0.113.1:27960".to_vec();
     host.global_servers_request(1, b"71", &[]);
-    let (_, bytes) = host.transport.take_sent().unwrap();
+    let (_, bytes) = host_transport(&mut host).take_sent().unwrap();
     assert!(bytes.ends_with(b"getservers 71"));
 }
 
@@ -400,16 +477,14 @@ fn m6_2_gamestate_snapshot_demo() {
         qport: 27961,
         ..ClientSettings::default()
     };
-    let mut host = ClientHost::new(
+    let mut host = make_host(
         ClientCore::new(settings),
         transport,
-        FakeCgame::default(),
         FakeServices::default(),
-        FakeInput,
     );
-    host.core.state = SessionState::Connected;
-    host.core.server = Some(EndpointId(1));
-    host.core.challenge = 42;
+    host.state.core.state = SessionState::Connected;
+    host.state.core.server = Some(EndpointId(1));
+    host.state.core.challenge = 42;
     // Server-side datagram: gamestate then snapshot, channel-sequenced.
     let mut buffer = vec![0u8; 16384];
     let size = {
@@ -461,11 +536,11 @@ fn m6_2_gamestate_snapshot_demo() {
         10_000,
         &PakFacts::default(),
     );
-    assert_eq!(host.core.mapname, b"aggressor");
-    assert!(host.core.snap.summary.valid);
-    assert_eq!(host.core.snap.summary.server_time_ms, 10000);
+    assert_eq!(host.state.core.mapname, b"aggressor");
+    assert!(host.state.core.snap.summary.valid);
+    assert_eq!(host.state.core.snap.summary.server_time_ms, 10000);
     // Duplicate datagram is stale at the channel: no reparse.
-    host.core.mapname = b"changed".to_vec();
+    host.state.core.mapname = b"changed".to_vec();
     host.packet(
         Inbound {
             from: facts,
@@ -474,28 +549,26 @@ fn m6_2_gamestate_snapshot_demo() {
         10_050,
         &PakFacts::default(),
     );
-    assert_eq!(host.core.mapname, b"changed");
+    assert_eq!(host.state.core.mapname, b"changed");
 }
 
 #[test]
 fn m6_3_usercmd_packetdup_rate_cbot_injection() {
     use client::{InputAction, SessionState, UserCmd};
-    let mut host = ClientHost::new(
+    let mut host = make_host(
         ClientCore::default(),
         FakeTransport,
-        FakeCgame::default(),
         FakeServices::default(),
-        FakeInput,
     );
-    host.core.state = SessionState::Active;
-    host.core.server = Some(EndpointId(1));
-    host.core.server_time_ms = 10_000;
-    host.core.snap.summary.valid = true;
-    host.core.snap.summary.message_num = 0;
+    host.state.core.state = SessionState::Active;
+    host.state.core.server = Some(EndpointId(1));
+    host.state.core.server_time_ms = 10_000;
+    host.state.core.snap.summary.valid = true;
+    host.state.core.snap.summary.message_num = 0;
     host.set_binding(b'w' as i32, b"+forward");
-    host.key_event(b'w' as i32, true, 1000);
+    host.input_key_event(b'w' as i32, true, 1000);
     host.mouse_event(10, 0);
-    host.core.input.old_frame_time_ms = 1000;
+    host.state.core.input.old_frame_time_ms = 1000;
     let step = host.send_cmd(1050);
     assert!(
         step.effects
@@ -503,12 +576,15 @@ fn m6_3_usercmd_packetdup_rate_cbot_injection() {
             .iter()
             .any(|e| matches!(e, client::Effect::Send { .. }))
     );
-    assert_eq!(host.core.cmd_at(host.core.cmd_number).forward, 127);
+    assert_eq!(
+        host.state.core.cmd_at(host.state.core.cmd_number).forward,
+        127
+    );
     // maxpackets gate: immediate second send at same realtime is
     // choked for a remote server (30/s => 33ms), cmd still created.
-    let before = host.core.cmd_number;
+    let before = host.state.core.cmd_number;
     let step = host.send_cmd(1051);
-    assert_eq!(host.core.cmd_number, before + 1);
+    assert_eq!(host.state.core.cmd_number, before + 1);
     assert!(
         !step
             .effects
@@ -536,25 +612,24 @@ fn m6_3_usercmd_packetdup_rate_cbot_injection() {
 #[test]
 fn pure_report_is_read_after_cgame_init() {
     let report = |tracks_paks| {
-        let mut host = ClientHost::new(
+        let mut host = make_host(
             ClientCore::default(),
             FakeTransport,
-            FakeCgame::default(),
             FakeServices {
                 tracks_paks,
                 ..FakeServices::default()
             },
-            FakeInput,
         );
-        host.core.configstrings = vec![Vec::new(); 1024];
-        host.core.server_id = 500;
-        host.last_paks = Some(PakFacts {
+        host.state.core.configstrings = vec![Vec::new(); 1024];
+        host.state.core.server_id = 500;
+        host.state.last_paks = Some(PakFacts {
             referenced_pure_report: b"from the packet".to_vec(),
             ..PakFacts::default()
         });
-        host.init_cgame(None).unwrap();
-        let traps = host.services.trap_count;
+        host.begin_session().unwrap();
+        let traps = services(&mut host).trap_count;
         let sent = host
+            .state
             .core
             .reliable_out
             .iter()
@@ -573,108 +648,97 @@ fn pure_report_is_read_after_cgame_init() {
 #[test]
 fn m6_4_cgame_traps_prediction_screen() {
     use client::{SessionState, StereoFrame};
-    let mut host = ClientHost::new(
+    let mut host = make_host(
         ClientCore::default(),
         FakeTransport,
-        FakeCgame::default(),
         FakeServices::default(),
-        FakeInput,
     );
     // Gamestate/snapshot/server-command state as M6.2 parse leaves it.
-    host.core.configstrings = vec![Vec::new(); 1024];
-    host.core.configstrings[0] = br"\mapname\aggressor".to_vec();
-    host.core.configstrings[2] = b"hello".to_vec();
-    host.core.server_message_sequence = 3;
-    host.core.last_executed_server_command = 5;
-    host.core.client_num = 0;
-    host.core.server_commands = vec![Vec::new(); 64];
-    host.core.server_command_sequence = 6;
-    host.core.server_commands[6] = b"print \"hi\"".to_vec();
-    host.core.snap.summary.valid = true;
-    host.core.snap.summary.message_num = 3;
-    host.core.snap.summary.server_time_ms = 10_000;
-    host.core.snap.server_command_num = 6;
-    host.core.snapshot_ring = vec![client::Snapshot::default(); 32];
-    host.core.snapshot_ring[3] = host.core.snap.clone();
-    host.core.new_snapshots = true;
-    host.core.cmds = vec![client::UserCmd::default(); 64];
-    host.core.cmd_number = 1;
-    host.core.cmds[1].forward = 127;
-    host.core.cgame.screen_initialized = true;
-    host.screen_facts.demo_recording = true;
+    host.state.core.configstrings = vec![Vec::new(); 1024];
+    host.state.core.configstrings[0] = br"\mapname\aggressor".to_vec();
+    host.state.core.configstrings[2] = b"hello".to_vec();
+    host.state.core.server_message_sequence = 3;
+    host.state.core.last_executed_server_command = 5;
+    host.state.core.client_num = 0;
+    host.state.core.server_commands = vec![Vec::new(); 64];
+    host.state.core.server_command_sequence = 6;
+    host.state.core.server_commands[6] = b"print \"hi\"".to_vec();
+    host.state.core.snap.summary.valid = true;
+    host.state.core.snap.summary.message_num = 3;
+    host.state.core.snap.summary.server_time_ms = 10_000;
+    host.state.core.snap.server_command_num = 6;
+    host.state.core.snapshot_ring = vec![client::Snapshot::default(); 32];
+    host.state.core.snapshot_ring[3] = host.state.core.snap.clone();
+    host.state.core.new_snapshots = true;
+    host.state.core.cmds = vec![client::UserCmd::default(); 64];
+    host.state.core.cmd_number = 1;
+    host.state.core.cmds[1].forward = 127;
+    host.state.core.cgame.screen_initialized = true;
+    host.state.screen_facts.demo_recording = true;
 
-    host.init_cgame(None).unwrap();
-    assert_eq!(host.core.state, SessionState::Primed);
-    assert!(host.core.is_cgame_command(b"scores"));
+    host.begin_session().unwrap();
+    assert_eq!(host.state.core.state, SessionState::Primed);
+    assert!(host.state.core.is_cgame_command(b"scores"));
     // Gamestate guest image: configstring 2 packed after serverinfo.
-    let guest = host.cgame.guest_data().to_vec();
+    let guest = services(&mut host).last_guest.clone();
     let offset = i32::from_le_bytes(guest[1000 + 8..1000 + 12].try_into().unwrap());
     assert!(offset > 1);
     assert_eq!(&guest[1000 + 4096 + offset as usize..][..5], b"hello");
 
     // First snapshot + screen: cgame draw, demo overlay, console.
-    let step = host.cgame_frame(9_900).unwrap();
+    let effects = host.state.core.set_cgame_time(9_900);
+    host.perform(effects);
+    let step = host.update_screen().unwrap();
     let _ = step;
-    assert_eq!(host.core.state, SessionState::Active);
-    assert_eq!(host.core.server_time_ms, 10_000);
+    assert_eq!(host.state.core.state, SessionState::Active);
+    assert_eq!(host.state.core.server_time_ms, 10_000);
     // Server command delivered to cgame argv exactly once.
-    assert_eq!(host.core.command_argv[0], b"print");
-    assert_eq!(host.core.last_executed_server_command, 6);
-    // Trap order evidence: recorded only with the harness feature.
-    #[cfg(feature = "harness")]
+    assert_eq!(host.state.core.command_argv[0], b"print");
+    assert_eq!(host.state.core.last_executed_server_command, 6);
+    // Trap order: init traps, then draw traps, nested draw
+    // inside CG_UPDATESCREEN, screen calls in cl_scrn order.
+    // Recorded through the services hooks (the transcript
+    // itself is adapter-owned now).
     {
-        // Trap order: init traps, then draw traps, nested draw inside
-        // CG_UPDATESCREEN, screen calls in cl_scrn order.
-        let traps: Vec<i32> = host
-            .cgame_transcript
-            .iter()
-            .filter_map(|e| match e {
-                CgameEvent::Trap { number, .. } => Some(*number),
-                _ => None,
-            })
-            .collect();
+        let traps = services(&mut host).trap_numbers.clone();
         assert_eq!(&traps[..3], &[15, 50, 49]);
         assert_eq!(&traps[3..9], &[51, 52, 54, 55, 53, 7]);
         assert_eq!(traps[9], 17);
-        let enters = host
-            .cgame_transcript
-            .iter()
-            .filter(|e| matches!(e, CgameEvent::Enter(CgameCall::DrawActiveFrame { .. })))
-            .count();
-        assert_eq!(enters, 2, "outer draw plus nested updatescreen draw");
+        assert_eq!(
+            services(&mut host).draw_enters,
+            2,
+            "outer draw plus nested updatescreen draw"
+        );
     }
     assert!(
-        host.services
+        services(&mut host)
             .screen
             .contains(&client::ScreenCall::DrawDemoRecording)
     );
     assert!(
-        host.services
+        services(&mut host)
             .screen
             .contains(&client::ScreenCall::ConsoleDraw)
     );
     // Console command claim through argv traps.
     let (claimed, _) = host
-        .cgame_console_command(vec![b"scores".to_vec()])
+        .session_console_command(vec![b"scores".to_vec()])
         .unwrap();
     assert!(claimed);
     // Shutdown clears catcher/started and unloads.
-    host.core.input.catcher = client::KEYCATCH_CGAME;
-    host.shutdown_cgame().unwrap();
-    assert!(!host.core.cgame.started);
-    assert_eq!(host.core.input.catcher & client::KEYCATCH_CGAME, 0);
+    host.state.core.input.catcher = client::KEYCATCH_CGAME;
+    host.end_session(SessionEndReason::Disconnect).unwrap();
+    assert!(!host.state.core.cgame.started);
+    assert_eq!(host.state.core.input.catcher & client::KEYCATCH_CGAME, 0);
     let _ = StereoFrame::Center;
 }
 
 #[test]
 fn m6_5_listen_remote_demo_menu_map_restart() {
-    use client::LifecycleCall;
-    let mut host = ClientHost::new(
+    let mut host = make_host(
         ClientCore::default(),
         FakeTransport,
-        FakeCgame::default(),
         FakeServices::default(),
-        FakeInput,
     );
     let init = host.client_init();
     assert!(init.effects.effects.iter().any(|e| matches!(
@@ -685,24 +749,31 @@ fn m6_5_listen_remote_demo_menu_map_restart() {
     host.frame(16, 1000, &PakFacts::default()).unwrap();
     #[cfg(feature = "harness")]
     {
-        let tail: Vec<_> = host.lifecycle_transcript.iter().rev().take(5).collect();
+        let tail: Vec<_> = host
+            .state
+            .lifecycle_transcript
+            .iter()
+            .rev()
+            .take(5)
+            .collect();
         assert_eq!(
             tail,
             vec![
-                &LifecycleCall::ConsoleRun,
-                &LifecycleCall::RunCinematic,
-                &LifecycleCall::VoiceFrame,
-                &LifecycleCall::AudioUpdate,
-                &LifecycleCall::SetMainMenu
+                &client::LifecycleCall::ConsoleRun,
+                &client::LifecycleCall::RunCinematic,
+                &client::LifecycleCall::VoiceFrame,
+                &client::LifecycleCall::AudioUpdate,
+                &client::LifecycleCall::SetMainMenu
             ]
         );
     }
     // Listen server: map loading, server frame leg, map change.
     let step = host.local_server(true, b"oa_shouse", 2000);
-    assert!(step.requests.iter().any(|r| matches!(
-        r,
-        runtime::client_host::Request::LocalServer { start: true, .. }
-    )));
+    assert!(
+        step.requests
+            .iter()
+            .any(|r| matches!(r, Request::LocalServer { start: true, .. }))
+    );
     let mut server_frames = 0;
     host.frame_with_server(16, 2016, &PakFacts::default(), &mut |msec| {
         server_frames += msec;
@@ -711,14 +782,11 @@ fn m6_5_listen_remote_demo_menu_map_restart() {
     .unwrap();
     assert_eq!(server_frames, 16);
     host.map_loading(b"oa_dm1", 3000);
-    assert_eq!(host.core.mapname, b"oa_dm1".to_vec());
+    assert_eq!(host.state.core.mapname, b"oa_dm1".to_vec());
     // Restart paths keep order; error drop returns to menu.
-    host.core.state = SessionState::Active;
+    host.state.core.state = SessionState::Active;
     let fx = host.vid_restart(false, &PakFacts::default());
-    assert!(
-        fx.requests
-            .contains(&runtime::client_host::Request::RestartRenderer)
-    );
+    assert!(fx.requests.contains(&Request::RestartRenderer));
     host.snd_restart(true, &PakFacts::default());
     let fx = host.error_drop(b"boom");
     assert!(fx.effects.effects.iter().any(|e| matches!(
@@ -728,17 +796,17 @@ fn m6_5_listen_remote_demo_menu_map_restart() {
     // Com_Error host leg disconnects; domain error alone does not
     // duplicate that leg. Explicit drop reaches menu state.
     host.drop_to_menu(true);
-    assert_eq!(host.core.state, SessionState::Disconnected);
+    assert_eq!(host.state.core.state, SessionState::Disconnected);
     // Demo + cinematic send gate.
-    host.core.demo_playing = true;
-    assert!(!host.core.ready_to_send_packet(4000));
-    host.core.demo_playing = false;
-    host.core.cgame.cinematic = true;
-    assert!(!host.core.ready_to_send_packet(4000));
-    assert!(host.core.write_packet().effects.is_empty());
-    host.core.cgame.cinematic = false;
+    host.state.core.demo_playing = true;
+    assert!(!host.state.core.ready_to_send_packet(4000));
+    host.state.core.demo_playing = false;
+    host.state.core.cgame.cinematic = true;
+    assert!(!host.state.core.ready_to_send_packet(4000));
+    assert!(host.state.core.write_packet().effects.is_empty());
+    host.state.core.cgame.cinematic = false;
     host.client_shutdown(b"quit", true);
-    assert!(!host.core.lifecycle.running);
+    assert!(!host.state.core.lifecycle.running);
 }
 
 #[test]
@@ -790,22 +858,19 @@ fn m6_6_local_four_remote_bots_impairment_reconnect_pure_demo() {
 
 #[test]
 fn m7_1_frame_realtime_accumulation_auto_record_restart_requests() {
-    use client::LifecycleCall;
-    use runtime::client_host::Request;
-    let mut host = ClientHost::new(
+    use Request;
+    let mut host = make_host(
         ClientCore::default(),
         FakeTransport,
-        FakeCgame::default(),
         FakeServices::default(),
-        FakeInput,
     );
     host.client_init();
     // Realtime accumulates by msec; caller readings that jump or
     // go backwards do not assign it.
     host.frame(16, 10_000, &PakFacts::default()).unwrap();
-    assert_eq!(host.core.realtime_ms, 16);
+    assert_eq!(host.state.core.realtime_ms, 16);
     host.frame(16, 5, &PakFacts::default()).unwrap();
-    assert_eq!(host.core.realtime_ms, 32);
+    assert_eq!(host.state.core.realtime_ms, 32);
     // A packet arrival reading ahead is observed monotonically;
     // the next frame accumulates on top of it.
     host.packet(
@@ -821,33 +886,33 @@ fn m7_1_frame_realtime_accumulation_auto_record_restart_requests() {
         1_000,
         &PakFacts::default(),
     );
-    assert_eq!(host.core.realtime_ms, 1_000);
-    assert_eq!(host.core.last_packet_ms, 1_000);
+    assert_eq!(host.state.core.realtime_ms, 1_000);
+    assert_eq!(host.state.core.last_packet_ms, 1_000);
     host.frame(50, 900, &PakFacts::default()).unwrap();
-    assert_eq!(host.core.realtime_ms, 1_050);
+    assert_eq!(host.state.core.realtime_ms, 1_050);
     // Auto-record through the frame leg: start while active with
     // the stamp-server-map name, stop on leaving active.
-    host.core.settings.auto_record_demo = true;
-    host.core.settings.auto_record_stamp = b"20261224210000".to_vec();
-    host.core.settings.server_name = b"203.0.113.1:27960".to_vec();
-    host.core.mapname = b"maps/oa_shouse.bsp".to_vec();
-    host.core.state = SessionState::Active;
-    host.core.snap.summary.valid = true;
+    host.state.core.settings.auto_record_demo = true;
+    host.state.core.settings.auto_record_stamp = b"20261224210000".to_vec();
+    host.state.core.settings.server_name = b"203.0.113.1:27960".to_vec();
+    host.state.core.mapname = b"maps/oa_shouse.bsp".to_vec();
+    host.state.core.state = SessionState::Active;
+    host.state.core.snap.summary.valid = true;
     let step = host.frame(16, 1_066, &PakFacts::default()).unwrap();
-    assert!(host.core.demo_recording);
+    assert!(host.state.core.demo_recording);
     assert!(step.effects.effects.iter().any(|e| matches!(
         e,
         client::Effect::Lifecycle {
-            call: LifecycleCall::StartAutoRecordDemo { name }
+            call: client::LifecycleCall::StartAutoRecordDemo { name }
         } if name == b"20261224210000-203.0.113.1.27960-oa_shouse"
     )));
-    host.core.state = SessionState::Primed;
+    host.state.core.state = SessionState::Primed;
     let step = host.frame(16, 1_082, &PakFacts::default()).unwrap();
-    assert!(!host.core.demo_recording);
+    assert!(!host.state.core.demo_recording);
     assert!(step.effects.effects.iter().any(|e| matches!(
         e,
         client::Effect::Lifecycle {
-            call: LifecycleCall::StopAutoRecordDemo
+            call: client::LifecycleCall::StopAutoRecordDemo
         }
     )));
     // Restart variants reach the request mapping from the real
@@ -864,40 +929,62 @@ fn m71b_trap_faults_and_catcher_deferred() {
     // M7.1b must-fix 1/3: CG_ERROR and bad traps fault with C
     // wording (never silent 0), and CG_KEY_SETCATCHER reaches the
     // retained Key_SetCatcher leg even in deferred product mode.
-    let mut host = ClientHost::new(
+    let mut host = make_host(
         ClientCore::default(),
         FakeTransport,
-        FakeCgame::default(),
         FakeServices::default(),
-        FakeInput,
     );
-    host.defer_host_actions = true;
+    host.state.defer_host_actions = true;
     let mut guest = GuestBytes::new(65536);
     guest.write_bytes(100, b"boom %s\0");
-    let err = host
-        .dispatch_external_trap(&Trap::new(1, &[100]), &mut guest)
-        .unwrap_err();
-    assert_eq!(err, runtime::Fault::Drop("boom %s".to_string()));
-    let err = host
-        .dispatch_external_trap(&Trap::new(999, &[]), &mut guest)
-        .unwrap_err();
+    // External trap dispatch through the adapter sink over
+    // the host state, as the deleted legacy leg exposed it.
+    let dispatch = |host: &mut ClientHost, trap: &Trap, guest: &mut GuestBytes| {
+        let mut effects = Vec::new();
+        let mut requests = Vec::new();
+        let mut transcript = runtime::observe::Record::default();
+        let mut actions = Vec::new();
+        let mut sink = CgameDispatch {
+            core: &mut host.state.core,
+            services: &mut *host.state.services,
+            effects: &mut effects,
+            requests: &mut requests,
+            transcript: &mut transcript,
+            frame: FrameArgs::default(),
+            screen_facts: host.state.screen_facts,
+            pending_screen: Vec::new(),
+            pending_trap: None,
+            actions: &mut actions,
+            defer: host.state.defer_host_actions,
+        };
+        let step = sink.dispatch(trap, guest);
+        (step, actions)
+    };
+    let (err, _) = dispatch(&mut host, &Trap::new(1, &[100]), &mut guest);
     assert_eq!(
-        err,
+        err.unwrap_err(),
+        runtime::Fault::Drop("boom %s".to_string())
+    );
+    let (err, _) = dispatch(&mut host, &Trap::new(999, &[]), &mut guest);
+    assert_eq!(
+        err.unwrap_err(),
         runtime::Fault::Drop("Bad cgame system trap: 999".to_string())
     );
-    host.core.input.catcher = client::KEYCATCH_CONSOLE;
-    let (step, _, _, actions) = host
-        .dispatch_external_trap(&Trap::new(62, &[client::KEYCATCH_CGAME]), &mut guest)
-        .unwrap();
-    assert_eq!(step, CgameTrapStep::Answer(0));
+    host.state.core.input.catcher = client::KEYCATCH_CONSOLE;
+    let (step, actions) = dispatch(
+        &mut host,
+        &Trap::new(62, &[client::KEYCATCH_CGAME]),
+        &mut guest,
+    );
+    assert_eq!(step.unwrap(), CgameTrapStep::Answer(0));
     assert_eq!(
-        host.core.input.catcher,
+        host.state.core.input.catcher,
         client::KEYCATCH_CGAME | client::KEYCATCH_CONSOLE
     );
-    assert!(host.services.traps.is_empty());
+    assert!(services(&mut host).traps.is_empty());
     assert!(actions.iter().any(|a| matches!(
         a,
-        runtime::client_host::HostAction::Effect(client::Effect::Lifecycle {
+        HostAction::Effect(client::Effect::Lifecycle {
             call: client::LifecycleCall::SetKeyCatcher { .. }
         })
     )));

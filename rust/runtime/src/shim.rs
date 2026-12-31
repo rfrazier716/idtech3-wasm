@@ -32,7 +32,7 @@
 
 use alloc::{string::String, vec::Vec};
 
-use crate::client_host::ui::{UiTrapRoute, classify as classify_ui_trap};
+use crate::client_game::ui::{UiTrapRoute, classify as classify_ui_trap};
 
 /// Rust subsystem that answers one retained service trap
 /// after the shim deletes, with the settlement it needs.
@@ -93,7 +93,7 @@ pub fn ui_service_owner(number: i32) -> Option<ServiceOwner> {
 /// answers it in the domain or drops it as a bad trap.
 pub fn cgame_service_owner(number: i32) -> Option<ServiceOwner> {
     use ServiceOwner as O;
-    if !crate::client_host::cgame::is_service_trap(number) {
+    if !crate::client_game::cgame::is_service_trap(number) {
         return None;
     }
     Some(match number {
@@ -971,7 +971,7 @@ mod tests {
     fn cgame_service_owners_cover_every_service_trap() {
         for number in -1..=120 {
             assert_eq!(
-                crate::client_host::cgame::is_service_trap(number),
+                crate::client_game::cgame::is_service_trap(number),
                 cgame_service_owner(number).is_some(),
                 "cgame trap {number}"
             );

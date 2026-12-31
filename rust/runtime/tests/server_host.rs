@@ -332,7 +332,13 @@ impl TestHost {
             .files
             .entry(b"vm/qagame.qvm".to_vec())
             .or_insert_with(|| b"fake image".to_vec());
-        let mut host = ServerHost::new(Composition { server }, Box::new(engine));
+        let mut host = ServerHost::new(
+            Composition {
+                server,
+                client: None,
+            },
+            Box::new(engine),
+        );
         if build {
             host.build_game();
         }

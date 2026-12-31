@@ -44,7 +44,7 @@ fn quoted(bytes: &[u8]) -> String {
 /// One JSON object; `steps` and `heap_bytes` come from the
 /// wasm shell, which owns them.
 pub fn probe<G: Gpu>(engine: &EngineComposition<G>, steps: u32, heap_bytes: u64) -> String {
-    let core = &engine.client_host.core;
+    let core = &engine.client_host.state.core;
     let snap = &core.snap;
     let p = &snap.player;
     let f = |i: usize| p[i].as_f32();
@@ -72,7 +72,10 @@ pub fn probe<G: Gpu>(engine: &EngineComposition<G>, steps: u32, heap_bytes: u64)
         ),
         steps,
         heap_bytes,
-        engine.client_host.services.host.pack_bytes.len(),
+        crate::composition::client_services_ref::<G>(&engine.client_host)
+            .host
+            .pack_bytes
+            .len(),
         engine.ui_menu_active,
         engine.ui_menu_failed,
         engine.server_running,

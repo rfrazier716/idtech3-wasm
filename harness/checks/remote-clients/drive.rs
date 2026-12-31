@@ -1199,6 +1199,7 @@ impl Scenario {
         let mut host = ServerHost::new(
             Composition {
                 server: runtime::qagame::new,
+                client: Some(runtime::client_game::new),
             },
             Box::new(engine),
         );

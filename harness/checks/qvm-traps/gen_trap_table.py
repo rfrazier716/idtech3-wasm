@@ -650,7 +650,7 @@ def validate_rust_dispatch(table: dict) -> list[str]:
         if name in game and game[name] != val:
             errors.append(f"game dispatch const {name}={val} != table {game[name]}")
     cgame = {t["id"]: t["name"] for t in table["modules"]["cgame"]["traps"]}
-    cgame_rs = (ROOT / "rust/runtime/src/client_host/cgame.rs").read_text()
+    cgame_rs = (ROOT / "rust/runtime/src/client_game/cgame.rs").read_text()
     arms = {int(m.group(1)): m.group(2) for m in re.finditer(
         r'^\s+(\d+) => "([A-Z0-9_]+)",', cgame_rs, re.M)}
     if not arms:

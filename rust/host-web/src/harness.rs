@@ -19,7 +19,6 @@ use alloc::vec::Vec;
 
 use runtime::ClientCore;
 use runtime::bots::dispatch::BotDispatch;
-use runtime::client_host::{CgameCall, UiCall};
 use runtime::engine::server::{HarnessTick, VmExport};
 use runtime::guest::{GuestAccess, Trap};
 
@@ -1527,20 +1526,26 @@ impl Instrument for Harness {
         self.transcript.on_free(vm_kind(guest));
     }
 
-    fn ui_call(&mut self, after: bool, call: UiCall, memory: &[u8], value: i32) {
+    fn ui_call(&mut self, after: bool, export: (i32, [i32; 3], usize), memory: &[u8], value: i32) {
         if after {
             self.ui_depth = self.ui_depth.saturating_sub(1);
             self.transcript
                 .after_call(VmKind::Ui, value, self.ui_depth, memory);
         } else {
-            let (id, args, arity) = call.export();
+            let (id, args, arity) = export;
             self.transcript
                 .before_call(VmKind::Ui, id, &args[..arity], self.ui_depth, memory);
             self.ui_depth += 1;
         }
     }
 
-    fn cgame_call(&mut self, after: bool, call: CgameCall, memory: &[u8], value: i32) {
+    fn cgame_call(
+        &mut self,
+        after: bool,
+        export: (i32, [i32; 3], usize),
+        memory: &[u8],
+        value: i32,
+    ) {
         if after {
             self.cgame_depth = self.cgame_depth.saturating_sub(1);
             self.transcript
@@ -1548,7 +1553,7 @@ impl Instrument for Harness {
             self.cgame_memory_hash = hash_guest(memory);
             self.cgame_memory_valid = true;
         } else {
-            let (id, args, arity) = call.export();
+            let (id, args, arity) = export;
             self.transcript.before_call(
                 VmKind::Cgame,
                 id,

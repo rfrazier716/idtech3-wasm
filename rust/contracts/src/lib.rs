@@ -7,7 +7,7 @@
 //!
 //! Rules every entry point keeps:
 //!
-//! - It takes its side's context (`&mut ServerCtx`).
+//! - It takes its side's context (`&mut ServerCtx`, `&mut ShellCtx` / `&mut SessionCtx`).
 //! - It returns `Result<_, GameFault>`. Faults are values: a game that
 //!   cannot continue returns one, and the host decides what it ends.
 //!   Nothing unwinds across the boundary.
@@ -16,7 +16,8 @@
 //!   panic, and the host never catches an unwind). Return a
 //!   [`GameFault`] for anything a player can cause.
 //! - Constructors are non-capturing function pointers
-//!   (`fn() -> Box<dyn ServerGame>`), registered with the host's
+//!   (`fn() -> Box<dyn ServerGame>`,
+//!   `fn() -> Box<dyn ClientGame>`), registered with the host's
 //!   composition.
 //! - No capability call re-enters the game. Work a call causes in
 //!   another entry point (a drop's disconnect, a queued console
@@ -30,10 +31,19 @@
 
 extern crate alloc;
 
+mod client;
 mod server;
 mod words;
 
 pub use abi::{EntityNum, UserCmd, Word};
+pub use client::{
+    Assets, ClientCapabilities, ClientCommands, ClientConstructor, ClientCtx, ClientGame,
+    ClientQuery, CursorMode, DisplayConfig, Draw2d, Input, KeyCatcher, KeyEvent, LoadingProgress,
+    LoadingStage, Menu, ModelHandle, PointLight, PointerEvent, Scene, SceneEntity, SceneVertex,
+    SceneView, SessionBeginInfo, SessionCtx, SessionEndInfo, SessionEndReason, SessionFrame,
+    ShaderHandle, ShellCtx, ShellFrame, ShellOutcome, ShellRequest, SkinHandle, SnapshotCursor,
+    SnapshotView, Snapshots, Sound, SoundHandle, StereoEye,
+};
 pub use server::{
     Admission, Audience, Clock, Commands, ConnectInfo, CvarFlags, CvarHandle, CvarRead, Cvars,
     Entity, EntityShared, FrameStep, InitInfo, Log, Net, Plane, RealTime, ServerCapabilities,

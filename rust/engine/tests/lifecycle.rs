@@ -289,7 +289,13 @@ fn make_host() -> ServerHost {
     engine
         .files
         .insert(b"maps/aggressor.bsp".to_vec(), b"bsp".to_vec());
-    ServerHost::new(Composition { server: fake_game }, Box::new(engine))
+    ServerHost::new(
+        Composition {
+            server: fake_game,
+            client: None,
+        },
+        Box::new(engine),
+    )
 }
 
 fn order() -> MapOrder {

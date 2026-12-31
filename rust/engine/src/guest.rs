@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 
-pub use engine::server::{TRAP_ARG_WORDS, Trap};
+pub use crate::server::{TRAP_ARG_WORDS, Trap};
 
 /// How a guest string buffer is written. The difference is
 /// observable in guest memory and in the ledger's guest hash,
@@ -184,31 +184,6 @@ impl GuestAccess for GuestBytes {
     fn data(&self) -> &[u8] {
         let size = self.size() as usize;
         &self.data[..size]
-    }
-}
-
-impl GuestAccess for qvm::GuestMemory<'_> {
-    fn size(&self) -> u32 {
-        self.host_size()
-    }
-
-    fn byte(&self, address: u32) -> u8 {
-        self.host_byte(address)
-    }
-
-    fn set_byte(&mut self, address: u32, value: u8) {
-        self.set_host_byte(address, value);
-    }
-
-    fn data_mut(&mut self) -> &mut [u8] {
-        self.host_data_mut()
-    }
-
-    fn data(&self) -> &[u8] {
-        // Without this the trait default empty slice gave
-        // the harness observer mask 0 and move lines never
-        // emitted (M3.12 corpus coverage).
-        self.host_data()
     }
 }
 
