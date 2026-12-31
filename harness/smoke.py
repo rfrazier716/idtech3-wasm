@@ -246,7 +246,7 @@ def _build_serve_dir(dist: Path, full: bool, extra_files,
                      serve: Path) -> None:
     """Temp tree the raw page boots from.
 
-    raw.html/host.js/host_web.wasm symlink from dist. The
+    raw.html/host.js/jank.js/host_web.wasm symlink from dist. The
     harness pack serves as baseoa/pak0.pk3 unless full,
     when the dist pack set serves under its own names.
     Extra .pk3 files take free pak slots and loose extra
@@ -259,7 +259,7 @@ def _build_serve_dir(dist: Path, full: bool, extra_files,
     """
     serve.mkdir(parents=True, exist_ok=True)
     (serve / "baseoa").mkdir(exist_ok=True)
-    for name in ("raw.html", "host.js", "host_web.wasm"):
+    for name in ("raw.html", "host.js", "jank.js", "host_web.wasm"):
         (serve / name).symlink_to((dist / name).resolve())
     occupied = {}
     if full:
