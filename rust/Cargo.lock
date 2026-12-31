@@ -88,6 +88,7 @@ dependencies = [
 name = "idt3-host-web"
 version = "0.0.0"
 dependencies = [
+ "idt3-pushcube-app",
  "idt3-runtime",
 ]
 
@@ -96,6 +97,38 @@ name = "idt3-netcode"
 version = "0.0.0"
 dependencies = [
  "idt3-abi",
+]
+
+[[package]]
+name = "idt3-pushcube-app"
+version = "0.0.0"
+dependencies = [
+ "idt3-engine",
+ "idt3-pushcube-client",
+ "idt3-pushcube-server",
+]
+
+[[package]]
+name = "idt3-pushcube-client"
+version = "0.0.0"
+dependencies = [
+ "idt3-contracts",
+ "idt3-pushcube-shared",
+]
+
+[[package]]
+name = "idt3-pushcube-server"
+version = "0.0.0"
+dependencies = [
+ "idt3-contracts",
+ "idt3-pushcube-shared",
+]
+
+[[package]]
+name = "idt3-pushcube-shared"
+version = "0.0.0"
+dependencies = [
+ "idt3-contracts",
 ]
 
 [[package]]

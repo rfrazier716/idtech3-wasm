@@ -20,6 +20,14 @@ cbot = ["runtime/cbot"]
 # the product build must not carry it. IDT3_HARNESS=1 builds the
 # debug variant into dist-debug/. Never a default feature.
 harness = ["runtime/harness"]
+# Native proof game (S4, #203): composes push-cube instead of the
+# QVM OpenArena game. Off by default; tools/build.sh --push-cube
+# opts in. The dependency is optional so deletability leg (a) can
+# remove the game tier and this feature and still build the
+# product; an unconditional dep would make the host a dependent
+# of the game and removal would reach it.
+push-cube = ["dep:pushcube-app"]
 
 [dependencies]
 runtime = { package = "idt3-runtime", path = "../runtime" }
+pushcube-app = { package = "idt3-pushcube-app", path = "../pushcube-app", optional = true }

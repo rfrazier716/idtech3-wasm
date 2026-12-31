@@ -1,0 +1,14 @@
+[package]
+name = "idt3-pushcube-client"
+version = "0.0.0"
+description = "Push-cube native proof game, client side: application-lifetime shell and session against the contracts only"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "pushcube_client"
+
+[dependencies]
+contracts = { package = "idt3-contracts", path = "../contracts" }
+pushcube-shared = { package = "idt3-pushcube-shared", path = "../pushcube-shared" }

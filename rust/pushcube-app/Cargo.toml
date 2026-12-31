@@ -1,0 +1,15 @@
+[package]
+name = "idt3-pushcube-app"
+version = "0.0.0"
+description = "Push-cube app composition: registers the native proof game constructors with the engine"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "pushcube_app"
+
+[dependencies]
+engine = { package = "idt3-engine", path = "../engine" }
+pushcube-client = { package = "idt3-pushcube-client", path = "../pushcube-client" }
+pushcube-server = { package = "idt3-pushcube-server", path = "../pushcube-server" }
