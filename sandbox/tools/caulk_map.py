@@ -209,16 +209,20 @@ class CaulkMap:
         report = self.call_json("check")
         findings = report.get("findings", [])
         unexpected = []
+        n_unknown = n_codes = 0
         for f in findings:
             if (f.get("code") == "T0_UNKNOWN_ENTITY"
                     and f.get("details", {}).get("classname") in allow_unknown):
+                n_unknown += 1
                 continue
             if f.get("code") in allow_codes:
+                n_codes += 1
                 continue
             unexpected.append(f)
         print(f"caulk check: errors={report.get('error_count')} "
               f"warnings={report.get('warning_count')} "
-              f"allowlisted_unknown={len(findings) - len(unexpected)}")
+              f"allowlisted_unknown={n_unknown} "
+              f"allowlisted_codes={n_codes}")
         if unexpected:
             for f in unexpected[:10]:
                 print(f"  finding: {json.dumps(f)[:300]}")

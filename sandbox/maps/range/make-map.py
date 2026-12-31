@@ -9,9 +9,12 @@ Layout (interior bounds):
   West spawn bay (blue)   x[-256,0],    y[-256,256], ceiling 256
   Center lane (gray)      x[0,384],     y[-256,256], ceiling 256
   East dummy bay (green)  x[384,640],   y[-256,256], ceiling 256
-  North mover room        x[128,512],   y[256,576],  ceiling 192
+  North mover room        x[128,512],   y[272,576],  ceiling 192
   (orange), behind a 128-wide, 128-clear doorway at x[192,320]
   in the y[256,272] wall, filled by the sandbox_door brush.
+  The room interior starts at y=272, behind that wall; its
+  floor, ceiling, and side walls start there too, so no brush
+  overlaps the wall band.
 
 Spawn at (-128,0,24) facing +X sees the whole range in one
 frame: yellow firing line at x=128, primary dummy at (448,0)
@@ -44,7 +47,7 @@ def build(m):
     m.slab("spawn_floor", (-256, -256, 0, 256), -16, 0, "blue", "floor")
     m.slab("lane_floor", (0, -256, 384, 256), -16, 0, "gray", "floor")
     m.slab("bay_floor", (384, -256, 640, 256), -16, 0, "green", "floor")
-    m.slab("north_floor", (128, 256, 512, 576), -16, 0, "orange", "floor")
+    m.slab("north_floor", (128, 272, 512, 576), -16, 0, "orange", "floor")
     m.slab("door_floor", (192, 256, 320, 272), -16, 0, "orange", "floor")
     m.slab("spawn_ceiling", (-256, -256, 0, 256), CEIL, CEIL + 16,
            "blue", "ceiling")
@@ -52,7 +55,7 @@ def build(m):
            "gray", "ceiling")
     m.slab("bay_ceiling", (384, -256, 640, 256), CEIL, CEIL + 16,
            "green", "ceiling")
-    m.slab("north_ceiling", (128, 256, 512, 576),
+    m.slab("north_ceiling", (128, 272, 512, 576),
            NORTH_CEIL, NORTH_CEIL + 16, "orange", "ceiling")
 
     # West and south walls, split at zone boundaries.
@@ -82,9 +85,9 @@ def build(m):
 
     # North mover room walls (west/east/north; south is the hall
     # north wall above).
-    m.wall("north_wall_w", (128 - T, 256, 0), (128, 576, NORTH_CEIL),
+    m.wall("north_wall_w", (128 - T, 272, 0), (128, 576, NORTH_CEIL),
            "orange")
-    m.wall("north_wall_e", (512, 256, 0), (512 + T, 576, NORTH_CEIL),
+    m.wall("north_wall_e", (512, 272, 0), (512 + T, 576, NORTH_CEIL),
            "orange")
     m.wall("north_wall_n", (128 - T, 576, 0), (512 + T, 576 + T, NORTH_CEIL),
            "orange")
@@ -128,10 +131,13 @@ def build(m):
     m.entity("dummy_flank", "sandbox_dummy", origin=(448, 128, 24),
              properties={"angle": 180, "targetname": "dummy_flank",
                          "health": 100, "respawn_ms": 2000})
+    # angle -1 is the id Tech 3 mover convention for "up"
+    # (-2 is down); the world-entities angle-to-movedir
+    # conversion consumes it directly.
     m.entity("range_door", "sandbox_door",
              bounds=((192, 256, 0), (320, 272, 128)),
              contents="solid", material="sandbox/orange_trim",
-             properties={"targetname": "range_door", "movedir": -1,
+             properties={"targetname": "range_door", "angle": -1,
                          "lip": 8, "speed": 160, "wait_ms": 3000})
     m.entity("door_pad", "sandbox_trigger_touch",
              bounds=((208, 176, 0), (304, 256, 32)),
@@ -149,14 +155,25 @@ def build(m):
              contents="trigger", material="common/trigger",
              properties={"dmg": 100, "wait_ms": 1000})
 
-    # Compile-time lights: spawn bay, lane, dummy bay, backstop,
-    # north room, plus one warm light beside the monolith.
+    # Compile-time lights: spawn bay, lane, dummy bay, north
+    # room, plus one warm light beside the monolith. The
+    # backstop gets two wide flanking lights instead of one
+    # centered light: the bullseye panel shadows the wall
+    # center from anything near the lane axis, while rays from
+    # (600, +-192) clear its edge; the wall texels directly
+    # behind the panel stay dark, but the panel hides them.
+    # The monolith gets south-west and north-west fills for
+    # its west, south, and north faces (the warm light covers
+    # the east face), so no side reads black.
     m.light("light_spawn", (-128, 0, 224), intensity=300)
     m.light("light_lane", (160, 0, 224), intensity=300)
     m.light("light_lane_s", (320, -128, 224), intensity=300)
     m.light("light_bay", (512, 0, 224), intensity=300)
-    m.light("light_backstop", (576, 0, 160), intensity=300)
-    m.light("light_north", (384, 448, 160), intensity=300)
+    m.light("light_backstop_s", (600, -192, 192), intensity=600)
+    m.light("light_backstop_n", (600, 192, 192), intensity=600)
+    m.light("light_north", (384, 512, 160), intensity=300)
+    m.light("light_monolith_fill_s", (160, 320, 160), intensity=600)
+    m.light("light_monolith_fill_n", (160, 512, 160), intensity=600)
     m.light("light_monolith", (288, 416, 128), intensity=500,
             color="1 0.6 0.25")
 
@@ -184,7 +201,7 @@ def main():
             "sandbox_button": 1,
             "sandbox_relay": 1,
             "sandbox_hazard": 1,
-            "light": 7,
+            "light": 10,
         })
     # The schema handshake must survive export verbatim.
     text = (HERE / "range.map").read_text(encoding="utf-8")

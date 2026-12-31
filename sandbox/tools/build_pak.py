@@ -129,15 +129,21 @@ def bake_bsp(q3map2):
 # ----------------------------------------------------------------
 
 def tga_rgba(width, height, pixels):
-    """Uncompressed 32-bit RGBA TGA, top-left origin.
+    """Uncompressed 32-bit RGBA TGA, bottom-left origin.
 
     pixels: row-major list of (r, g, b, a) tuples, top row first.
+    The engine decodes TGAs bottom-up and ignores the top-down
+    origin bit (matching the C reference), so rows are written
+    bottom row first with header byte 17 = 0x08 (8 alpha bits,
+    bottom-left origin) for the decoded buffer to come back
+    top row first.
     """
     header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0,
-                         width, height, 32, 0x28)
+                         width, height, 32, 0x08)
     body = bytearray()
-    for r, g, b, a in pixels:
-        body += bytes((b, g, r, a))
+    for row in range(height - 1, -1, -1):
+        for r, g, b, a in pixels[row * width:(row + 1) * width]:
+            body += bytes((b, g, r, a))
     return header + bytes(body)
 
 
@@ -266,18 +272,22 @@ def crosshair_tga():
         if 0 <= x < 32 and 0 <= y < 32:
             px[y * 32 + x] = rgba
 
-    arms = [(x, 15) for x in list(range(2, 12)) + list(range(20, 30))]
-    arms += [(15, y) for y in list(range(2, 12)) + list(range(20, 30))]
-    for x, y in arms:  # outline pass, one pixel around each arm
+    # Two-pixel-thick arms (rows/cols 15-16) with a center gap,
+    # plus a 2x2 center dot; outline is every neighbor of a
+    # green pixel, so the dark edge is symmetric on all sides.
+    green = set()
+    for x in list(range(2, 12)) + list(range(20, 30)):
+        green |= {(x, 15), (x, 16)}
+    for y in list(range(2, 12)) + list(range(20, 30)):
+        green |= {(15, y), (16, y)}
+    green |= {(15, 15), (16, 15), (15, 16), (16, 16)}
+    for x, y in green:
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
-                set_px(x + dx, y + dy, (0, 0, 0, 200))
-    for x, y in arms:
+                if (x + dx, y + dy) not in green:
+                    set_px(x + dx, y + dy, (0, 0, 0, 200))
+    for x, y in green:
         set_px(x, y, (64, 255, 96, 255))
-        set_px(x + (1 if y == 15 else 0), y + (1 if x == 15 else 0),
-               (64, 255, 96, 255))
-    set_px(15, 15, (64, 255, 96, 255))
-    set_px(16, 16, (64, 255, 96, 255))
     return tga_rgba(32, 32, px)
 
 

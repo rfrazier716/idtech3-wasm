@@ -24,8 +24,10 @@ generated at build time from the text sources below.
   `range.caulk.json` byte-identically.
 - `assets/scripts/` — text shaders: `sandbox.shader` (the zone
   palette and lightmapped surfaces, shipped in the pack) and
-  `bake-common.shader` (bake-time `common/trigger` definitions,
-  never packaged).
+  `bake-common.shader` (bake-time definitions for
+  `common/trigger`, `common/caulk`, `common/clip`, and
+  `common/nodraw`, staged as `scripts/common.shader` for the
+  q3map2 bake and never packaged).
 - `tools/` — `caulk_map.py`, the self-contained Caulk authoring
   helper, and `build_pak.py`, the pack builder.
 
@@ -53,3 +55,15 @@ git at `~/workspace/e2e-maps-tools/bin/q3map2`, and `$Q3MAP2`
 overrides the location. Caulk (`caulk-mcp`, `$CAULK_MCP`
 overrides) is likewise an external authoring tool; only its
 text output is committed.
+
+One authoring workaround to know about: Caulk only ships other
+games' entity packs, so `make-map.py` authors through
+`caulk-mcp --pack openarena` purely as a document format. That
+stamps a `caulk:pack openarena` header into the committed text
+sources and makes Caulk's check demand that pack's spawn
+classname; the generator allowlists exactly the seven
+`sandbox_*` classnames it places plus that one
+`T0_OA_NO_SPAWN` finding, and fails on anything else. No
+OpenArena classname, shader, or asset reaches the map, the
+BSP, or the pack; the workaround dies the day Caulk learns a
+sandbox pack.
