@@ -206,6 +206,20 @@ path = "rust/anim"
 tier = "sdk"
 deps = ["contracts", "deterministic-math"]
 
+# SDK world-entities (#209): zero-copy BSP entity-lump parsing with
+# stock and strict typed fields, targetname lookup, the shared rider
+# transform and the jump-pad apex solver (slice 5a); binary, train,
+# rotating, bobbing and pendulum movers emitting sync trajectories, and
+# atomic mover-team pushing with rollback over the game's PushWorld
+# (slice 5b). Contracts for Vec3 and EntityNum, deterministic-math for
+# the shared angle and sqrt math, and sync for its Trajectory: movers
+# emit the one trajectory type the client predicts with. The first
+# sdk -> sdk edge; sync names no sdk crate, so there is no cycle.
+[crate.world-entities]
+path = "rust/world-entities"
+tier = "sdk"
+deps = ["contracts", "deterministic-math", "sync"]
+
 # Native proof game (S4, #203): push-cube server and client in
 # the game tier, separate crates so the server side cannot name
 # the client side (game-sides rule). Each depends on contracts

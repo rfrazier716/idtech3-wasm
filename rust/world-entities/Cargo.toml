@@ -1,0 +1,15 @@
+[package]
+name = "world-entities"
+version = "0.0.0"
+description = "SDK: zero-copy BSP entity-lump parsing with typed fields and target lookup, kinematic brush movers emitting sync trajectories, shared rider math, atomic mover-team pushing with rollback, and the jump-pad apex solver"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "world_entities"
+
+[dependencies]
+contracts = { package = "idt3-contracts", path = "../contracts" }
+deterministic-math = { path = "../deterministic-math" }
+sync = { path = "../sync" }
