@@ -24,7 +24,7 @@
 # arrive through imports: they queue shell-side and land in
 # the next frame input.
 #
-# Expected size: 56 gl plus 24 host functions, against 444
+# Expected size: 56 gl plus 25 host functions, against 444
 # today. Emscripten GL library bulk, EGL, callback
 # registration, invoke trampolines, longjmp, syscalls, and
 # libc have no entries here because nothing may reintroduce
@@ -95,6 +95,16 @@ audio.close_output
 audio.set_capture
 storage.request
 storage.cancel
+# storage.read_range(handle: u32, offset: u64, dst_ptr: *mut u8,
+# len: u32) -> i32 is the one synchronous storage import: packs
+# rest whole in OPFS, the shell owns their sync access handles,
+# and Rust keeps only central directories and asks for the byte
+# ranges it needs (rust/host-web/src/pack_imports.rs). It cannot
+# ride the async request/completion path because the VFS reads
+# mid-frame and must have the bytes before it returns. Returns
+# the bytes read, or -1 bad handle, -2 out of range, -3 I/O.
+# Handles come from StorageValue::Pack and end at ReleasePack.
+storage.read_range
 net.send
 net.close_endpoint
 host.query_capabilities

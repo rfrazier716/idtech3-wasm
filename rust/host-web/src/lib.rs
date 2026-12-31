@@ -14,6 +14,7 @@ pub mod guests;
 pub mod harness;
 pub mod heap;
 pub mod instrument;
+pub mod pack_imports;
 #[cfg(feature = "harness")]
 pub mod probe;
 pub mod settings;

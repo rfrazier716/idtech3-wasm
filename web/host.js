@@ -583,13 +583,16 @@ export function createGlImportModule({ gl, getGl, memory } = {}) {
 //
 // Request shape mirrors contract StorageRequest:
 // { id, kind, class, durability, path, bytes?, url?, checksum? }
-// kind: Fetch Read Write Append Flush Delete List Quota
+// kind: Fetch Read Write Append Flush Delete List Quota ReleasePack
+// checksum (optional, PackCache only) keys the file
+// packs/<checksum>/<base>.
 // class: PackCache UserState; durability: BestEffort Flush
 // Completion: { id, result: { ok:true, value } |
 //   { ok:false, error, ... } } with value one of
 // { type:"Bytes", bytes } { type:"Names", names }
 // { type:"Written", persisted } { type:"Quota", ... }
-// { type:"Done" }. Progress: { id, receivedBytes, totalBytes }.
+// { type:"Done" } { type:"Pack", handle, sizeBytes, persisted }
+// (wire tag only until the engine worker serves it). Progress: { id, receivedBytes, totalBytes }.
 
 export function packCacheKey(name, checksum) {
   const base = String(name).split("/").pop();
@@ -663,7 +666,18 @@ function createStorageExecutor(backend, options = {}) {
     if (!segments) {
       return { id: request?.id, result: storageError("Denied") };
     }
-    const key = `${request.class === "PackCache" ? "packs" : "user"}/${segments.join("/")}`;
+    // A pack request that names its expected checksum is keyed
+    // packs/<checksum>/<base>, so a cached copy of another build
+    // is never served for it. The checksum is one path segment
+    // of word characters; anything else is refused, not
+    // sanitized. Without one the key is unchanged.
+    const checksum = request.checksum ?? null;
+    if (checksum !== null && (request.class !== "PackCache" || !/^[0-9A-Za-z_-]+$/.test(checksum))) {
+      return { id: request.id, result: storageError("Denied") };
+    }
+    const key = checksum !== null
+      ? packCacheKey(segments.join("/"), checksum)
+      : `${request.class === "PackCache" ? "packs" : "user"}/${segments.join("/")}`;
     const controller = new AbortController();
     inFlight.set(request.id, controller);
     try {
@@ -775,6 +789,18 @@ function createStorageExecutor(backend, options = {}) {
           value = { type: "Bytes", bytes };
           break;
         }
+        case "ReleasePack":
+          // Slice 3 replaces this. A pack handle exists only
+          // once the engine worker owns OPFS sync access
+          // handles and Fetch answers `Pack`; until then
+          // Fetch still returns Bytes, no handle was ever
+          // given out, and there is nothing to release.
+          return {
+            id: request.id,
+            result: storageError("Failed", {
+              message: "ReleasePack: pack handles are not served yet (engine worker slice)",
+            }),
+          };
         default:
           return { id: request.id, result: storageError("Failed", { message: `unknown storage kind ${request.kind}` }) };
       }
@@ -2706,7 +2732,9 @@ function writeEvent(w, event) {
 }
 
 function writeStorageValue(w, value) {
-  if (value?.bytes !== undefined || value instanceof Uint8Array) {
+  if (value?.type === "Pack") {
+    w.u8(5); w.u32(value.handle); w.u64(value.sizeBytes); w.bool(Boolean(value.persisted));
+  } else if (value?.bytes !== undefined || value instanceof Uint8Array) {
     w.u8(0); w.bytes(value.bytes ?? value);
   } else if (Array.isArray(value?.names)) {
     w.u8(1); w.count(value.names.length);
@@ -2786,12 +2814,13 @@ export function encodeFrameInput(frame) {
 
 function readStorageRequest(r) {
   const id = r.u64();
-  const kind = ["Fetch", "Read", "Write", "Append", "Flush", "Delete", "List", "Quota"][r.u8()];
+  const kind = ["Fetch", "Read", "Write", "Append", "Flush", "Delete", "List", "Quota", "ReleasePack"][r.u8()];
   const cls = ["PackCache", "UserState"][r.u8()];
   const durability = ["BestEffort", "Flush"][r.u8()];
   const path = r.text();
   const bytes = r.bytes();
-  return { id, kind, class: cls, durability, path, bytes };
+  const checksum = r.bool() ? r.text() : null;
+  return { id, kind, class: cls, durability, path, bytes, checksum };
 }
 
 /// Decode host requests encoded by idt3_take_requests into

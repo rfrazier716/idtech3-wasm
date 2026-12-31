@@ -174,6 +174,24 @@ fn boot_packs() -> Vec<String> {
 /// Where the player's settings and key bindings are kept.
 const SAVED_CONFIG: &str = "q3config.cfg";
 
+/// The console line for a persistent-storage fact: whether the
+/// browser promised to keep saved state and cached packs, and the
+/// room used and left. A denial says what it costs, so a lost
+/// config is never the first sign of it.
+fn persistence_line(persistent: bool, usage_bytes: u64, quota_bytes: Option<u64>) -> String {
+    let quota = match quota_bytes {
+        Some(quota) => alloc::format!("{usage_bytes} of {quota} bytes used"),
+        None => alloc::format!("{usage_bytes} bytes used, quota unknown"),
+    };
+    if persistent {
+        alloc::format!("raw page: storage is persistent ({quota})")
+    } else {
+        alloc::format!(
+            "raw page: storage persistence denied; the browser may evict saved settings and cached packs ({quota})"
+        )
+    }
+}
+
 /// pmtype_t PM_INTERMISSION (bg_public.h).
 const PM_INTERMISSION: i32 = 5;
 
@@ -390,6 +408,7 @@ impl CompositionHost {
             durability: StorageDurability::Flush,
             path: String::from(path),
             bytes: bytes.to_vec(),
+            expected_checksum: None,
         }));
     }
 
@@ -665,6 +684,7 @@ impl CompositionHost {
                     durability: StorageDurability::Flush,
                     path,
                     bytes,
+                    expected_checksum: None,
                 })
             };
             match leg {
@@ -730,6 +750,7 @@ impl RenderHost for CompositionHost {
             durability: StorageDurability::Flush,
             path: String::from(path),
             bytes: bytes.to_vec(),
+            expected_checksum: None,
         }));
     }
     fn play_cinematic(&mut self, name: &str) -> i32 {
@@ -1373,6 +1394,23 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                             }
                         }
                     }
+                    StorageValue::Pack { handle, .. } => {
+                        // The handle is valid for range reads
+                        // through the store the host serves,
+                        // which composition does not mount from
+                        // yet. Say so rather than drop the pack
+                        // silently; the worker slice replaces
+                        // this arm with the mount.
+                        client_services::<G>(&mut self.client_host)
+                            .host
+                            .requests
+                            .push(HostRequest::Log {
+                                text: alloc::format!(
+                                    "raw page: pack {} answered with handle {handle}, which this build cannot mount yet",
+                                    request.path
+                                ),
+                            });
+                    }
                     StorageValue::Names(_) | StorageValue::Quota { .. } | StorageValue::Done => {}
                 }
             } else if let Err(error) = completion.result {
@@ -1426,6 +1464,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                         durability: StorageDurability::BestEffort,
                         path: String::from_utf8_lossy(&path).into_owned(),
                         bytes: Vec::new(),
+                        expected_checksum: None,
                     });
                     requests.push(r);
                 }
@@ -1437,6 +1476,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                         durability: StorageDurability::BestEffort,
                         path: String::from_utf8_lossy(&path).into_owned(),
                         bytes,
+                        expected_checksum: None,
                     });
                     requests.push(r);
                 }
@@ -1463,6 +1503,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                         durability: StorageDurability::Flush,
                         path: to,
                         bytes,
+                        expected_checksum: None,
                     });
                     requests.push(write);
                     let delete = self.storage_request(StorageRequest {
@@ -1472,6 +1513,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                         durability: StorageDurability::BestEffort,
                         path: from,
                         bytes: Vec::new(),
+                        expected_checksum: None,
                     });
                     requests.push(delete);
                 }
@@ -1507,6 +1549,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                             durability: StorageDurability::Flush,
                             path,
                             bytes,
+                            expected_checksum: None,
                         });
                         requests.push(r);
                     }
@@ -1770,6 +1813,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                 durability: StorageDurability::BestEffort,
                 path,
                 bytes: text.into_bytes(),
+                expected_checksum: None,
             });
             requests.push(r);
         }
@@ -1960,6 +2004,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
             durability: StorageDurability::Flush,
             path: String::from(SAVED_CONFIG),
             bytes: text,
+            expected_checksum: None,
         });
         requests.push(write);
     }
@@ -3037,6 +3082,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                     durability: StorageDurability::Flush,
                     path: String::from("qkey"),
                     bytes: bytes.clone(),
+                    expected_checksum: None,
                 });
                 requests.push(write);
                 bytes
@@ -4344,6 +4390,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                 durability: StorageDurability::BestEffort,
                 path: String::from(SAVED_CONFIG),
                 bytes: Vec::new(),
+                expected_checksum: None,
             });
             requests.push(read);
             // Device legs: GL context and audio output are
@@ -4375,6 +4422,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                     durability: StorageDurability::BestEffort,
                     path: pak,
                     bytes: Vec::new(),
+                    expected_checksum: None,
                 });
                 requests.push(request);
             }
@@ -4660,6 +4708,14 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                         .files
                         .insert(name.clone(), bytes.clone());
                 }
+                HostEvent::StoragePersistence {
+                    persistent,
+                    usage_bytes,
+                    quota_bytes,
+                } => {
+                    let line = persistence_line(*persistent, *usage_bytes, *quota_bytes);
+                    self.console_reply(&line, &mut requests);
+                }
                 _ => {}
             }
         }
@@ -4706,6 +4762,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                     durability: StorageDurability::Flush,
                     path: String::from("qkey"),
                     bytes,
+                    expected_checksum: None,
                 });
                 requests.push(write);
             }
@@ -5480,6 +5537,87 @@ mod tests {
         );
     }
 
+    fn logged(requests: &[HostRequest]) -> Vec<&str> {
+        requests
+            .iter()
+            .filter_map(|r| match r {
+                HostRequest::Log { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn storage_persistence_facts_reach_the_console() {
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        let fact = |persistent, usage_bytes, quota_bytes| FrameInput {
+            now_ms: 0,
+            events: alloc::vec![HostEvent::StoragePersistence {
+                persistent,
+                usage_bytes,
+                quota_bytes,
+            }],
+            ..FrameInput::default()
+        };
+        let (_legs, requests) = engine.step(&fact(false, 10, Some(1000)));
+        let lines = logged(&requests);
+        assert!(
+            lines.contains(
+                &"raw page: storage persistence denied; the browser may evict saved settings and cached packs (10 of 1000 bytes used)"
+            ),
+            "denial is said, with the quota picture: {lines:?}"
+        );
+        let (_legs, requests) = engine.step(&fact(true, 7, None));
+        let lines = logged(&requests);
+        assert!(
+            lines.contains(&"raw page: storage is persistent (7 bytes used, quota unknown)"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_pack_handle_completion_is_reported_not_dropped() {
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        let HostRequest::Storage(request) = engine.storage_request(StorageRequest {
+            id: 0,
+            kind: StorageKind::Fetch,
+            class: StorageClass::PackCache,
+            durability: StorageDurability::BestEffort,
+            path: String::from("baseoa/pak0.pk3"),
+            bytes: Vec::new(),
+            expected_checksum: Some(String::from("1234")),
+        }) else {
+            unreachable!()
+        };
+        assert!(engine.pending_storage.contains_key(&request.id));
+        let frame = FrameInput {
+            now_ms: 0,
+            storage: alloc::vec![StorageCompletion {
+                id: request.id,
+                result: Ok(StorageValue::Pack {
+                    handle: 9,
+                    size_bytes: 123,
+                    persisted: true,
+                }),
+            }],
+            ..FrameInput::default()
+        };
+        let (_legs, requests) = engine.step(&frame);
+        assert!(
+            !engine.pending_storage.contains_key(&request.id),
+            "the fetch is settled"
+        );
+        assert!(
+            logged(&requests)
+                .iter()
+                .any(|l| l.contains("baseoa/pak0.pk3")
+                    && l.contains("handle 9")
+                    && l.contains("cannot mount")),
+            "{:?}",
+            logged(&requests)
+        );
+    }
+
     /// Stored (method 0) zip with one entry. PackedFile checks
     /// that the two headers agree, not the CRC itself, so any
     /// number that differs between packs will do.
@@ -5543,6 +5681,7 @@ mod tests {
             durability: StorageDurability::BestEffort,
             path: String::from("baseoa/pak0.pk3"),
             bytes: Vec::new(),
+            expected_checksum: None,
         });
         let id = match request {
             HostRequest::Storage(r) => r.id,
@@ -6747,6 +6886,7 @@ mod tests {
                     HostRequest::Storage(StorageRequest {
                         kind: StorageKind::Fetch,
                         ..
+                                            expected_checksum: None,
                     })
                 )),
                 "no-game build fetches no packs: {requests:?}"

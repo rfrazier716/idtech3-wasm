@@ -1553,6 +1553,129 @@ test("wire codec refuses unknown shapes loudly", () => {
   assert.throws(() => decodeHostRequests(Uint8Array.of(1, 2, 3)), /bad magic/);
 });
 
+// Pack contract surface (#168 slice 2). The hex strings are the
+// same bytes rust/host-web/src/wire.rs pins, so the Rust encoder
+// and this decoder/encoder cannot drift apart.
+const PACK_FRAME_HEX =
+  "4944543301010000000000000000000000000000000001000000020000000000000001050300000000f2052a01000000010000000000000000";
+const RELEASE_REQUEST_HEX =
+  "49445433010100000001070000000000000008000005000000702e706b330000000001020000006162";
+const fromHex = (hex) => Uint8Array.from(hex.match(/../g), (b) => parseInt(b, 16));
+const toHex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+test("StorageValue::Pack encodes as tag 5 with a 64-bit size", () => {
+  const bytes = encodeFrameInput({
+    nowMs: 1,
+    gamepadsRevealed: false,
+    storage: [{
+      id: 2,
+      result: {
+        ok: true,
+        value: { type: "Pack", handle: 3, sizeBytes: 5_000_000_000, persisted: true },
+      },
+    }],
+  });
+  assert.equal(toHex(bytes), PACK_FRAME_HEX);
+  // Existing values keep their tags: Written (2) still has persisted.
+  const written = encodeFrameInput({
+    nowMs: 1,
+    gamepadsRevealed: false,
+    storage: [{ id: 2, result: { ok: true, value: { type: "Written", persisted: true } } }],
+  });
+  // ok flag, tag 2, persisted, then empty progress and random lists.
+  assert.ok(toHex(written).endsWith("01" + "02" + "01" + "00000000" + "00000000"));
+});
+
+test("ReleasePack requests decode with and without an expected checksum", () => {
+  const [release] = decodeHostRequests(fromHex(RELEASE_REQUEST_HEX));
+  assert.equal(release.type, "Storage");
+  assert.deepEqual(
+    { ...release.request, bytes: [...release.request.bytes] },
+    {
+      id: 7, kind: "ReleasePack", class: "PackCache", durability: "BestEffort",
+      path: "p.pk3", bytes: [], checksum: "ab",
+    },
+  );
+  // The same request without a checksum ends in one zero flag.
+  const bare = fromHex(RELEASE_REQUEST_HEX).slice(0, -6);
+  bare[bare.length - 1] = 0;
+  const [plain] = decodeHostRequests(bare);
+  assert.equal(plain.request.kind, "ReleasePack");
+  assert.equal(plain.request.checksum, null);
+  // Truncating the checksum is an error, not a silent null.
+  assert.throws(
+    () => decodeHostRequests(fromHex(RELEASE_REQUEST_HEX).slice(0, -1)),
+    /truncated/,
+  );
+});
+
+test("pack completions and persistence facts settle through the wasm", async () => {
+  const host = await load();
+  host.queueFrame({
+    nowMs: 16,
+    hiddenMs: 0,
+    gamepadsRevealed: false,
+    events: [
+      { type: "StoragePersistence", persistent: false, usageBytes: 10, quotaBytes: 1000 },
+    ],
+    // No request is pending under id 2: the wasm must still decode
+    // the Pack value and ignore the stray completion.
+    storage: [{
+      id: 2,
+      result: {
+        ok: true,
+        value: { type: "Pack", handle: 3, sizeBytes: 5_000_000_000, persisted: true },
+      },
+    }],
+  });
+  const logs = host.takeRequests().filter((r) => r.type === "Log").map((r) => r.text);
+  assert.ok(
+    logs.includes(
+      "raw page: storage persistence denied; the browser may evict saved settings and cached packs (10 of 1000 bytes used)",
+    ),
+    logs.join("\n"),
+  );
+  host.destroy();
+});
+
+test("pack requests key by expected checksum and ReleasePack is stubbed loudly", async () => {
+  const host = createMemoryStorageHost({ persisted: true });
+  const request = (id, kind, extra = {}) => ({
+    id, kind, class: "PackCache", durability: "BestEffort",
+    path: "baseoa/pak0.pk3", ...extra,
+  });
+  const wrote = await host.execute(
+    request(1, "Write", { bytes: Uint8Array.of(7), checksum: "1234" }),
+  );
+  assert.equal(wrote.result.ok, true);
+  // Only the same checksum finds it; a checksum-less read is the
+  // old unkeyed path and sees nothing.
+  const same = await host.execute(request(2, "Read", { checksum: "1234" }));
+  assert.deepEqual([...same.result.value.bytes], [7]);
+  const other = await host.execute(request(3, "Read", { checksum: "9999" }));
+  assert.equal(other.result.error, "NotFound");
+  const unkeyed = await host.execute(request(4, "Read"));
+  assert.equal(unkeyed.result.error, "NotFound");
+  const names = await host.execute(request(5, "List", { path: "x", checksum: "1234" }));
+  assert.equal(names.result.ok, true);
+  // A checksum is one word-character segment, and only for packs.
+  for (const checksum of ["../x", "a/b", ""]) {
+    const bad = await host.execute(request(6, "Read", { checksum }));
+    assert.equal(bad.result.error, "Denied", checksum);
+  }
+  const user = await host.execute({
+    id: 7, kind: "Read", class: "UserState", durability: "BestEffort",
+    path: "baseoa/q3config.cfg", checksum: "1234",
+  });
+  assert.equal(user.result.error, "Denied");
+  // Pack handles arrive with the engine worker slice; until then
+  // ReleasePack says so instead of pretending to release.
+  const released = await host.execute(request(8, "ReleasePack", { checksum: "1234" }));
+  assert.equal(released.result.ok, false);
+  assert.equal(released.result.error, "Failed");
+  assert.match(released.result.message, /ReleasePack: pack handles are not served yet/);
+});
+
 test("audio, capture, random, and endpoint requests settle", async () => {
   const submitted = [];
   let closedEndpoints = [];

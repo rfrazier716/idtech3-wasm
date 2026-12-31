@@ -589,6 +589,16 @@ fn write_storage_value(w: &mut Writer, value: &StorageValue) {
             w.bool(*persistent);
         }
         StorageValue::Done => w.u8(4),
+        StorageValue::Pack {
+            handle,
+            size_bytes,
+            persisted,
+        } => {
+            w.u8(5);
+            w.u32(*handle);
+            w.u64(*size_bytes);
+            w.bool(*persisted);
+        }
     }
 }
 fn read_storage_value(r: &mut Reader) -> Result<StorageValue, WireError> {
@@ -611,6 +621,11 @@ fn read_storage_value(r: &mut Reader) -> Result<StorageValue, WireError> {
             persistent: r.bool()?,
         },
         4 => StorageValue::Done,
+        5 => StorageValue::Pack {
+            handle: r.u32()?,
+            size_bytes: r.u64()?,
+            persisted: r.bool()?,
+        },
         t => return Err(WireError::UnknownTag(t)),
     })
 }
@@ -805,6 +820,7 @@ fn write_storage_request(w: &mut Writer, request: &StorageRequest) {
         StorageKind::Delete => 5,
         StorageKind::List => 6,
         StorageKind::Quota => 7,
+        StorageKind::ReleasePack => 8,
     });
     w.u8(match request.class {
         StorageClass::PackCache => 0,
@@ -816,6 +832,14 @@ fn write_storage_request(w: &mut Writer, request: &StorageRequest) {
     });
     w.text(&request.path);
     w.bytes(&request.bytes);
+    // Appended after the original fields: present flag, then text.
+    match &request.expected_checksum {
+        Some(checksum) => {
+            w.bool(true);
+            w.text(checksum);
+        }
+        None => w.bool(false),
+    }
 }
 
 pub fn encode_host_requests(requests: &[HostRequest]) -> Vec<u8> {
@@ -1094,4 +1118,106 @@ mod tests {
         assert_eq!(bytes[4], WIRE_VERSION);
         assert_eq!(u32::from_le_bytes(bytes[5..9].try_into().unwrap()), 3);
     }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| alloc::format!("{b:02x}")).collect()
+    }
+
+    /// A frame whose only content is one pack completion, with a size
+    /// past `u32` so the 64-bit field is exercised. `web/host.test.mjs`
+    /// pins the same bytes, so the two encoders cannot drift.
+    fn pack_frame() -> FrameInput {
+        FrameInput {
+            now_ms: 1,
+            storage: vec![StorageCompletion {
+                id: 2,
+                result: Ok(StorageValue::Pack {
+                    handle: 3,
+                    size_bytes: 5_000_000_000,
+                    persisted: true,
+                }),
+            }],
+            ..FrameInput::default()
+        }
+    }
+
+    const PACK_FRAME_HEX: &str = "4944543301010000000000000000000000000000000001000000020000000000000001050300000000f2052a01000000010000000000000000";
+
+    #[test]
+    fn pack_value_takes_tag_5_and_round_trips() {
+        let frame = pack_frame();
+        let bytes = encode_frame_input(&frame);
+        assert_eq!(decode_frame_input(&bytes).unwrap(), frame);
+        assert_eq!(hex(&bytes), PACK_FRAME_HEX, "pinned in web/host.test.mjs");
+        // Older tags keep their meaning: Done is still 4 and Written 2.
+        for (value, tag) in [
+            (StorageValue::Done, 4u8),
+            (StorageValue::Written { persisted: true }, 2),
+        ] {
+            let mut other = pack_frame();
+            other.storage[0].result = Ok(value.clone());
+            let encoded = encode_frame_input(&other);
+            assert_eq!(decode_frame_input(&encoded).unwrap(), other);
+            // The completion is `id u64, ok flag, tag`: tag follows them.
+            let at = encoded
+                .windows(9)
+                .position(|w| w == [2, 0, 0, 0, 0, 0, 0, 0, 1]);
+            assert_eq!(encoded[at.unwrap() + 9], tag);
+        }
+        // Truncating inside the pack value is a decode error.
+        assert_eq!(
+            decode_frame_input(&bytes[..bytes.len() - 1]),
+            Err(WireError::Truncated)
+        );
+    }
+
+    /// `IDT3`, version 1, one request, tag 1 (storage), id 7, kind 8
+    /// (`ReleasePack`), class 0, durability 0, path `p.pk3`, no bytes.
+    fn release_request_prefix() -> Vec<u8> {
+        let mut prefix = Vec::new();
+        prefix.extend_from_slice(b"IDT3");
+        prefix.push(WIRE_VERSION);
+        prefix.extend_from_slice(&1u32.to_le_bytes());
+        prefix.push(1);
+        prefix.extend_from_slice(&7u64.to_le_bytes());
+        prefix.extend_from_slice(&[8, 0, 0]);
+        prefix.extend_from_slice(&5u32.to_le_bytes());
+        prefix.extend_from_slice(b"p.pk3");
+        prefix.extend_from_slice(&0u32.to_le_bytes());
+        prefix
+    }
+
+    fn release_request(expected_checksum: Option<&str>) -> Vec<u8> {
+        encode_host_requests(&[HostRequest::Storage(StorageRequest {
+            id: 7,
+            kind: StorageKind::ReleasePack,
+            class: StorageClass::PackCache,
+            durability: StorageDurability::BestEffort,
+            path: String::from("p.pk3"),
+            bytes: Vec::new(),
+            expected_checksum: expected_checksum.map(String::from),
+        })])
+    }
+
+    #[test]
+    fn release_pack_request_takes_kind_8_and_appends_the_checksum() {
+        let mut expected = release_request_prefix();
+        expected.push(1);
+        expected.extend_from_slice(&2u32.to_le_bytes());
+        expected.extend_from_slice(b"ab");
+        assert_eq!(release_request(Some("ab")), expected);
+        assert_eq!(
+            hex(&expected),
+            RELEASE_REQUEST_HEX,
+            "pinned in web/host.test.mjs"
+        );
+
+        // No checksum is one zero flag after the original fields.
+        let mut expected = release_request_prefix();
+        expected.push(0);
+        assert_eq!(release_request(None), expected);
+    }
+
+    const RELEASE_REQUEST_HEX: &str =
+        "49445433010100000001070000000000000008000005000000702e706b330000000001020000006162";
 }
