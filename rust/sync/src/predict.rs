@@ -220,18 +220,15 @@ impl<S: Clone, const N: usize> PredictionBuffer<S, N> {
             false
         } else if let Some(cmd_number) = start_cmd_number {
             held[0].expect("held is non-empty").0 > cmd_number + 1
-        } else if held
-            .iter()
-            .flatten()
-            .any(|(_, cmd)| cmd.server_time == start_time_ms)
-        {
-            false
         } else {
-            // No held command is the authoritative one. Complete only
-            // if the host holds from the first command, so nothing
-            // between the authoritative time and the oldest held
-            // command can be missing.
-            held[0].expect("held is non-empty").0 > 1
+            // Stock rule: exhausted only when the oldest held command
+            // is already newer than the authoritative time (so
+            // commands between them are missing) and it is not the
+            // first command. An authoritative time that falls
+            // between two held commands, or before the first, still
+            // replays every held command after it.
+            let (oldest_number, oldest_cmd) = held[0].expect("held is non-empty");
+            oldest_number > 1 && after_start(&oldest_cmd)
         };
 
         let mut staged_saved: [Option<Saved<S>>; N] = if unacceptable || history_exhausted {

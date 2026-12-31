@@ -36,6 +36,9 @@ pub enum TrajectoryKind {
     LinearStop,
     /// `base + delta * sin(2 pi t / duration)`: oscillates around
     /// `base` with period `duration_ms`, for every `t` (no stop).
+    /// Elapsed time is reduced modulo the period in integer
+    /// milliseconds before the phase is formed, so the phase stays
+    /// within one turn however long the server has been running.
     /// Velocity is the true derivative,
     /// `delta * (2 pi / duration_s) * cos(2 pi t / duration)`. A
     /// `duration_ms <= 0` is stationary at `base`.
@@ -106,8 +109,9 @@ impl Trajectory {
                 if self.duration_ms <= 0 {
                     self.base
                 } else {
-                    let phase =
-                        core::f32::consts::TAU * (elapsed_ms as f32) / (self.duration_ms as f32);
+                    let phase = core::f32::consts::TAU
+                        * (elapsed_ms.rem_euclid(self.duration_ms) as f32)
+                        / (self.duration_ms as f32);
                     ma(self.base, crate::math::sin(phase), self.delta)
                 }
             }
@@ -149,8 +153,9 @@ impl Trajectory {
                 if self.duration_ms <= 0 {
                     [0.0; 3]
                 } else {
-                    let phase =
-                        core::f32::consts::TAU * (elapsed_ms as f32) / (self.duration_ms as f32);
+                    let phase = core::f32::consts::TAU
+                        * (elapsed_ms.rem_euclid(self.duration_ms) as f32)
+                        / (self.duration_ms as f32);
                     let omega = core::f32::consts::TAU / ((self.duration_ms as f32) * 0.001);
                     scale(self.delta, omega * crate::math::cos(phase))
                 }
@@ -279,6 +284,21 @@ mod tests {
         close(t.position_at(3000), [-8.0, 10.0, 0.0], 1e-5);
         close(t.position_at(-1000), [-8.0, 10.0, 0.0], 1e-5);
         close(t.position_at(5000), t.position_at(1000), 1e-5);
+        // Three hours in, a 1 s period still evaluates exactly as
+        // the same point in the first period: elapsed time is
+        // reduced modulo the period in integer milliseconds, so no
+        // large phase is ever formed.
+        let hourly = tr(TrajectoryKind::Sine, 0, 1000, [0.0; 3], [8.0, 0.0, 0.0]);
+        let three_hours = 3 * 60 * 60 * 1000;
+        assert_eq!(
+            hourly.position_at(three_hours + 250),
+            hourly.position_at(250)
+        );
+        close(hourly.position_at(three_hours + 250), [8.0, 0.0, 0.0], 1e-5);
+        assert_eq!(
+            hourly.velocity_at(three_hours + 250),
+            hourly.velocity_at(250)
+        );
         let still = tr(TrajectoryKind::Sine, 0, 0, [1.0, 2.0, 3.0], [8.0, 0.0, 0.0]);
         assert_eq!(still.position_at(1000), [1.0, 2.0, 3.0]);
         assert_eq!(still.velocity_at(1000), [0.0; 3]);

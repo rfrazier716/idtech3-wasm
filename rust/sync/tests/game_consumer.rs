@@ -969,6 +969,50 @@ fn exhausted_history_predicts_authoritative_unreplayed() {
 }
 
 #[test]
+fn authoritative_time_between_held_cmds_still_replays() {
+    // More commands than the buffer's 64-command window, so the
+    // oldest held command in the window is not number 1. The
+    // authoritative time falls between commands 90 and 91; that is
+    // not history exhaustion, and every held command after it
+    // replays. (Regression: this used to report exhausted and snap.)
+    let mut host = FakeHost::default();
+    for i in 1..=100 {
+        host.push_cmd(1000 + 8 * i, 127);
+    }
+    let mut stepper = Stepper {
+        steps: 0,
+        fail_at: None,
+    };
+    let mut buffer = PredictionBuffer::new();
+    let report = predict(
+        &mut buffer,
+        &mut host,
+        &mut stepper,
+        &player(1724, 724.0),
+        1724,
+    )
+    .unwrap();
+    assert!(!report.history_exhausted);
+    assert_eq!(report.replayed, 10);
+    assert_eq!(buffer.predicted().unwrap().cmd_time_ms, 1800);
+    assert_eq!(buffer.predicted().unwrap().origin, [800.0, 0.0, 0.0]);
+
+    // An authoritative time older than the oldest held command in
+    // the window is genuinely exhausted: commands between it and
+    // the window are missing, so nothing replays.
+    let mut stepper = Stepper {
+        steps: 0,
+        fail_at: None,
+    };
+    let mut buffer = PredictionBuffer::new();
+    let auth = player(1000, 0.0);
+    let report = predict(&mut buffer, &mut host, &mut stepper, &auth, 1000).unwrap();
+    assert!(report.history_exhausted);
+    assert_eq!(report.replayed, 0);
+    assert_eq!(buffer.predicted(), Some(&auth));
+}
+
+#[test]
 fn step_error_leaves_buffer_unchanged() {
     let mut host = FakeHost::default();
     for time in [1008, 1016, 1024] {

@@ -19,7 +19,9 @@
 use crate::Vec3;
 
 /// Sine of `x` radians. Fill target: absolute error at most `2e-7`
-/// for `|x| <= 2^16` (trajectory phases stay far inside that), NaN for
+/// for `|x| <= 2^16` (sine trajectories reduce elapsed time modulo
+/// the period in integer milliseconds, so their phases stay within
+/// one turn), NaN for
 /// NaN and infinities, `sin(-0.0)` is `-0.0`. Reduction is by
 /// `pi / 2` in an `f64` intermediate (exact remainder first for large
 /// phases, so large server times reduce without drift); the
