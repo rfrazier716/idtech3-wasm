@@ -649,6 +649,7 @@ function mapStorageException(err, neededBytes = 0) {
     });
   }
   if (err?.name === "AbortError") return storageError("Cancelled");
+  if (err?.name === "OpfsUnavailable") return storageError("Unavailable", { message: err.message });
   // A body that ended before content-length said it would.
   if (err?.name === "IncompleteDownload") return storageError("Network");
   return storageError("Failed", { message: String(err?.message ?? err) });
@@ -675,6 +676,9 @@ function createStorageExecutor(backend, options = {}) {
   // finds it from the request alone.
   // Bytes a pack download needs, by key, for quota refusals.
   const packNeed = new Map();
+  // Every pack key this session has asked for. Eviction never
+  // touches these: they are the working set, not stale.
+  const requestedKeys = new Set();
   const packsByHandle = new Map();
   const handleByKey = new Map();
   let nextPackHandle = 1;
@@ -786,6 +790,31 @@ function createStorageExecutor(backend, options = {}) {
     return { bytes };
   }
 
+  /// Free room for `keepKey` by deleting cached packs nothing in
+  /// this session asked for. Tier 1: other versions of the same
+  /// file (packs/<old-checksum>/<base>). Tier 2: any other pack
+  /// not requested or open here. A pack another tab holds open
+  /// refuses removal and is skipped. Returns what was deleted,
+  /// with sizes, so the console says exactly what went.
+  async function evictStale(keepKey, tier) {
+    const base = keepKey.split("/").at(-1);
+    const evicted = [];
+    let names;
+    try { names = await backend.list("packs/"); } catch { return evicted; }
+    for (const name of names.sort(bytewiseCompare)) {
+      if (name === keepKey || requestedKeys.has(name) || handleByKey.has(name)) continue;
+      if (tier === 1 && name.split("/").at(-1) !== base) continue;
+      try {
+        const bytes = (await backend.size?.(name)) ?? 0;
+        await backend.remove(name);
+        evicted.push({ key: name, bytes });
+      } catch {
+        // held by another tab, or already gone
+      }
+    }
+    return evicted;
+  }
+
   /// Fetch of a pack: an open handle, the stored file, or a
   /// download streamed into storage, answered as Pack. The
   /// archive is never held here: one network chunk at a time
@@ -805,24 +834,47 @@ function createStorageExecutor(backend, options = {}) {
       onProgress?.({ id: request.id, receivedBytes: file.size, totalBytes: file.size });
       return packValue(key, adoptPack(key, file));
     }
-    const opened = await openResponse(request, controller);
-    if (opened.result) return opened;
-    let received = 0;
-    packNeed.set(key, opened.totalBytes ?? 0);
-    const counted = (async function* () {
-      for await (const chunk of bodyChunks(opened.response)) {
-        received += chunk.length;
-        yield chunk;
-        onProgress?.({ id: request.id, receivedBytes: received, totalBytes: opened.totalBytes });
+    // Not stored: download into storage. When storage is full,
+    // stale packs are evicted tier by tier and the download is
+    // started again; a pack that still does not fit fails with
+    // the numbers, never into memory.
+    let tier = 0;
+    for (;;) {
+      const opened = await openResponse(request, controller);
+      if (opened.result) return opened;
+      let received = 0;
+      packNeed.set(key, opened.totalBytes ?? 0);
+      const counted = (async function* () {
+        for await (const chunk of bodyChunks(opened.response)) {
+          received += chunk.length;
+          yield chunk;
+          onProgress?.({ id: request.id, receivedBytes: received, totalBytes: opened.totalBytes });
+        }
+        if (opened.totalBytes !== null && received !== opened.totalBytes) {
+          const err = new Error(`${key}: body ended at ${received} of ${opened.totalBytes} bytes`);
+          err.name = "IncompleteDownload";
+          throw err;
+        }
+      })();
+      try {
+        file = await backend.installPack(key, counted, opened.totalBytes);
+        return packValue(key, adoptPack(key, file));
+      } catch (err) {
+        if (err?.name !== "QuotaExceededError" || controller.signal.aborted) throw err;
+        let evicted = [];
+        while (evicted.length === 0 && tier < 2) evicted = await evictStale(key, ++tier);
+        const quota = await backend.quota().catch(() => null);
+        const available = quota?.quotaBytes == null ? "unknown" : Math.max(0, quota.quotaBytes - quota.usageBytes);
+        if (evicted.length === 0) throw err;
+        const freed = evicted.reduce((sum, e) => sum + e.bytes, 0);
+        console.warn(
+          `pack storage is full for ${key} (needs ${opened.totalBytes ?? "unknown"} bytes, ` +
+          `${available} available after eviction): evicted ${evicted.length} stale pack(s), ` +
+          `${freed} bytes: ${evicted.map((e) => e.key).join(", ")}; retrying the download`,
+        );
+        received = 0;
       }
-      if (opened.totalBytes !== null && received !== opened.totalBytes) {
-        const err = new Error(`${key}: body ended at ${received} of ${opened.totalBytes} bytes`);
-        err.name = "IncompleteDownload";
-        throw err;
-      }
-    })();
-    file = await backend.installPack(key, counted, opened.totalBytes);
-    return packValue(key, adoptPack(key, file));
+    }
   }
 
   async function perform(request, onProgress) {
@@ -844,6 +896,7 @@ function createStorageExecutor(backend, options = {}) {
       : `${request.class === "PackCache" ? "packs" : "user"}/${segments.join("/")}`;
     const controller = new AbortController();
     inFlight.set(request.id, controller);
+    if (request.class === "PackCache" && request.kind === "Fetch") requestedKeys.add(key);
     try {
       let value;
       switch (request.kind) {
@@ -970,6 +1023,7 @@ export function createMemoryStorageHost(options = {}) {
   }
   const backend = {
     async read(key) { return blobs.get(key)?.slice() ?? null; },
+    async size(key) { return blobs.get(key)?.length ?? null; },
     async writeAtomic(key, bytes) {
       checkQuota(key, bytes.length);
       blobs.set(key, bytes.slice());
@@ -1061,8 +1115,11 @@ export function createOpfsStorageHost(options = {}) {
 
   async function root() {
     if (!nav?.storage?.getDirectory) {
-      const err = new Error("OPFS unavailable");
-      err.name = "SecurityError";
+      const err = new Error(
+        "OPFS is unavailable (navigator.storage.getDirectory is missing, or this is not a secure context); " +
+        "packs cannot rest in storage and are not held in memory instead",
+      );
+      err.name = "OpfsUnavailable";
       throw err;
     }
     rootPromise ??= nav.storage.getDirectory();
@@ -1162,6 +1219,14 @@ export function createOpfsStorageHost(options = {}) {
       try {
         const file = await (await fileHandle(key)).getFile();
         return new Uint8Array(await file.arrayBuffer());
+      } catch (err) {
+        if (err?.name === "NotFoundError") return null;
+        throw err;
+      }
+    },
+    async size(key) {
+      try {
+        return (await (await fileHandle(key)).getFile()).size;
       } catch (err) {
         if (err?.name === "NotFoundError") return null;
         throw err;
@@ -1767,7 +1832,7 @@ export function attachBrowserHost(canvas, options = {}) {
       (options.storage || typeof nav?.storage?.getDirectory === "function")) {
     storageHost.persistence?.()
       .then((fact) => enqueue(fact))
-      .catch(() => {});
+      .catch((err) => console.error(`storage persistence unavailable: ${err?.message ?? err}`));
   }
 
   function enqueue(event) {
