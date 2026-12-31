@@ -748,8 +748,18 @@ def manual_stepping(args, cmds, dist) -> int:
             return 1
         print(f"run{run}: {len(trace)} probes, final {json.dumps(trace[-1])}")
         runs.append(trace)
-    ok = len(runs[0]) == len(MANUAL_SESSION) + 2 and runs[0] == runs[1]
-    diffs = [i for i, (a, b) in enumerate(zip(*runs)) if a != b]
+    # heap_bytes is the wasm allocator high-water mark; pack
+    # fetch timing interleaves with stepping, so growth timing
+    # legitimately differs between runs (#168). Game state,
+    # io counters, and every other probe field must match
+    # exactly; heap is bounded by the resource checks instead.
+    def normalized(trace):
+        return [{k: v for k, v in probe.items()
+                 if k != "heap_bytes"} for probe in trace]
+    ok = (len(runs[0]) == len(MANUAL_SESSION) + 2
+          and normalized(runs[0]) == normalized(runs[1]))
+    diffs = [i for i, (a, b) in enumerate(
+        zip(normalized(runs[0]), normalized(runs[1]))) if a != b]
     print(f"probe diff: {len(diffs)} steps differ"
           + (f" (first {diffs[0]}: {runs[0][diffs[0]]} vs "
              f"{runs[1][diffs[0]]})" if diffs else ""))

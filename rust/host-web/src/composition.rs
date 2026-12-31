@@ -7033,8 +7033,8 @@ mod tests {
                     r,
                     HostRequest::Storage(StorageRequest {
                         kind: StorageKind::Fetch,
+                        expected_checksum: None,
                         ..
-                                            expected_checksum: None,
                     })
                 )),
                 "no-game build fetches no packs: {requests:?}"
