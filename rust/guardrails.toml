@@ -357,5 +357,5 @@ nondeterministic = [
 # because of wasm or JS size. The trend stays visible in product
 # and harness guardrail output and progress docs.
 [size]
-product = ["host_web.wasm", "host.js"]
+product = ["host_web.wasm", "host.js", "jank.js"]
 harness = ["ioquake3.wasm", "ioquake3.js"]
