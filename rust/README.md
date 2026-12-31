@@ -39,7 +39,7 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | Crate | Contents |
 |---|---|
 | `abi` | QVM ABI types and constants shared with guest modules. No behavior, no dependencies |
-| `deterministic-math` | Foundation (foundation tier): correctly rounded `sqrt`, deterministic `sin`/`cos`/`sin_cos` and `exp2_nonpositive` with documented bounds, `lerp`/`lerp_vec3`, and `[f32; 3]` vector arithmetic; the same bits on every target. No dependencies, no state |
+| `deterministic-math` | Foundation (foundation tier): correctly rounded `sqrt`, deterministic `sin`/`cos`/`sin_cos` and `exp2_nonpositive` with documented bounds, `lerp`/`lerp_vec3`, `[f32; 3]` vector arithmetic, and the shared rotation math (stock angle wrap and quantization, angles-to-axis, `[x, y, z, w]` quaternions, axis rows, row-major 3x4 affine transforms, integer-time phase reduction); the same bits on every target. No dependencies, no state |
 | `contracts` | Game contracts: `ServerGame` and `ClientGame`, their contexts and capability traits, ids, `GameFault`; typed word access to the stock wire layout from `abi` |
 | `qvm` | Guest execution: verifies bytecode at load, interprets it, suspends at every trap |
 | `netcode` | The stock wire format: messages, state deltas, connect packet compression |
@@ -63,6 +63,7 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | `movement` | SDK (sdk tier): swept character kinematics over game-owned state and a caller trace closure: velocity clipping, slide and step movement along any up direction, ground contact, friction, acceleration, fluid sampling, command slicing. Contracts and deterministic-math; no game policy |
 | `sync` | SDK (sdk tier): replication mechanism over game-owned state: trajectory position and velocity with caller gravity, predictable event rings, a two-snapshot interpolation timeline over `Snapshots` with PVS enter/leave and discontinuity events, and prediction replay of unacknowledged usercmds through a game step closure with a saved-state cache and error decay. Entity identity comes from game closures, never wire-word offsets. Contracts and deterministic-math |
 | `antilag` | SDK (sdk tier): server-side backward reconciliation over game-owned state: per-slot history rings of game samples with epoch-checked reset, sandwich search and interpolation through the game's `Interpolate`, range and ray-corridor culling and a contact exclusion list, and a scoped rewind that backs up present state once per slot and restores every touched slot through game closures however the query ends. Target time, candidates and hits are game policy. Contracts and deterministic-math |
+| `anim` | SDK (sdk tier): animation evaluation over game-owned state in two layers that share no state. Layer 1: the stock frame-indexed clip runner and swing-angle chase damping, writing `frame`, `old_frame` and `back_lerp` into `SceneEntity`. Layer 2: rig and clip-set loading from anim's own versioned little-endian blob (written by its `bake` module), N-layer masked pose evaluation with crossfades and additive overlays in integer game time, socket frames, skinning palettes and relative-space oriented hit boxes. Output types are anim's own with no contract status until #116. No humanoid fields, clip-selection policy, wire packing, IK, ragdoll or tracing. Contracts and deterministic-math |
 | `pushcube-app` | Push-cube composition (app tier): registers the native constructors, names `fs_game` and packs; `host-web` composes it only behind its optional `push-cube` feature (`tools/build.sh --push-cube`, which also turns `legacy-qvm` off) |
 
 A crate is created
@@ -81,7 +82,7 @@ have.
 | foundation | Stateless deterministic arithmetic every tier but contracts may share; not an engine capability, no contract status | nothing | `deterministic-math` |
 | core | Engine mechanism, typed hosts, capability implementations, composition | contracts, foundation, core | `engine`, `formats`, `vfs`, `collision`, `netcode`, `audio`, `render`, `script`, `bots`, `cbot`, `server`, `client` |
 | legacy | The QVM: interpreter, trap routing, QVM guest crates | contracts, foundation, core, legacy | `qvm`, `runtime`, the `guest/` crates, the generated guest trap bindings |
-| sdk | Reusable mechanism over game-owned state, deletable, no game policy (below, "Engine and SDK") | contracts, foundation, sdk | `movement`, `sync`, `antilag` |
+| sdk | Reusable mechanism over game-owned state, deletable, no game policy (below, "Engine and SDK") | contracts, foundation, sdk | `movement`, `sync`, `antilag`, `anim` |
 | game | Native games | contracts, foundation, sdk, crates of its own game | `pushcube-server`, `pushcube-client`, `pushcube-shared` |
 | app | Composition and embedding: the hosts, and the never-shipped runners and check shims | everything | `host-web`, `host-native`, `pushcube-app`, `harness/` runners and shims, `guest-runner` |
 
@@ -197,7 +198,7 @@ parameterized friction and acceleration, or animation clip sampling
 and blending. It owns nothing, runs only when the game calls it,
 and a game may delete or replace it without the engine noticing.
 SDK code has no contract status and can change or fork per game.
-The `sdk` tier holds `movement`, `sync` and `antilag`. SDK crates are deterministic like
+The `sdk` tier holds `movement`, `sync`, `antilag` and `anim`. SDK crates are deterministic like
 `contracts` and `game` (no_std plus alloc, no unsafe, no statics,
 nothing nondeterministic in their graph), take plain descriptive
 names with no `idt3-` prefix, and are not linked into the product
@@ -277,6 +278,7 @@ pushcube-shared -> contracts (game tier, side shared)
 movement -> contracts, deterministic-math (sdk tier)
 sync -> contracts, deterministic-math (sdk tier)
 antilag -> contracts, deterministic-math (sdk tier)
+anim -> contracts, deterministic-math (sdk tier)
 pushcube-app -> engine, pushcube-server, pushcube-client (composition only)
 host-web -> pushcube-app (optional, feature push-cube only; default product does not link the game)
 runtime -> qvm (optional, feature legacy-qvm only, default on; hosts forward it)

@@ -194,6 +194,18 @@ path = "rust/antilag"
 tier = "sdk"
 deps = ["contracts", "deterministic-math"]
 
+# SDK anim (#208): frame-indexed clip timelines and swing damping over
+# SceneEntity frames (layer 1), and skeletal rig/clip-set loading from
+# anim's own versioned blob, N-layer masked pose evaluation, sockets,
+# palettes and relative-space hit boxes (layer 2; anim's own types, no
+# contract status until #116). Contracts for Vec3 and SceneEntity,
+# deterministic-math for the shared rotation math; no edge to another
+# sdk crate.
+[crate.anim]
+path = "rust/anim"
+tier = "sdk"
+deps = ["contracts", "deterministic-math"]
+
 # Native proof game (S4, #203): push-cube server and client in
 # the game tier, separate crates so the server side cannot name
 # the client side (game-sides rule). Each depends on contracts
