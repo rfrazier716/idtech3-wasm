@@ -18,18 +18,56 @@
 /// by `2^n` built from exponent bits, each step a single IEEE 754
 /// operation in a fixed order.
 pub fn exp2_nonpositive(x: f32) -> f32 {
-    let _ = x;
-    todo!("fill: move sync::math::exp2_nonpositive (rust/sync/src/math.rs) here verbatim")
+    if x.is_nan() {
+        return f32::NAN;
+    }
+    if x >= 0.0 {
+        return 1.0;
+    }
+    if x < -126.0 {
+        return 0.0;
+    }
+    // Split into integer and fraction in f64 (see sin_cos for why the
+    // wider intermediate still pins the bits), evaluate 2^frac as the
+    // Taylor series of exp(frac * ln 2), and scale by an exact power
+    // of two built from exponent bits, so integer inputs are exact.
+    let mut n = x as i32;
+    if (n as f32) > x {
+        n -= 1;
+    }
+    let frac = (x as f64) - (n as f64);
+    let t = frac * core::f64::consts::LN_2;
+    let poly = 1.0
+        + t * (1.0
+            + t * (0.5
+                + t * (1.0 / 6.0
+                    + t * (1.0 / 24.0
+                        + t * (1.0 / 120.0
+                            + t * (1.0 / 720.0
+                                + t * (1.0 / 5040.0
+                                    + t * (1.0 / 40320.0
+                                        + t * (1.0 / 362880.0 + t * (1.0 / 3628800.0))))))))));
+    let scale = f32::from_bits(((n + 127) as u32) << 23);
+    (poly * (scale as f64)) as f32
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    #[ignore = "fill: move sync math.rs exp2_edge_cases verbatim"]
     fn exp2_edge_cases() {
-        // 1 at ±0; 0.5 at -1; 2^-10 at -10; every integer n in
-        // -126..=0 exactly 2^n by bits; 0 at -126.5, -1000 and -inf;
-        // 1 at 3 and +inf; NaN at NaN.
-        todo!()
+        assert_eq!(super::exp2_nonpositive(0.0), 1.0);
+        assert_eq!(super::exp2_nonpositive(-0.0), 1.0);
+        assert_eq!(super::exp2_nonpositive(-1.0), 0.5);
+        assert_eq!(super::exp2_nonpositive(-10.0), 1.0 / 1024.0);
+        for n in -126..=0 {
+            let expected = f32::from_bits(((n + 127) as u32) << 23);
+            assert_eq!(super::exp2_nonpositive(n as f32), expected, "n={n}");
+        }
+        assert_eq!(super::exp2_nonpositive(-126.5), 0.0);
+        assert_eq!(super::exp2_nonpositive(-1000.0), 0.0);
+        assert_eq!(super::exp2_nonpositive(f32::NEG_INFINITY), 0.0);
+        assert_eq!(super::exp2_nonpositive(3.0), 1.0);
+        assert_eq!(super::exp2_nonpositive(f32::INFINITY), 1.0);
+        assert!(super::exp2_nonpositive(f32::NAN).is_nan());
     }
 }

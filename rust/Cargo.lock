@@ -12,6 +12,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 name = "antilag"
 version = "0.0.0"
 dependencies = [
+ "deterministic-math",
  "idt3-contracts",
 ]
 
@@ -223,6 +224,7 @@ dependencies = [
 name = "movement"
 version = "0.0.0"
 dependencies = [
+ "deterministic-math",
  "idt3-contracts",
 ]
 
@@ -239,5 +241,6 @@ dependencies = [
 name = "sync"
 version = "0.0.0"
 dependencies = [
+ "deterministic-math",
  "idt3-contracts",
 ]

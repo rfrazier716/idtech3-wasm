@@ -15,30 +15,42 @@ use crate::Vec3;
 /// not offered. `frac` outside `[0, 1]` extrapolates along the same
 /// formula.
 pub fn lerp(a: f32, b: f32, frac: f32) -> f32 {
-    let _ = (a, b, frac);
-    todo!("fill: move antilag::lerp (rust/antilag/src/history.rs) here verbatim")
+    a + frac * (b - a)
 }
 
 /// [`lerp`] per component, written out per component in the same
 /// expression (no closure, no `map`), so each lane is bit identical to
 /// [`lerp`] on that lane.
 pub fn lerp_vec3(a: Vec3, b: Vec3, frac: f32) -> Vec3 {
-    let _ = (a, b, frac);
-    todo!(
-        "fill: move antilag::lerp_vec3 (rust/antilag/src/history.rs) here verbatim; \
-         sync::math::lerp is the same expression and becomes `pub use lerp_vec3 as lerp`"
-    )
+    [
+        a[0] + frac * (b[0] - a[0]),
+        a[1] + frac * (b[1] - a[1]),
+        a[2] + frac * (b[2] - a[2]),
+    ]
 }
 
 #[cfg(test)]
 mod tests {
+    use super::{lerp, lerp_vec3};
+
     #[test]
-    #[ignore = "fill: move antilag history.rs lerp_matches_client_arithmetic_bit_for_bit"]
     fn lerp_matches_client_arithmetic_bit_for_bit() {
-        // lerp(a, b, frac).to_bits() == (a + frac * (b - a)).to_bits()
-        // on values where (1 - frac) * a + frac * b rounds differently
-        // ((0.1, 0.3, 0.7), (1e8, 1, 0.5), ...); exact a at frac == 0;
-        // lerp_vec3 lane i equals lerp on lane i by bits.
-        todo!()
+        // a + frac * (b - a) in that order, compared with to_bits on
+        // values where (1 - frac) * a + frac * b rounds differently.
+        let cases = [
+            (0.1f32, 0.3f32, 0.7f32),
+            (1.0e8, 1.0, 0.5),
+            (-1234.5, 987.25, 0.1),
+            (0.0, 1.0, 0.25),
+            (5.0, 5.0, 0.9),
+        ];
+        for (a, b, frac) in cases {
+            assert_eq!(lerp(a, b, frac).to_bits(), (a + frac * (b - a)).to_bits());
+        }
+        assert_eq!(lerp(2.0, 6.0, 0.0).to_bits(), 2.0f32.to_bits());
+        let v = lerp_vec3([0.1, 1.0e8, -3.0], [0.3, 1.0, 7.0], 0.7);
+        assert_eq!(v[0].to_bits(), lerp(0.1, 0.3, 0.7).to_bits());
+        assert_eq!(v[1].to_bits(), lerp(1.0e8, 1.0, 0.5 + 0.2).to_bits());
+        assert_eq!(v[2], 4.0);
     }
 }

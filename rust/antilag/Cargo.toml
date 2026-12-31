@@ -11,3 +11,4 @@ name = "antilag"
 
 [dependencies]
 contracts = { package = "idt3-contracts", path = "../contracts" }
+deterministic-math = { path = "../deterministic-math" }

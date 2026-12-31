@@ -45,7 +45,6 @@ use alloc::collections::{VecDeque, vec_deque};
 use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 
-use crate::Vec3;
 use crate::rewind::Saved;
 
 /// How a game's history record blends between two samples.
@@ -63,19 +62,9 @@ pub trait Interpolate: Clone {
     fn interpolate(&self, later: &Self, frac: f32) -> Self;
 }
 
-/// `a + frac * (b - a)`, the client's interpolation arithmetic.
-pub fn lerp(a: f32, b: f32, frac: f32) -> f32 {
-    a + frac * (b - a)
-}
-
-/// [`lerp`] per component.
-pub fn lerp_vec3(a: Vec3, b: Vec3, frac: f32) -> Vec3 {
-    [
-        a[0] + frac * (b[0] - a[0]),
-        a[1] + frac * (b[1] - a[1]),
-        a[2] + frac * (b[2] - a[2]),
-    ]
-}
+/// `a + frac * (b - a)`, the client's interpolation arithmetic,
+/// from the foundation crate so server and client agree bit for bit.
+pub use deterministic_math::{lerp, lerp_vec3};
 
 /// One recorded sample.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -345,27 +334,6 @@ mod tests {
 
     fn times(table: &HistoryTable<P>, slot: usize) -> alloc::vec::Vec<i32> {
         table.samples(slot).unwrap().map(|s| s.time_ms).collect()
-    }
-
-    #[test]
-    fn lerp_matches_client_arithmetic_bit_for_bit() {
-        // a + frac * (b - a) in that order, compared with to_bits on
-        // values where (1 - frac) * a + frac * b rounds differently.
-        let cases = [
-            (0.1f32, 0.3f32, 0.7f32),
-            (1.0e8, 1.0, 0.5),
-            (-1234.5, 987.25, 0.1),
-            (0.0, 1.0, 0.25),
-            (5.0, 5.0, 0.9),
-        ];
-        for (a, b, frac) in cases {
-            assert_eq!(lerp(a, b, frac).to_bits(), (a + frac * (b - a)).to_bits());
-        }
-        assert_eq!(lerp(2.0, 6.0, 0.0).to_bits(), 2.0f32.to_bits());
-        let v = lerp_vec3([0.1, 1.0e8, -3.0], [0.3, 1.0, 7.0], 0.7);
-        assert_eq!(v[0].to_bits(), lerp(0.1, 0.3, 0.7).to_bits());
-        assert_eq!(v[1].to_bits(), lerp(1.0e8, 1.0, 0.5 + 0.2).to_bits());
-        assert_eq!(v[2], 4.0);
     }
 
     #[test]

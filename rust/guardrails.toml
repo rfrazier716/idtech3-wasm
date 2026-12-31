@@ -165,31 +165,34 @@ deps = ["abi", "contracts", "engine", "formats", "qvm", "vfs", "collision", "net
 std = true
 
 # SDK movement (#205): swept character kinematics over game-owned
-# state and a caller trace closure. Contracts only, for Vec3 and the
-# trace result; never linked into the product until a game names it.
+# state and a caller trace closure. Contracts for Vec3 and the trace
+# result, deterministic-math for the arithmetic; never linked into
+# the product until a game names it.
 [crate.movement]
 path = "rust/movement"
 tier = "sdk"
-deps = ["contracts"]
+deps = ["contracts", "deterministic-math"]
 
 # SDK sync (#206): trajectories, predictable event rings, snapshot
 # interpolation timeline and prediction replay over game-owned state.
-# Contracts only, for the Snapshots view, UserCmd, EntityNum and Vec3;
-# no movement edge (the game's step closure calls movement itself).
+# Contracts for the Snapshots view, UserCmd, EntityNum and Vec3,
+# deterministic-math for trig, exp2 and lerp; no movement edge (the
+# game's step closure calls movement itself).
 [crate.sync]
 path = "rust/sync"
 tier = "sdk"
-deps = ["contracts"]
+deps = ["contracts", "deterministic-math"]
 
 # SDK antilag (#207): per-slot entity history, sandwich interpolation,
 # range and corridor culling, and scoped rewind with guaranteed
-# restore over game-owned state. Contracts only, for Vec3; no movement
-# or sync edge (no trig or square roots needed, and the game's own
-# closures apply and restore entities).
+# restore over game-owned state. Contracts for Vec3,
+# deterministic-math for lerp; no movement or sync edge (no trig or
+# square roots needed, and the game's own closures apply and restore
+# entities).
 [crate.antilag]
 path = "rust/antilag"
 tier = "sdk"
-deps = ["contracts"]
+deps = ["contracts", "deterministic-math"]
 
 # Native proof game (S4, #203): push-cube server and client in
 # the game tier, separate crates so the server side cannot name
