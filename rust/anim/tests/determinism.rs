@@ -97,7 +97,15 @@ fn swing_digest() -> u64 {
 
 #[test]
 fn timeline_digest_pinned() {
-    assert_eq!(timeline_digest(), 0x5e6d_2785_3f3c_0dfc, "recorded at fill");
+    // Re-recorded after the review fix: clip switches no longer move
+    // the showing frame into the old slot (stock restart), so the
+    // digest table's switches blend differently. Was
+    // 0x5e6d_2785_3f3c_0dfc at fill.
+    assert_eq!(
+        timeline_digest(),
+        0x9e11_a39c_ce63_5b56,
+        "recorded at review fix"
+    );
 }
 
 #[test]

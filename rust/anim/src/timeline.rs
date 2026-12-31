@@ -30,7 +30,11 @@
 //!   and an old frame time ahead of now is pulled back to now;
 //! - `back_lerp` is `1 - (now - old) / (frame - old)`, `0` when the two
 //!   times are equal;
-//! - a clip with `frame_lerp_ms == 0` never advances.
+//! - a clip with `frame_lerp_ms == 0` never advances (an addition:
+//!   stock divides by it; stock config conversion never produces it);
+//! - the first step on a [`LerpFrame::default`] starts from the
+//!   current time (an addition so `Default` is usable; stock state
+//!   always carries a frame time).
 //!
 //! Integer time throughout (milliseconds, `i32`, as stock); the only
 //! floats are `speed_scale` and `back_lerp`, with the stock arithmetic
@@ -108,9 +112,11 @@ pub struct LerpFrame {
 }
 
 impl LerpFrame {
-    /// Snaps to `clip`'s first displayed frame at `time_ms` with no
-    /// blend: both frames that frame, both times `time_ms`, `back_lerp`
-    /// 0 (the stock clear, used on spawn and teleport). `Err` leaves
+    /// The stock clear, used on spawn and teleport: both frames
+    /// `first_frame` (even for a reversed clip, as stock), both times
+    /// `time_ms`, `back_lerp` 0, and the clip starting
+    /// `initial_lerp_ms` after `time_ms`, so the first frame blends in
+    /// over that period exactly as a clip switch does. `Err` leaves
     /// `self` unchanged.
     pub fn reset(
         &mut self,
@@ -122,20 +128,13 @@ impl LerpFrame {
         let desc = clips
             .get(clip.0 as usize)
             .ok_or(AnimError::UnknownClip(clip))?;
-        let first = if desc.reversed {
-            desc.first_frame
-                .wrapping_add(desc.num_frames.max(1))
-                .wrapping_sub(1)
-        } else {
-            desc.first_frame
-        };
         self.clip = Some(clip);
         self.toggle = toggle;
-        self.old_frame = first;
-        self.frame = first;
+        self.old_frame = desc.first_frame;
+        self.frame = desc.first_frame;
         self.old_frame_time_ms = time_ms;
         self.frame_time_ms = time_ms;
-        self.anim_start_ms = time_ms;
+        self.anim_start_ms = time_ms.wrapping_add(desc.initial_lerp_ms);
         self.back_lerp = 0.0;
         Ok(())
     }
@@ -168,13 +167,15 @@ pub fn step_lerp_frame(
         .get(clip.0 as usize)
         .ok_or(AnimError::UnknownClip(clip))?;
     if lf.clip != Some(clip) || lf.toggle != toggle {
-        lf.clip = Some(clip);
-        lf.toggle = toggle;
-        if lf.frame_time_ms == 0 {
+        // Stock CG_SetLerpFrameAnimation sets only the clip, the
+        // toggle and the start time; the showing frame keeps blending
+        // from where it was. The frame_time seed is the Default
+        // addition documented in the module docs.
+        if lf.clip.is_none() {
             lf.frame_time_ms = time_ms;
         }
-        lf.old_frame = lf.frame;
-        lf.old_frame_time_ms = lf.frame_time_ms;
+        lf.clip = Some(clip);
+        lf.toggle = toggle;
         lf.anim_start_ms = lf.frame_time_ms.wrapping_add(desc.initial_lerp_ms);
         if desc.frame_lerp_ms == 0 {
             // A zero frame lerp never advances (stock divides by it);
@@ -211,19 +212,22 @@ pub fn step_lerp_frame(
             f = f.wrapping_sub(total);
             if desc.loop_frames > 0 {
                 f %= desc.loop_frames;
-                f = f.wrapping_add(num - desc.loop_frames);
+                f = f.wrapping_add(num.wrapping_sub(desc.loop_frames));
             } else {
-                f = num - 1;
+                // Stock holds at the doubled count for flip-flop,
+                // which maps back to first_frame.
+                f = total.wrapping_sub(1);
                 lf.frame_time_ms = time_ms;
             }
         }
         if desc.reversed {
-            lf.frame = desc.first_frame.wrapping_add(num - 1 - f);
-        } else if desc.flipflop {
-            if f >= total / 2 {
-                f = total - 1 - f;
-            }
-            lf.frame = desc.first_frame.wrapping_add(f);
+            lf.frame = desc
+                .first_frame
+                .wrapping_add(num.wrapping_sub(1).wrapping_sub(f));
+        } else if desc.flipflop && f >= num {
+            lf.frame = desc
+                .first_frame
+                .wrapping_add(num.wrapping_sub(1).wrapping_sub(f % num));
         } else {
             lf.frame = desc.first_frame.wrapping_add(f);
         }

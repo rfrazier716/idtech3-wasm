@@ -238,9 +238,14 @@ impl ClipSet {
     /// playback order, using the same integer frame positions as pose
     /// evaluation (so a footstep marker fires on the frame the pose
     /// shows). A looping clip reports a marker once per wrap passed;
-    /// reverse playback reports in reverse. What a marker means
-    /// (footstep, shell eject, sound cue) is the game's. `to_ms` before
-    /// `from_ms` reports nothing.
+    /// reverse playback reports in reverse. A marker on the frame
+    /// playback starts from (frame 0 forward, the last frame in
+    /// reverse) fires when `start_ms` itself falls in the interval.
+    /// What a marker means (footstep, shell eject, sound cue) is the
+    /// game's. `to_ms` before `from_ms` reports nothing. Cost is
+    /// proportional to the wraps the interval spans times the marker
+    /// count, so callers keep the interval frame-sized, as pose
+    /// evaluation does.
     pub fn markers_crossed(
         &self,
         cursor: ClipCursor,
@@ -254,6 +259,30 @@ impl ClipSet {
             .ok_or(AnimError::UnknownClip(cursor.clip))?;
         if to_ms <= from_ms || clip.markers.is_empty() || cursor.speed_permille == 0 {
             return Ok(());
+        }
+        // The start frame's markers: position_ticks clamps elapsed
+        // time at zero, so the start position is never crossed from
+        // below and the interval test below cannot see them. They are
+        // the earliest in the interval, so they report first.
+        if cursor.start_ms > from_ms && cursor.start_ms <= to_ms {
+            let start_frame = if cursor.speed_permille > 0 {
+                0
+            } else {
+                clip.info.frame_count - 1
+            };
+            if cursor.speed_permille > 0 {
+                for &(id, frame) in &clip.markers {
+                    if frame == start_frame {
+                        on_marker(id);
+                    }
+                }
+            } else {
+                for &(id, frame) in clip.markers.iter().rev() {
+                    if frame == start_frame {
+                        on_marker(id);
+                    }
+                }
+            }
         }
         let from = position_ticks(clip, cursor, from_ms);
         let to = position_ticks(clip, cursor, to_ms);

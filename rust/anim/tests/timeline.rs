@@ -1,7 +1,8 @@
 //! Layer 1 frame runner: each kept stock behavior from the
-//! `anim::timeline` docs, plus a reference model of the stock runner
-//! written in this test (from the behavior, not copied) swept against
-//! the crate.
+//! `anim::timeline` docs, plus a line-for-line transcription of the
+//! stock C runner (`CG_RunLerpFrame`, `CG_SetLerpFrameAnimation`,
+//! `CG_ClearLerpFrame` in `engine/code/cgame/cg_players.c`) swept
+//! against the crate. C is the spec; the oracle is the C.
 
 use anim::{AnimError, ClipDesc, ClipId, LerpFrame, step_lerp_frame};
 use contracts::SceneEntity;
@@ -216,8 +217,14 @@ fn reset_snaps_to_first_frame() {
     assert_eq!((lf.frame, lf.old_frame), (10, 10));
     assert_eq!((lf.frame_time_ms, lf.old_frame_time_ms), (1234, 1234));
     assert_eq!(lf.back_lerp, 0.0);
+    assert_eq!(lf.anim_start_ms, 1234 + 50, "start plus initial lerp");
     lf.reset(&clips, ClipId(1), false, 2000).unwrap();
-    assert_eq!((lf.frame, lf.old_frame), (14, 14), "reversed: last first");
+    assert_eq!(
+        (lf.frame, lf.old_frame),
+        (10, 10),
+        "stock clear shows first_frame even reversed"
+    );
+    assert_eq!(lf.anim_start_ms, 2000 + 50);
 }
 
 #[test]
@@ -247,83 +254,133 @@ fn apply_to_writes_only_frame_fields() {
     assert_eq!(entity, want, "no other field touched");
 }
 
-/// Reference model of the documented stock runner, written from the
-/// behavior list in the `anim::timeline` docs.
-fn reference_step(
-    lf: &mut LerpFrame,
+/// Line-for-line transcription of the stock C frame runner
+/// (`CG_SetLerpFrameAnimation`, `CG_RunLerpFrame`,
+/// `CG_ClearLerpFrame`, engine/code/cgame/cg_players.c), with
+/// `cg.time` and the animation table as parameters and
+/// `cg_animSpeed` nonzero. Field names are the C names. The toggle
+/// is the stock ANIM_TOGGLEBIT in `animation_number`.
+#[derive(Clone, Copy, Default)]
+struct StockLerpFrame {
+    animation_number: i32,
+    animation: Option<usize>,
+    frame: i32,
+    old_frame: i32,
+    frame_time: i32,
+    old_frame_time: i32,
+    animation_time: i32,
+    backlerp: f32,
+}
+
+const ANIM_TOGGLEBIT: i32 = 1 << 9;
+
+fn stock_set_lerp_frame_animation(clips: &[ClipDesc], lf: &mut StockLerpFrame, new_animation: i32) {
+    lf.animation_number = new_animation;
+    let new_animation = new_animation & !ANIM_TOGGLEBIT;
+    assert!(new_animation >= 0 && (new_animation as usize) < clips.len());
+    let anim = &clips[new_animation as usize];
+    lf.animation = Some(new_animation as usize);
+    lf.animation_time = lf.frame_time + anim.initial_lerp_ms;
+}
+
+fn stock_run_lerp_frame(
     clips: &[ClipDesc],
-    clip: ClipId,
-    toggle: bool,
-    time: i32,
-    speed: f32,
+    lf: &mut StockLerpFrame,
+    new_animation: i32,
+    speed_scale: f32,
+    cg_time: i32,
 ) {
-    let anim = clips[clip.0 as usize];
-    if lf.clip != Some(clip) || lf.toggle != toggle {
-        lf.clip = Some(clip);
-        lf.toggle = toggle;
-        if lf.frame_time_ms == 0 {
-            lf.frame_time_ms = time;
-        }
-        lf.old_frame = lf.frame;
-        lf.old_frame_time_ms = lf.frame_time_ms;
-        lf.anim_start_ms = lf.frame_time_ms + anim.initial_lerp_ms;
+    // see if the animation sequence is switching
+    if new_animation != lf.animation_number || lf.animation.is_none() {
+        stock_set_lerp_frame_animation(clips, lf, new_animation);
     }
-    if time >= lf.frame_time_ms {
+    // if we have passed the current frame, move it to oldFrame and
+    // calculate a new frame
+    if cg_time >= lf.frame_time {
         lf.old_frame = lf.frame;
-        lf.old_frame_time_ms = lf.frame_time_ms;
-        lf.frame_time_ms = if time < lf.anim_start_ms {
-            lf.anim_start_ms
+        lf.old_frame_time = lf.frame_time;
+        let anim = &clips[lf.animation.unwrap()];
+        assert!(anim.frame_lerp_ms != 0, "stock divides by frameLerp");
+        if cg_time < lf.animation_time {
+            lf.frame_time = lf.animation_time; // initial lerp
         } else {
-            lf.old_frame_time_ms + anim.frame_lerp_ms
-        };
-        let mut f = (lf.frame_time_ms - lf.anim_start_ms) / anim.frame_lerp_ms;
-        f = (f as f32 * speed) as i32;
-        let mut num = anim.num_frames;
-        if anim.flipflop {
-            num *= 2;
+            lf.frame_time = lf.old_frame_time + anim.frame_lerp_ms;
         }
-        if f >= num {
-            f -= num;
-            if anim.loop_frames > 0 {
+        let mut f = (lf.frame_time - lf.animation_time) / anim.frame_lerp_ms;
+        f = (f as f32 * speed_scale) as i32; // adjust for haste, etc
+        let mut num_frames = anim.num_frames;
+        if anim.flipflop {
+            num_frames *= 2;
+        }
+        if f >= num_frames {
+            f -= num_frames;
+            if anim.loop_frames != 0 {
                 f %= anim.loop_frames;
                 f += anim.num_frames - anim.loop_frames;
             } else {
-                f = anim.num_frames - 1;
-                lf.frame_time_ms = time;
+                f = num_frames - 1;
+                lf.frame_time = cg_time;
             }
         }
         if anim.reversed {
             lf.frame = anim.first_frame + anim.num_frames - 1 - f;
-        } else if anim.flipflop {
-            if f >= num / 2 {
-                f = num - 1 - f;
-            }
-            lf.frame = anim.first_frame + f;
+        } else if anim.flipflop && f >= anim.num_frames {
+            lf.frame = anim.first_frame + anim.num_frames - 1 - (f % anim.num_frames);
         } else {
             lf.frame = anim.first_frame + f;
         }
-        if lf.frame_time_ms < time {
-            lf.frame_time_ms = time;
+        if cg_time > lf.frame_time {
+            lf.frame_time = cg_time;
         }
     }
-    if lf.frame_time_ms > time + 200 {
-        lf.frame_time_ms = time;
+    if lf.frame_time > cg_time + 200 {
+        lf.frame_time = cg_time;
     }
-    if lf.old_frame_time_ms > time {
-        lf.old_frame_time_ms = time;
+    if lf.old_frame_time > cg_time {
+        lf.old_frame_time = cg_time;
     }
-    lf.back_lerp = if lf.frame_time_ms == lf.old_frame_time_ms {
+    lf.backlerp = if lf.frame_time == lf.old_frame_time {
         0.0
     } else {
-        1.0 - (time - lf.old_frame_time_ms) as f32
-            / (lf.frame_time_ms - lf.old_frame_time_ms) as f32
+        1.0 - (cg_time - lf.old_frame_time) as f32 / (lf.frame_time - lf.old_frame_time) as f32
     };
 }
 
+fn stock_clear_lerp_frame(
+    clips: &[ClipDesc],
+    lf: &mut StockLerpFrame,
+    animation_number: i32,
+    cg_time: i32,
+) {
+    lf.frame_time = cg_time;
+    lf.old_frame_time = cg_time;
+    stock_set_lerp_frame_animation(clips, lf, animation_number);
+    lf.old_frame = clips[lf.animation.unwrap()].first_frame;
+    lf.frame = lf.old_frame;
+}
+
+fn assert_matches_stock(lf: &LerpFrame, stock: &StockLerpFrame, ctx: &str) {
+    assert_eq!(lf.frame, stock.frame, "{ctx} frame");
+    assert_eq!(lf.old_frame, stock.old_frame, "{ctx} old_frame");
+    assert_eq!(lf.frame_time_ms, stock.frame_time, "{ctx} frame_time");
+    assert_eq!(
+        lf.old_frame_time_ms, stock.old_frame_time,
+        "{ctx} old_frame_time"
+    );
+    assert_eq!(lf.anim_start_ms, stock.animation_time, "{ctx} anim_start");
+    assert_eq!(
+        lf.back_lerp.to_bits(),
+        stock.backlerp.to_bits(),
+        "{ctx} backlerp"
+    );
+}
+
 #[test]
-fn agrees_with_reference_model_over_sweep() {
+fn agrees_with_stock_c_over_sweep() {
     let mut flip = clip(40, 6, 12, 33);
     flip.flipflop = true;
+    let mut flip_hold = clip(60, 4, 0, 25);
+    flip_hold.flipflop = true;
     let mut rev = clip(80, 9, 4, 47);
     rev.reversed = true;
     let clips = [
@@ -332,6 +389,7 @@ fn agrees_with_reference_model_over_sweep() {
         flip,
         rev,
         clip(100, 30, 7, 100),
+        flip_hold,
     ];
     let mut state = 0xabcdef01_23456789u64;
     let mut next = move || {
@@ -342,16 +400,83 @@ fn agrees_with_reference_model_over_sweep() {
     };
     for speed in [1.0f32, 1.5, 0.5, 2.0] {
         let mut lf = LerpFrame::default();
-        let mut rf = LerpFrame::default();
+        let mut stock = StockLerpFrame::default();
+        // Stock state always carries a frame time; prime both with a
+        // clear at 0 so the crate's Default seed addition (its own
+        // case above) is not in play.
+        lf.reset(&clips, ClipId(0), false, 0).unwrap();
+        stock_clear_lerp_frame(&clips, &mut stock, 0, 0);
+        stock.backlerp = lf.back_lerp;
         let mut t = 0i32;
-        for step in 0..4000 {
-            t += (next() % 90) as i32;
-            let id = ClipId((next() % 5) as u16);
+        for step in 0..6000 {
+            // Small increments: switches land mid-frame-interval.
+            t += (next() % 37) as i32;
+            let id = ClipId((next() % 6) as u16);
             let toggle = next() % 7 == 0;
-            step_lerp_frame(&mut lf, &clips, id, toggle, t, speed).unwrap();
-            reference_step(&mut rf, &clips, id, toggle, t, speed);
-            assert_eq!(lf, rf, "speed {speed} step {step} t {t} clip {id:?}");
-            assert_eq!(lf.back_lerp.to_bits(), rf.back_lerp.to_bits());
+            let number = id.0 as i32 | if toggle { ANIM_TOGGLEBIT } else { 0 };
+            if next() % 211 == 0 {
+                lf.reset(&clips, id, toggle, t).unwrap();
+                stock_clear_lerp_frame(&clips, &mut stock, number, t);
+                // Stock clear leaves backlerp stale; the crate zeroes
+                // it. Compare after the next run step instead.
+                stock.backlerp = lf.back_lerp;
+            } else {
+                step_lerp_frame(&mut lf, &clips, id, toggle, t, speed).unwrap();
+                stock_run_lerp_frame(&clips, &mut stock, number, speed, t);
+            }
+            assert_matches_stock(&lf, &stock, &format!("speed {speed} step {step} t {t}"));
+        }
+    }
+}
+
+#[test]
+fn clip_switch_blends_without_jump_or_freeze() {
+    // Two 10 fps clips; switch mid-interval. Stock keeps blending
+    // from the showing frame into the new clip's first frame.
+    let clips = [clip(0, 100, 100, 100), clip(200, 100, 100, 100)];
+    let mut lf = LerpFrame::default();
+    let mut stock = StockLerpFrame::default();
+    for t in (0..=1000).step_by(10) {
+        let id = if t < 560 { ClipId(0) } else { ClipId(1) };
+        step_lerp_frame(&mut lf, &clips, id, false, t, 1.0).unwrap();
+        stock_run_lerp_frame(&clips, &mut stock, id.0 as i32, 1.0, t);
+        assert_matches_stock(&lf, &stock, &format!("t {t}"));
+    }
+}
+
+#[test]
+fn non_looping_flipflop_holds_first_frame() {
+    let mut c = clip(10, 4, 0, 10);
+    c.flipflop = true;
+    let clips = [c];
+    let mut lf = LerpFrame::default();
+    for t in (0..=1000).step_by(10) {
+        step_lerp_frame(&mut lf, &clips, ClipId(0), false, t, 1.0).unwrap();
+    }
+    assert_eq!(lf.frame, 10, "return pass ends at first_frame, as stock");
+}
+
+#[test]
+fn extreme_inputs_do_not_panic() {
+    // Review probes: reversed clip with a huge negative speed scale,
+    // flip-flop clip with 2^30 frames. Debug builds panicked on
+    // subtraction overflow before the fix.
+    let mut rev = clip(0, 10, 0, 10);
+    rev.reversed = true;
+    let mut flip = clip(0, 1 << 30, 0, 10);
+    flip.flipflop = true;
+    let clips = [rev, flip, clip(i32::MAX - 5, i32::MAX, i32::MAX, 1)];
+    for (id, speed) in [
+        (ClipId(0), -1e10f32),
+        (ClipId(0), f32::INFINITY),
+        (ClipId(0), f32::NAN),
+        (ClipId(1), 1.0),
+        (ClipId(1), -1e10),
+        (ClipId(2), 1e10),
+    ] {
+        let mut lf = LerpFrame::default();
+        for t in [0, 10, 100, 100_000] {
+            step_lerp_frame(&mut lf, &clips, id, false, t, speed).unwrap();
         }
     }
 }

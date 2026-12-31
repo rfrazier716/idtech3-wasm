@@ -128,8 +128,12 @@ pub const MAX_NAME_LEN: usize = 63;
 /// Samples per second. Bounded so the integer frame-position product in
 /// [`crate::pose`] cannot overflow `i64` (see `MAX_SPEED_PERMILLE`).
 pub const MAX_RATE_HZ: u32 = 1000;
-/// Unit-length tolerance on `dot(q, q)` for baked rotations.
-pub const UNIT_TOLERANCE: f32 = 1.0e-3;
+/// Unit-length tolerance on `dot(q, q)` for baked rotations. Tight
+/// (1e-5, about ten times the error of an f32-normalized or
+/// trig-built quaternion) because bits are kept as baked and the
+/// math bounds assume near-exact unit rotations; a looser tolerance
+/// would let a baked rotation skew transforms by its own error.
+pub const UNIT_TOLERANCE: f32 = 1.0e-5;
 
 /// The rig fingerprint: 64-bit FNV-1a over every byte of the rig blob,
 /// offset basis `0xcbf29ce484222325`, prime `0x100000001b3`. An

@@ -485,12 +485,20 @@ fn rejects_non_unit_rotation_keeps_bits() {
     // Inside tolerance: bits kept exactly as baked, never renormalized.
     let mut bake = biped();
     bind_is_rest_model(&mut bake);
+    // 1.0004 is outside the tightened 1e-5 tolerance.
     bake.joints[0].rest.rotation = [0.0, 0.0, 0.0, 1.0004];
+    assert_eq!(
+        fault(bake.encode().unwrap_err()).1,
+        BlobFault::NonUnitRotation
+    );
+    let mut bake = biped();
+    bind_is_rest_model(&mut bake);
+    bake.joints[0].rest.rotation = [0.0, 0.0, 0.0, 1.000004];
     let bytes = bake.encode().unwrap();
     let rig = Rig::load(&bytes).unwrap();
     assert_eq!(
         rig.rest(JointId(0)).unwrap().rotation[3].to_bits(),
-        1.0004f32.to_bits()
+        1.000004f32.to_bits()
     );
 }
 
@@ -735,5 +743,58 @@ fn additive_clips_load_as_deltas() {
         for lane in 0..3 {
             assert!((got.translation[lane] - want.translation[lane]).abs() < 1e-6);
         }
+    }
+}
+
+#[test]
+fn start_marker_fires_when_start_inside_interval() {
+    // One clip shape in looping and non-looping form: 12 frames at
+    // 20 Hz, markers id 1 at frame 0, id 2 at frame 6 (+300 ms),
+    // id 3 at frame 11 (the reverse start frame). Start at 100 ms.
+    let (_, rig) = load_rig(biped());
+    let mut looping = yaw_clip("loop", &[5], 10.0, 12, 20, ClipKind::Override);
+    looping.markers.push(BakeMarker { id: 3, frame: 11 });
+    let mut once = looping.clone();
+    once.name = "once".into();
+    once.looping = false;
+    let (_, clips) = load_clips(&rig, vec![looping, once]);
+    let seen = |clip: anim::ClipId, speed: i32, from: i32, to: i32| {
+        let cursor = anim::ClipCursor {
+            clip,
+            start_ms: 100,
+            speed_permille: speed,
+        };
+        let mut v = Vec::new();
+        clips
+            .markers_crossed(cursor, from, to, |id| v.push(id))
+            .unwrap();
+        v
+    };
+    for clip in [anim::ClipId(0), anim::ClipId(1)] {
+        // Forward: frame-0 marker at the start, then frame 6.
+        assert_eq!(seen(clip, 1000, 0, 350), vec![1], "{clip:?} forward");
+        assert_eq!(seen(clip, 1000, 0, 450), vec![1, 2], "{clip:?} forward");
+        assert_eq!(seen(clip, 1000, 0, 100), vec![1], "start at interval end");
+        assert_eq!(
+            seen(clip, 1000, 100, 450),
+            vec![2],
+            "start at interval open"
+        );
+        // Reverse: last-frame marker at the start, then frame 6
+        // (250 ms of reverse playback, at t=350), then frame 0
+        // (t=650); the looping clip wraps to frame 11 again at 700.
+        assert_eq!(seen(clip, -1000, 0, 349), vec![3], "{clip:?} reverse");
+        assert_eq!(seen(clip, -1000, 0, 350), vec![3, 2], "{clip:?} reverse");
+        let want: &[u16] = if clip.0 == 0 {
+            &[3, 2, 1, 3]
+        } else {
+            &[3, 2, 1]
+        };
+        assert_eq!(seen(clip, -1000, 0, 750), want, "{clip:?} reverse");
+        assert_eq!(
+            seen(clip, -1000, 100, 450),
+            vec![2],
+            "start at interval open"
+        );
     }
 }

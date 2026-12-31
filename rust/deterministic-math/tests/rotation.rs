@@ -669,3 +669,52 @@ pub fn rotation_digest() -> u64 {
 fn rotation_digest_pinned() {
     assert_eq!(rotation_digest(), 0x5ce70453c46f7edc, "recorded at fill");
 }
+
+#[test]
+fn quat_rotate_and_matrix_match_exact_f64() {
+    // The documented 4e-7 bounds against the exact rotation computed
+    // in f64 (the agreement test above only compares the two f32
+    // functions with each other).
+    fn exact_rotate(q: Quat, v: [f32; 3]) -> [f64; 3] {
+        // Not renormalized: the exact algebraic value for the input
+        // as given, isolating f32 rounding from the fixture's own
+        // near-unit error.
+        let (x, y, z, w) = (q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64);
+        let v = [v[0] as f64, v[1] as f64, v[2] as f64];
+        // v + 2 * cross(q_xyz, cross(q_xyz, v) + w * v)
+        let inner = [
+            y * v[2] - z * v[1] + w * v[0],
+            z * v[0] - x * v[2] + w * v[1],
+            x * v[1] - y * v[0] + w * v[2],
+        ];
+        [
+            v[0] + 2.0 * (y * inner[2] - z * inner[1]),
+            v[1] + 2.0 * (z * inner[0] - x * inner[2]),
+            v[2] + 2.0 * (x * inner[1] - y * inner[0]),
+        ]
+    }
+    let mut state = 0x4444_5555_6666_7777u64;
+    let (mut worst_rotate, mut worst_row) = (0.0f64, 0.0f64);
+    for _ in 0..50_000 {
+        let q = rand_quat(&mut state);
+        let v = rand_vec(&mut state);
+        let vlen = deterministic_math::length(v) as f64;
+        let exact = exact_rotate(q, v);
+        let rotated = quat_rotate(q, v);
+        for lane in 0..3 {
+            worst_rotate =
+                worst_rotate.max((rotated[lane] as f64 - exact[lane]).abs() / vlen.max(1.0));
+        }
+        let rows = quat_to_mat3(q);
+        for i in 0..3 {
+            let mut e = [0.0f32; 3];
+            e[i] = 1.0;
+            let exact_row = exact_rotate(q, e);
+            for lane in 0..3 {
+                worst_row = worst_row.max((rows[i][lane] as f64 - exact_row[lane]).abs());
+            }
+        }
+    }
+    assert!(worst_rotate <= 4e-7, "worst rotate lane {worst_rotate:e}");
+    assert!(worst_row <= 4e-7, "worst row lane {worst_row:e}");
+}

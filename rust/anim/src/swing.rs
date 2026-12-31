@@ -17,8 +17,9 @@
 //!   exceeds `swing_tolerance_deg`;
 //! - swinging: speed multiplier 0.5 under half the tolerance, 1 under
 //!   the tolerance, 2 beyond; the step is `dt_ms * multiplier * speed`;
-//!   reaching or passing the destination lands on it exactly and stops
-//!   swinging;
+//!   reaching or passing the destination lands on it (the stock
+//!   `angle + swing` expression, so within one angle quantum of the
+//!   destination) and stops swinging;
 //! - every result goes through the stock 16-bit quantizing
 //!   [`deterministic_math::angle_mod`], so the angle lives on the short
 //!   circle as stock does;
@@ -74,7 +75,8 @@ pub fn step_swing_angle(
             // a positive swing moves the angle down.
             let step = dt_ms as f32 * scale * params.speed_deg_per_ms;
             if step.abs() >= swing.abs() {
-                state.angle_deg = angle_mod(dest_deg);
+                // Stock: AngleMod(angle + AngleSubtract(dest, angle)).
+                state.angle_deg = angle_mod(state.angle_deg - swing);
                 state.swinging = false;
             } else if swing > 0.0 {
                 state.angle_deg = angle_mod(state.angle_deg - step);

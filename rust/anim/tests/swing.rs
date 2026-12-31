@@ -1,6 +1,10 @@
 //! Layer 1 swing damping: each kept stock behavior from the
-//! `anim::swing` docs, plus a test-local reference model swept against
-//! the crate.
+//! `anim::swing` docs, plus a line-for-line transcription of stock
+//! `CG_SwingAngles` (engine/code/cgame/cg_players.c) swept against
+//! the crate over the stock domain (positive frame time, clamp
+//! tolerance above swing tolerance). The crate's additions outside
+//! that domain (clamp still applies when not swinging or at
+//! non-positive dt) have their own cases above.
 
 use anim::{SwingAngle, SwingParams, step_swing_angle};
 use deterministic_math::{angle_mod, angle_subtract};
@@ -159,43 +163,61 @@ fn non_positive_dt_only_clamps() {
     );
 }
 
-/// Reference model from the documented stock behavior.
-fn reference_step(state: &mut SwingAngle, dest: f32, dt: i32, p: &SwingParams) -> f32 {
-    if dt > 0 {
-        let swing = angle_subtract(state.angle_deg, dest);
-        if !state.swinging && swing.abs() > p.swing_tolerance_deg {
-            state.swinging = true;
-        }
-        if state.swinging {
-            let scale = if swing.abs() < p.swing_tolerance_deg * 0.5 {
-                0.5
-            } else if swing.abs() < p.swing_tolerance_deg {
-                1.0
-            } else {
-                2.0
-            };
-            let step = dt as f32 * scale * p.speed_deg_per_ms;
-            if step.abs() >= swing.abs() {
-                state.angle_deg = angle_mod(dest);
-                state.swinging = false;
-            } else if swing > 0.0 {
-                state.angle_deg = angle_mod(state.angle_deg - step);
-            } else {
-                state.angle_deg = angle_mod(state.angle_deg + step);
-            }
+/// Line-for-line transcription of stock `CG_SwingAngles`
+/// (engine/code/cgame/cg_players.c), with `cg.frametime` as `dt`.
+/// `AngleSubtract`/`AngleMod` are the leaf's stock expressions.
+fn stock_swing_angles(
+    destination: f32,
+    swing_tolerance: f32,
+    clamp_tolerance: f32,
+    speed: f32,
+    angle: &mut f32,
+    swinging: &mut bool,
+    frametime: i32,
+) {
+    if !*swinging {
+        let swing = angle_subtract(*angle, destination);
+        if swing > swing_tolerance || swing < -swing_tolerance {
+            *swinging = true;
         }
     }
-    let lag = angle_subtract(dest, state.angle_deg);
-    if lag > p.clamp_tolerance_deg {
-        state.angle_deg = angle_mod(dest - (p.clamp_tolerance_deg - 1.0));
-    } else if lag < -p.clamp_tolerance_deg {
-        state.angle_deg = angle_mod(dest + (p.clamp_tolerance_deg - 1.0));
+    if !*swinging {
+        return;
     }
-    state.angle_deg
+    let mut swing = angle_subtract(destination, *angle);
+    let mut scale = swing.abs();
+    if scale < swing_tolerance * 0.5 {
+        scale = 0.5;
+    } else if scale < swing_tolerance {
+        scale = 1.0;
+    } else {
+        scale = 2.0;
+    }
+    if swing >= 0.0 {
+        let mut move_ = frametime as f32 * scale * speed;
+        if move_ >= swing {
+            move_ = swing;
+            *swinging = false;
+        }
+        *angle = angle_mod(*angle + move_);
+    } else {
+        let mut move_ = frametime as f32 * scale * -speed;
+        if move_ <= swing {
+            move_ = swing;
+            *swinging = false;
+        }
+        *angle = angle_mod(*angle + move_);
+    }
+    swing = angle_subtract(destination, *angle);
+    if swing > clamp_tolerance {
+        *angle = angle_mod(destination - (clamp_tolerance - 1.0));
+    } else if swing < -clamp_tolerance {
+        *angle = angle_mod(destination + (clamp_tolerance - 1.0));
+    }
 }
 
 #[test]
-fn agrees_with_reference_model_over_sweep() {
+fn agrees_with_stock_c_over_sweep() {
     let mut state = 0x99aa_bbcc_ddee_ff00u64;
     let mut next = move || {
         state = state
@@ -222,17 +244,25 @@ fn agrees_with_reference_model_over_sweep() {
         },
     ] {
         let mut a = SwingAngle::default();
-        let mut b = SwingAngle::default();
+        let (mut angle, mut swinging) = (0.0f32, false);
         let mut dest = 0.0f32;
         for step in 0..5000 {
             if next() % 20 == 0 {
                 dest = (next() % 72000) as f32 / 100.0 - 360.0;
             }
-            let dt = (next() % 40) as i32 - 2;
+            let dt = (next() % 40) as i32 + 1;
             let x = step_swing_angle(&mut a, dest, dt, &p);
-            let y = reference_step(&mut b, dest, dt, &p);
-            assert_eq!(x.to_bits(), y.to_bits(), "step {step}");
-            assert_eq!(a, b, "step {step}");
+            stock_swing_angles(
+                dest,
+                p.swing_tolerance_deg,
+                p.clamp_tolerance_deg,
+                p.speed_deg_per_ms,
+                &mut angle,
+                &mut swinging,
+                dt,
+            );
+            assert_eq!(x.to_bits(), angle.to_bits(), "step {step}");
+            assert_eq!(a.swinging, swinging, "step {step}");
         }
     }
 }
