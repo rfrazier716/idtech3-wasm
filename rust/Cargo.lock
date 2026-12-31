@@ -16,6 +16,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "deterministic-math"
+version = "0.0.0"
+
+[[package]]
 name = "idt3-abi"
 version = "0.0.0"
 

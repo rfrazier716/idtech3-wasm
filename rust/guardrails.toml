@@ -28,27 +28,37 @@
 deps = ["contracts"]
 deterministic = true
 
+# Foundation: stateless deterministic arithmetic under engine core and
+# the SDK alike. Depends on no local crate, not even contracts or
+# another foundation crate (its Vec3 is the same [f32; 3]); contracts
+# may not name it, so no permanent surface depends on it. Every other
+# tier may. Not deletable, like contracts: removing the sdk or game
+# tier leaves it in place.
+[tier.foundation]
+deps = []
+deterministic = true
+
 [tier.core]
-deps = ["contracts", "core"]
+deps = ["contracts", "foundation", "core"]
 
 # Legacy may use core: it implements core interfaces for the QVM.
 [tier.legacy]
-deps = ["contracts", "core", "legacy"]
+deps = ["contracts", "foundation", "core", "legacy"]
 
 # SDK: reusable mechanism over game-owned state, deletable; no
 # engine authority, no game policy (rust/README.md, "Engine and SDK").
 [tier.sdk]
-deps = ["contracts", "sdk"]
+deps = ["contracts", "foundation", "sdk"]
 deterministic = true
 
 # Game -> game is narrowed to the crate's own game by the game-isolation
 # rule, and a server side may not name its own client side.
 [tier.game]
-deps = ["contracts", "sdk", "game"]
+deps = ["contracts", "foundation", "sdk", "game"]
 deterministic = true
 
 [tier.app]
-deps = ["contracts", "core", "legacy", "sdk", "game", "app"]
+deps = ["contracts", "foundation", "core", "legacy", "sdk", "game", "app"]
 
 # The QVM ABI and stock wire layout (entityState_t, playerState_t):
 # the shared types every tier names, so contracts.
@@ -63,6 +73,13 @@ deps = []
 path = "rust/contracts"
 tier = "contracts"
 deps = ["abi"]
+
+# Correctly rounded sqrt, deterministic sin/cos and exp2, lerp and
+# Vec3 arithmetic, bits pinned on every target. Depends on nothing.
+[crate.deterministic-math]
+path = "rust/deterministic-math"
+tier = "foundation"
+deps = []
 
 [crate.formats]
 path = "rust/formats"
@@ -372,8 +389,8 @@ banned = [
     "slotmap", "generational-arena", "thunderdome",
 ]
 # Banned from the resolved dependency graph of deterministic tiers
-# (contracts, sdk, game): entropy, wall clocks, threads, seeded-per-process
-# hashing. Time and randomness are inputs (rust/README.md, Interfaces).
+# (contracts, foundation, sdk, game): entropy, wall clocks, threads,
+# seeded-per-process hashing. Time and randomness are inputs (rust/README.md, Interfaces).
 nondeterministic = [
     "getrandom", "rand", "fastrand", "ahash",
     "instant", "web-time", "chrono", "time",

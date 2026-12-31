@@ -39,6 +39,7 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | Crate | Contents |
 |---|---|
 | `abi` | QVM ABI types and constants shared with guest modules. No behavior, no dependencies |
+| `deterministic-math` | Foundation (foundation tier): correctly rounded `sqrt`, deterministic `sin`/`cos`/`sin_cos` and `exp2_nonpositive` with documented bounds, `lerp`/`lerp_vec3`, and `[f32; 3]` vector arithmetic; the same bits on every target. No dependencies, no state |
 | `contracts` | Game contracts: `ServerGame` and `ClientGame`, their contexts and capability traits, ids, `GameFault`; typed word access to the stock wire layout from `abi` |
 | `qvm` | Guest execution: verifies bytecode at load, interprets it, suspends at every trap |
 | `netcode` | The stock wire format: messages, state deltas, connect packet compression |
@@ -77,10 +78,11 @@ have.
 | Tier | Holds | May depend on | Crates |
 |---|---|---|---|
 | contracts | Types every tier shares: the QVM ABI, the stock wire layout, the game contracts | contracts | `abi`, `contracts` |
-| core | Engine mechanism, typed hosts, capability implementations, composition | contracts, core | `engine`, `formats`, `vfs`, `collision`, `netcode`, `audio`, `render`, `script`, `bots`, `cbot`, `server`, `client` |
-| legacy | The QVM: interpreter, trap routing, QVM guest crates | contracts, core, legacy | `qvm`, `runtime`, the `guest/` crates, the generated guest trap bindings |
-| sdk | Reusable mechanism over game-owned state, deletable, no game policy (below, "Engine and SDK") | contracts, sdk | `movement`, `sync`, `antilag` |
-| game | Native games | contracts, sdk, crates of its own game | `pushcube-server`, `pushcube-client`, `pushcube-shared` |
+| foundation | Stateless deterministic arithmetic every tier but contracts may share; not an engine capability, no contract status | nothing | `deterministic-math` |
+| core | Engine mechanism, typed hosts, capability implementations, composition | contracts, foundation, core | `engine`, `formats`, `vfs`, `collision`, `netcode`, `audio`, `render`, `script`, `bots`, `cbot`, `server`, `client` |
+| legacy | The QVM: interpreter, trap routing, QVM guest crates | contracts, foundation, core, legacy | `qvm`, `runtime`, the `guest/` crates, the generated guest trap bindings |
+| sdk | Reusable mechanism over game-owned state, deletable, no game policy (below, "Engine and SDK") | contracts, foundation, sdk | `movement`, `sync`, `antilag` |
+| game | Native games | contracts, foundation, sdk, crates of its own game | `pushcube-server`, `pushcube-client`, `pushcube-shared` |
 | app | Composition and embedding: the hosts, and the never-shipped runners and check shims | everything | `host-web`, `host-native`, `pushcube-app`, `harness/` runners and shims, `guest-runner` |
 
 `tools/check-rust-guardrails.py source` enforces each rule below, and
@@ -91,13 +93,18 @@ fails before a manifest uses it.
 
 - `contracts` depends only on `contracts` (`contracts` names `abi` for the
   wire layout).
+- `foundation` depends on no local crate, another foundation crate
+  included, and `contracts` cannot depend on `foundation`: a contract
+  never carries the arithmetic, so the leaf has no contract status.
+  Like `contracts` it is not deletable; removing the `sdk` or `game`
+  tier leaves it in place.
 - `core` cannot depend on `legacy`, `sdk` or `game`.
 - `sdk` cannot depend on `game` or `legacy`.
 - A game crate names a `game` and a `side` (`server`, `client` or
   `shared`) in `guardrails.toml`; no other crate may. It cannot name
   another game's crates, and a game's server side cannot name its own
   client side, directly or through its own `shared` crates.
-- `contracts`, `sdk` and `game` crates are `#![no_std]` plus `alloc` (no
+- `contracts`, `foundation`, `sdk` and `game` crates are `#![no_std]` plus `alloc` (no
   `extern crate` but `alloc` and `core`) and
   `#![forbid(unsafe_code)]`, have no `static` at all, immutable ones
   included, and resolve no crate in `[dependencies] nondeterministic`
@@ -230,6 +237,15 @@ SDK-shaped. The same computation can change homes when its
 ownership changes; a pathfinding query over game-owned data is
 SDK-shaped until multiple consumers must agree on its results.
 
+Shared arithmetic is neither. A correctly rounded square root or a
+deterministic sine has no owner, no lifecycle and no state, so it is
+not an engine capability, and core must be able to use it, so it
+cannot be SDK. It is the foundation tier: a leaf under both that
+every tier but contracts may name. Deterministic arithmetic is not a
+licence to replace observable approximations: a legacy fast inverse
+square root whose error players or guests can see stays where it is
+until a slice proves the change.
+
 A game's internal architecture is its own business. The engine
 knows entity states, the common replicated wire shape it snapshots
 and sends, and it knows nothing about game entities, their
@@ -254,6 +270,7 @@ client, netcode, qvm -> abi
 bots, runtime -> script (depends on nothing)
 cbot -> nothing (runtime names cbot; no cbot -> collision edge)
 contracts -> abi
+deterministic-math -> nothing (foundation tier)
 engine -> contracts, server (runtime -> engine)
 pushcube-server, pushcube-client -> contracts, pushcube-shared (game tier; server cannot name client)
 pushcube-shared -> contracts (game tier, side shared)

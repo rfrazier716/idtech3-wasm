@@ -734,8 +734,10 @@ def tier_edges(repo: Repo) -> list[tuple[str, str, str]]:
 def check_tier_direction(repo: Repo):
     """Every edge between listed crates stays inside its tier's deps.
 
-    From the [tier.*] tables: contracts depends only on contracts; core cannot depend on legacy, sdk or game; sdk cannot
-    depend on game or legacy. check_dependency_direction stays the
+    From the [tier.*] tables: contracts depends only on contracts;
+    foundation depends on no local crate, and contracts may not name
+    it; core cannot depend on legacy, sdk or game; sdk cannot depend
+    on game or legacy. check_dependency_direction stays the
     per-crate rule; this one bounds what any per-crate deps list may
     grant, so a deps list that names a forbidden tier fails too.
     """
@@ -807,9 +809,9 @@ def check_game_sides(repo: Repo):
 
 
 def check_deterministic_tiers(repo: Repo):
-    """Crates in a deterministic tier (contracts, sdk, game) are no_std
-    plus alloc, forbid(unsafe_code), have no statics at all, and
-    resolve no [dependencies] nondeterministic crate.
+    """Crates in a deterministic tier (contracts, foundation, sdk,
+    game) are no_std plus alloc, forbid(unsafe_code), have no statics
+    at all, and resolve no [dependencies] nondeterministic crate.
 
     Stricter than the engine-wide checks: the policy flags std and
     unsafe may not exempt these crates, an immutable static is
