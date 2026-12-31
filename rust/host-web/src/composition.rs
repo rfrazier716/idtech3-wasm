@@ -1145,7 +1145,11 @@ impl<G: Gpu + 'static> EngineComposition<G> {
             channels: DMA_CHANNELS,
             format: SampleFormat::Signed16,
             ring_frames: DMA_RING_FRAMES,
-            submission_chunk: 1024,
+            // As SDL reports: the mixer then leads the play
+            // position by s_mixPreStep (50 ms). The position
+            // it has is about a frame old; a shorter lead
+            // cuts the start off new sounds.
+            submission_chunk: 1,
         };
         let mut mixer = Mixer::new(output, MixerConfig::default());
         mixer.enable_session();
@@ -4889,13 +4893,13 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                 false,
             );
             if report.frames_mixed > 0 {
-                // One submission chunk per step: the first
-                // paint fills the ring; the host DMA clock
-                // paces later paints through
-                // note_dma_position.
-                let submit_frames = report.frames_mixed.min(1024);
+                // The whole repaint, at its place in the
+                // ring: it overlaps the last one and must
+                // replace it.
+                let submit_frames = report.frames_mixed;
+                let ring_frame = report.painted_from.max(0) as usize % DMA_RING_FRAMES;
                 let frame_bytes = usize::from(DMA_CHANNELS) * 2;
-                let start = (report.painted_from.max(0) as usize % DMA_RING_FRAMES) * frame_bytes;
+                let start = ring_frame * frame_bytes;
                 let mut samples = Vec::with_capacity(submit_frames * 2);
                 for i in 0..submit_frames {
                     let at = (start + i * frame_bytes) % self.dma_ring.len();
@@ -4905,7 +4909,10 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                         samples.push(i16::from_le_bytes([lo, hi]));
                     }
                 }
-                requests.push(HostRequest::SubmitAudio { samples });
+                requests.push(HostRequest::SubmitAudio {
+                    ring_frame: ring_frame as u32,
+                    samples,
+                });
             }
             if !avi_pcm.is_empty()
                 && let Some(handle) = client_services::<G>(&mut self.client_host).host.avi_handle

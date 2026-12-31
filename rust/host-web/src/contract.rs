@@ -746,11 +746,14 @@ pub enum HostRequest {
     OpenAudioOutput {
         config: AudioOutputConfig,
     },
-    /// One chunk of mixed PCM, interleaved i16 at the granted
-    /// shape. Push model: the engine mixes per step and the
-    /// host queues into the worklet, reporting starvation as
+    /// Mixed PCM, interleaved i16 at the granted shape, to be
+    /// written into the output ring at `ring_frame`. The engine
+    /// repaints ahead of the play position each step, so it
+    /// replaces what was there; it is not a queue. A play
+    /// position that reaches unwritten ring is reported as
     /// [`HostEvent::AudioOutputUnderrun`].
     SubmitAudio {
+        ring_frame: u32,
         samples: Vec<i16>,
     },
     CloseAudioOutput,
@@ -1292,6 +1295,7 @@ mod tests {
             },
         });
         host.request(HostRequest::SubmitAudio {
+            ring_frame: 1024,
             samples: vec![0, 1, -1, 0],
         });
         host.request(HostRequest::SetAudioCapture { enabled: true });

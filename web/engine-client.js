@@ -78,7 +78,7 @@ export function startEngine(canvas, options = {}) {
       type: "input",
       frame: browserHost.drainFrame(now),
       size,
-      dmaPos: audio?.dmaPosition ? audio.dmaPosition(16384).dmaPos : null,
+      dmaPos: audio?.dmaPosition ? audio.dmaPosition().dmaPos : null,
     };
   }
   function flush(now = performance.now()) {
