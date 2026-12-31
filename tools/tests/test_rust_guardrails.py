@@ -912,5 +912,18 @@ class ProductHarnessArtifacts(unittest.TestCase):
         debug = (ROOT / "web/raw-debug.html").read_text()
         page.write_text(debug)
         errors = g.check_product_page(self.repo, page)[0]
-        for needle in ("URLSearchParams", "__rawHost", "queueCommand", "harness"):
+        # queueCommand lives in the debug worker, tested below.
+        for needle in ("URLSearchParams", "__rawHost", "harness"):
             self.assertTrue(any(needle in e for e in errors), (needle, errors))
+
+    def test_product_worker_hooks_rejected(self):
+        page = self.dir / "raw.html"
+        page.write_text((ROOT / "web/raw.html").read_text())
+        for name in ("engine-worker.js", "engine-worker-core.js", "engine-client.js"):
+            (self.dir / name).write_text((ROOT / "web" / name).read_text())
+        self.assertEqual(g.check_product_page(self.repo, page)[0], [])
+        (self.dir / "engine-worker.js").write_text(
+            (ROOT / "web/engine-worker-debug.js").read_text())
+        errors = g.check_product_page(self.repo, page)[0]
+        for needle in ("queueCommand", "harness"):
+            self.assertTrue(any("engine-worker.js" in e and needle in e for e in errors), (needle, errors))

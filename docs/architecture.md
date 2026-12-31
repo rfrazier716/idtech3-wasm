@@ -73,6 +73,27 @@ on completion instead of accumulating in the cache. Pack fetches
 are issued by the composition on its first step and mount when
 they land; the UI guest loads after them.
 
+Packs rest whole in OPFS and are never held in memory, in the
+shell or in the module. The engine worker streams a download into a
+temp file, renames it over the target, and opens a sync access
+handle (read-only where the browser has modes, so tabs share one
+cache); the module reads ranges through `storage.read_range` and
+keeps only each pack's central directory. There is no RAM-backed
+fallback: when a pack cannot rest in storage the fetch fails with
+the reason and its numbers in the console.
+
+- OPFS unavailable: every pack fetch fails `Unavailable`, with an
+  explicit console error.
+- Quota exceeded: cached packs this session did not ask for are
+  evicted (other versions of the same file first, then any other
+  pack), the download restarts once per tier, and a pack that still
+  does not fit fails `QuotaExceeded` with the needed and available
+  bytes. Packs open here are never evicted.
+- Locked by another tab: a bounded retry, then a failure that names
+  the file and the wait.
+- A short read, an I/O error or a bad range answers the module with a
+  negative code that becomes a read error, never a crash.
+
 ## Cbot instrument
 
 Cbot is a client-side bot used as a test instrument, not a player

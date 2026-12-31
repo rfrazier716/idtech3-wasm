@@ -47,10 +47,15 @@ use runtime::render::gpu::Gpu;
 use runtime::render::host::{Host as RenderHost, LogLevel};
 use runtime::render::renderer::{RenderConfig, Renderer};
 use runtime::shim::{AviHandle, AviLeg, AviSession};
-use runtime::vfs::{Candidate, Directory, Listing, MountId, Mounts, Pack, Progress, Query};
+#[cfg(test)]
+use runtime::vfs::MemoryPackStore;
+use runtime::vfs::{
+    Candidate, Extent, Listing, MountId, Mounts, Pack, PackHandle, PackStore, Progress, Query,
+};
 use runtime::{EngineWiring, Fault};
 
 use crate::CallbackTransport;
+use crate::pack_imports::{HostPackStore, host_pack_store};
 
 /// The platform services the composition lent the server host.
 fn composition_engine(host: &mut ServerHost) -> &mut CompositionEngine {
@@ -171,6 +176,24 @@ fn boot_packs() -> Vec<String> {
 /// Where the player's settings and key bindings are kept.
 const SAVED_CONFIG: &str = "q3config.cfg";
 
+/// The console line for a persistent-storage fact: whether the
+/// browser promised to keep saved state and cached packs, and the
+/// room used and left. A denial says what it costs, so a lost
+/// config is never the first sign of it.
+fn persistence_line(persistent: bool, usage_bytes: u64, quota_bytes: Option<u64>) -> String {
+    let quota = match quota_bytes {
+        Some(quota) => alloc::format!("{usage_bytes} of {quota} bytes used"),
+        None => alloc::format!("{usage_bytes} bytes used, quota unknown"),
+    };
+    if persistent {
+        alloc::format!("raw page: storage is persistent ({quota})")
+    } else {
+        alloc::format!(
+            "raw page: storage persistence denied; the browser may evict saved settings and cached packs ({quota})"
+        )
+    }
+}
+
 /// pmtype_t PM_INTERMISSION (bg_public.h).
 const PM_INTERMISSION: i32 = 5;
 
@@ -204,6 +227,15 @@ const USERINFO_DEFAULTS: [(&str, &str); 16] = [
 /// requests, AVI frames into the session, swap as Present
 /// counting. Math legs are exact-enough series; the flip
 /// replaces them with the host imports if profiling asks.
+/// A mounted pack: which store holds it, and its central
+/// directory. Cloning shares both.
+#[derive(Clone)]
+pub struct PackSource {
+    pub store: Rc<dyn PackStore>,
+    pub handle: PackHandle,
+    pub pack: Rc<Pack>,
+}
+
 pub struct CompositionHost {
     pub files: BTreeMap<String, Vec<u8>>,
     pub requests: Vec<HostRequest>,
@@ -214,14 +246,22 @@ pub struct CompositionHost {
     pub avi: AviSession,
     pub avi_handle: Option<AviHandle>,
     pub mounts: Mounts,
-    /// Pack bytes by mount id, for PackedFile supply. Shared
-    /// with `pack_files`: one buffer per pack, however many
-    /// mount tables (client, UI snapshot, server) use it.
-    pub pack_bytes: BTreeMap<u32, Rc<Vec<u8>>>,
-    /// Pack bytes by path, the source every remount reads.
-    /// Packs are not in `files`: the loose cache is cloned
-    /// for guest snapshots and must stay small.
-    pub pack_files: BTreeMap<String, Rc<Vec<u8>>>,
+    /// Packs by mount id, for PackedFile supply: where to read
+    /// a range, and the central directory every mount table
+    /// (client, UI snapshot, server) shares.
+    pub pack_sources: BTreeMap<u32, PackSource>,
+    /// Packs by path, the source every remount reads. Packs
+    /// are not in `files`: the loose cache is cloned for
+    /// guest snapshots and must stay small.
+    pub packs: BTreeMap<String, PackSource>,
+    /// Every pack the host opened, read by range through the
+    /// shell's `storage.read_range`. The engine never holds an
+    /// archive, only the central directories above.
+    pub range: Rc<HostPackStore>,
+    /// Packs handed over as bytes by tests, read through the
+    /// [`PackStore`] like any other.
+    #[cfg(test)]
+    pub memory: Rc<MemoryPackStore>,
     pub cinematics: Cinematics,
     pub cin_frames: BTreeMap<i32, (u32, u32, Vec<u8>)>,
     pub cin_audio: Vec<(i32, Vec<i16>, u32, u32)>,
@@ -240,8 +280,11 @@ impl Default for CompositionHost {
             avi: AviSession::new(),
             avi_handle: None,
             mounts: Mounts::default(),
-            pack_bytes: BTreeMap::new(),
-            pack_files: BTreeMap::new(),
+            pack_sources: BTreeMap::new(),
+            packs: BTreeMap::new(),
+            range: Rc::new(host_pack_store()),
+            #[cfg(test)]
+            memory: Rc::new(MemoryPackStore::default()),
             cinematics: Cinematics::new(),
             cin_frames: BTreeMap::new(),
             cin_audio: Vec::new(),
@@ -279,23 +322,8 @@ impl CompositionHost {
         // component stripped.
         let stripped = path.split_once('/').map(|(_, rest)| rest);
         for name in [Some(path), stripped].into_iter().flatten() {
-            let query = Query {
-                name: name.as_bytes(),
-                restricted: false,
-                packs: true,
-                directories: false,
-                demo: false,
-            };
-            let candidates: Vec<(runtime::vfs::MountId, runtime::vfs::Extent)> = self
-                .mounts
-                .candidates(query)
-                .filter_map(|(_, candidate)| match candidate {
-                    Candidate::Packed(id, extent) => Some((id, extent)),
-                    Candidate::Directory(_) => None,
-                })
-                .collect();
-            for (id, extent) in candidates {
-                let Some(pack) = self.pack_bytes.get(&id.0).cloned() else {
+            for (id, extent) in self.pack_candidates(name) {
+                let Some(source) = self.pack_sources.get(&id.0).cloned() else {
                     continue;
                 };
                 // Mounts::open marks the pack referenced
@@ -312,12 +340,15 @@ impl CompositionHost {
                             match needs {
                                 None => break,
                                 Some(request) => {
-                                    let start = request.offset as usize;
-                                    let end = start + request.length as usize;
-                                    let Some(chunk) = pack.get(start..end) else {
+                                    let Ok(chunk) = runtime::vfs::read_vec(
+                                        &*source.store,
+                                        source.handle,
+                                        request.offset.into(),
+                                        request.length as usize,
+                                    ) else {
                                         break;
                                     };
-                                    file.supply(chunk);
+                                    file.supply(&chunk);
                                 }
                             }
                         }
@@ -332,6 +363,50 @@ impl CompositionHost {
         None
     }
 
+    /// Packs holding `name`, in search order. Directory
+    /// only: no pack byte is read.
+    fn pack_candidates(&self, name: &str) -> Vec<(MountId, Extent)> {
+        let query = Query {
+            name: name.as_bytes(),
+            restricted: false,
+            packs: true,
+            directories: false,
+            demo: false,
+        };
+        self.mounts
+            .candidates(query)
+            .filter_map(|(_, candidate)| match candidate {
+                Candidate::Packed(id, extent) => Some((id, extent)),
+                Candidate::Directory(_) => None,
+            })
+            .collect()
+    }
+
+    /// Whether a file exists, from the loose cache and the
+    /// central directories alone. A hit in a pack marks the
+    /// pack referenced, as a read did.
+    pub fn exists_named(&mut self, path: &str) -> bool {
+        if self.files.contains_key(path) {
+            return true;
+        }
+        let lower = path.to_ascii_lowercase();
+        if self.files.keys().any(|k| k.to_ascii_lowercase() == lower) {
+            return true;
+        }
+        let stripped = path.split_once('/').map(|(_, rest)| rest);
+        for name in [Some(path), stripped].into_iter().flatten() {
+            let candidates = self.pack_candidates(name);
+            if let Some(&(id, extent)) = candidates
+                .iter()
+                .find(|(id, _)| self.pack_sources.contains_key(&id.0))
+            {
+                drop(self.mounts.open(id, extent, name.as_bytes()));
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn write_named(&mut self, path: &str, bytes: &[u8]) {
         self.files.insert(String::from(path), bytes.to_vec());
         self.requests.push(HostRequest::Storage(StorageRequest {
@@ -341,6 +416,7 @@ impl CompositionHost {
             durability: StorageDurability::Flush,
             path: String::from(path),
             bytes: bytes.to_vec(),
+            expected_checksum: None,
         }));
     }
 
@@ -381,62 +457,100 @@ impl CompositionHost {
         out
     }
 
-    /// Parse the zip central directory and mount a real
-    /// pack. Returns the mount id, or None when the bytes
-    /// are not a pack; the caller keeps the loose cache
-    /// entry either way.
+    /// Puts bytes in the test memory store and mounts them as
+    /// a pack. Returns the mount id, or None when the bytes are
+    /// not a pack.
+    #[cfg(test)]
     pub fn mount_pack_bytes(&mut self, path: &str, bytes: &[u8]) -> Option<MountId> {
-        self.mount_pack(path, Rc::new(bytes.to_vec()))
+        let handle = self.memory.insert(bytes.to_vec());
+        let store: Rc<dyn PackStore> = self.memory.clone();
+        let mounted = self.mount_pack(path, store, handle);
+        if mounted.is_none() {
+            self.memory.release(handle);
+        }
+        mounted
     }
 
-    /// mount_pack_bytes over shared bytes: the mount keeps a
-    /// reference, never a copy.
-    pub fn mount_pack(&mut self, path: &str, bytes: Rc<Vec<u8>>) -> Option<MountId> {
-        let tail_len = bytes.len().min(runtime::vfs::TAIL + 22);
-        let tail = &bytes[bytes.len() - tail_len..];
-        let directory = Directory::locate(tail, bytes.len() as u32)?;
-        let start = directory.offset as usize;
-        let end = start + directory.length as usize;
-        let records = bytes.get(start..end)?;
-        let feed = self.mounts.feed();
-        let pack = Pack::new(&directory, records, feed);
-        let id = MountId(self.pack_bytes.len() as u32 + 1);
+    /// Mounts a pack the host opened: `handle` and `size_bytes`
+    /// are the host's `Pack` answer, and the directory is read
+    /// through `storage.read_range`. On a file that is not a
+    /// pack the host's handle is forgotten and None comes back,
+    /// for the caller to release.
+    pub fn mount_host_pack(&mut self, path: &str, handle: u32, size_bytes: u64) -> Option<MountId> {
+        let pack = self.range.open(handle, size_bytes);
+        let store: Rc<dyn PackStore> = self.range.clone();
+        let mounted = self.mount_pack(path, store, pack);
+        if mounted.is_none() {
+            self.range.release(pack);
+        }
+        mounted
+    }
+
+    /// Reads the central directory of a pack in `store`
+    /// (the end of the file, then the directory, nothing
+    /// else) and mounts it in search order.
+    pub fn mount_pack(
+        &mut self,
+        path: &str,
+        store: Rc<dyn PackStore>,
+        handle: PackHandle,
+    ) -> Option<MountId> {
+        let pack = runtime::vfs::open_pack(&*store, handle, self.mounts.feed())?;
+        Some(self.mount_source(
+            path,
+            PackSource {
+                store,
+                handle,
+                pack: Rc::new(pack),
+            },
+        ))
+    }
+
+    /// Mounts a pack whose directory is already read.
+    fn mount_source(&mut self, path: &str, source: PackSource) -> MountId {
+        let id = MountId(self.pack_sources.len() as u32 + 1);
         let (game, file) = match path.rsplit_once('/') {
             Some((game, file)) => (game, file),
             None => ("", path),
         };
         self.mounts
-            .mount_pack(id, game.as_bytes(), file.as_bytes(), pack);
-        self.pack_bytes.insert(id.0, bytes.clone());
-        self.pack_files.insert(String::from(path), bytes);
-        Some(id)
+            .mount_pack(id, game.as_bytes(), file.as_bytes(), source.pack.clone());
+        self.pack_sources.insert(id.0, source.clone());
+        self.packs.insert(String::from(path), source);
+        id
     }
 
-    /// FS_Restart(feed): remount every cached pack under
-    /// the new checksum feed, so pure checksums are the
-    /// ones this server generation expects. References
-    /// clear with the mounts, as FS_ClearPakReferences.
+    /// FS_Restart(feed): remount every pack under the new
+    /// checksum feed, so pure checksums are the ones this
+    /// server generation expects. References clear with the
+    /// mounts, as FS_ClearPakReferences. The directories are
+    /// not read again: pure checksums are made from them
+    /// under the table's feed.
     pub fn restart_packs(&mut self, feed: i32) {
-        let packs = core::mem::take(&mut self.pack_files);
+        let packs = core::mem::take(&mut self.packs);
         self.mounts.clear(feed as u32);
-        self.pack_bytes.clear();
-        for (name, bytes) in packs {
-            self.mount_pack(&name, bytes);
+        self.pack_sources.clear();
+        for (name, source) in packs {
+            self.mount_source(&name, source);
         }
     }
 
     /// A fresh host with this host's loose files and every
-    /// pack mounted again over the same shared bytes, for a
-    /// guest that reads files while the composition holds
-    /// this host mutably (UI calls, the server).
+    /// pack mounted again over the same stores and
+    /// directories, for a guest that reads files while the
+    /// composition holds this host mutably (UI calls, the
+    /// server).
     pub fn pack_snapshot(&self, feed: u32) -> CompositionHost {
         let mut snapshot = CompositionHost {
             files: self.files.clone(),
+            range: self.range.clone(),
+            #[cfg(test)]
+            memory: self.memory.clone(),
             ..CompositionHost::default()
         };
         snapshot.mounts.clear(feed);
-        for (name, bytes) in &self.pack_files {
-            snapshot.mount_pack(name, bytes.clone());
+        for (name, source) in &self.packs {
+            snapshot.mount_source(name, source.clone());
         }
         snapshot
     }
@@ -592,6 +706,7 @@ impl CompositionHost {
                     durability: StorageDurability::Flush,
                     path,
                     bytes,
+                    expected_checksum: None,
                 })
             };
             match leg {
@@ -643,7 +758,7 @@ impl RenderHost for CompositionHost {
         self.read_named(path)
     }
     fn file_exists(&mut self, path: &str) -> bool {
-        self.read_file(path).is_some()
+        self.exists_named(path)
     }
     fn list_files(&mut self, directory: &str, extension: &str) -> Vec<String> {
         self.list_named(directory, extension)
@@ -657,6 +772,7 @@ impl RenderHost for CompositionHost {
             durability: StorageDurability::Flush,
             path: String::from(path),
             bytes: bytes.to_vec(),
+            expected_checksum: None,
         }));
     }
     fn play_cinematic(&mut self, name: &str) -> i32 {
@@ -1218,14 +1334,13 @@ impl<G: Gpu + 'static> EngineComposition<G> {
     }
 
     /// Settle storage completions live: bytes land in the
-    /// file cache the renderer and VFS read, pack bytes
+    /// file cache the renderer and VFS read, pack handles
     /// mount by name, listings feed completion candidates,
     /// writes update the cache optimistically only on
     /// completion so a quota refusal cannot fake a config.
     fn settle_storage(&mut self, frame: &FrameInput) {
-        // Completions handed over by step_owned are consumed,
-        // so pack bytes move into their mount uncopied; a
-        // borrowed frame (step) clones.
+        // Completions handed over by step_owned are consumed
+        // uncopied; a borrowed frame (step) clones.
         let owned = core::mem::take(&mut self.incoming_storage);
         let completions = owned.into_iter().chain(frame.storage.iter().cloned());
         for completion in completions {
@@ -1235,46 +1350,19 @@ impl<G: Gpu + 'static> EngineComposition<G> {
             if let Ok(value) = completion.result {
                 match value {
                     StorageValue::Bytes(bytes) => {
-                        if request.class == StorageClass::PackCache
-                            && request.path.ends_with(".pk3")
-                        {
-                            // Real pack: central directory
-                            // parsed, mounted in search
-                            // order, bytes resident once
-                            // (shared) for PackedFile supply.
-                            // Bytes that are not a pack stay
-                            // a loose cache entry.
-                            let host = &mut client_services::<G>(&mut self.client_host).host;
-                            let length = bytes.len();
-                            let shared = Rc::new(bytes);
-                            let mounted = host.mount_pack(&request.path, shared.clone());
-                            if mounted.is_none() {
-                                // The mount kept nothing: the
-                                // bytes come back uncopied.
-                                host.files
-                                    .insert(request.path.clone(), Rc::unwrap_or_clone(shared));
-                            }
-                            if mounted.is_some() {
-                                // Shader scripts load at
-                                // renderer open; a pack
-                                // landing after open makes
-                                // the renderer stale until
-                                // the menu leg reopens it.
-                                self.renderer_stale = true;
-                            }
+                        if request.class == StorageClass::PackCache {
+                            // A pack is never answered with its
+                            // bytes: archives stay at rest in the
+                            // host and arrive as a handle. Say so
+                            // and hold nothing.
                             client_services::<G>(&mut self.client_host)
                                 .host
                                 .requests
                                 .push(HostRequest::Log {
                                     text: alloc::format!(
-                                        "raw page: pack {} {} ({} bytes)",
+                                        "raw page: pack {} answered with {} bytes instead of a pack handle; not held",
                                         request.path,
-                                        if mounted.is_some() {
-                                            "mounted"
-                                        } else {
-                                            "not a pack"
-                                        },
-                                        length
+                                        bytes.len()
                                     ),
                                 });
                         } else {
@@ -1296,6 +1384,49 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                             } else {
                                 entry.extend_from_slice(&request.bytes);
                             }
+                        }
+                    }
+                    StorageValue::Pack {
+                        handle, size_bytes, ..
+                    } => {
+                        // The pack rests whole in the host. Its
+                        // end and central directory are read by
+                        // range and mounted in search order; the
+                        // archive itself is never read here.
+                        let host = &mut client_services::<G>(&mut self.client_host).host;
+                        let mounted = host.mount_host_pack(&request.path, handle, size_bytes);
+                        let text = alloc::format!(
+                            "raw page: pack {} {} ({size_bytes} bytes)",
+                            request.path,
+                            if mounted.is_some() {
+                                "mounted"
+                            } else {
+                                "not a pack"
+                            },
+                        );
+                        host.requests.push(HostRequest::Log { text });
+                        if mounted.is_some() {
+                            // Shader scripts load at renderer
+                            // open; a pack landing after open
+                            // makes the renderer stale until the
+                            // menu leg reopens it.
+                            self.renderer_stale = true;
+                        } else {
+                            // The host keeps nothing open for a
+                            // file the engine cannot use.
+                            let release = self.storage_request(StorageRequest {
+                                id: 0,
+                                kind: StorageKind::ReleasePack,
+                                class: StorageClass::PackCache,
+                                durability: StorageDurability::BestEffort,
+                                path: request.path.clone(),
+                                bytes: Vec::new(),
+                                expected_checksum: request.expected_checksum.clone(),
+                            });
+                            client_services::<G>(&mut self.client_host)
+                                .host
+                                .requests
+                                .push(release);
                         }
                     }
                     StorageValue::Names(_) | StorageValue::Quota { .. } | StorageValue::Done => {}
@@ -1351,6 +1482,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                         durability: StorageDurability::BestEffort,
                         path: String::from_utf8_lossy(&path).into_owned(),
                         bytes: Vec::new(),
+                        expected_checksum: None,
                     });
                     requests.push(r);
                 }
@@ -1362,6 +1494,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                         durability: StorageDurability::BestEffort,
                         path: String::from_utf8_lossy(&path).into_owned(),
                         bytes,
+                        expected_checksum: None,
                     });
                     requests.push(r);
                 }
@@ -1388,6 +1521,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                         durability: StorageDurability::Flush,
                         path: to,
                         bytes,
+                        expected_checksum: None,
                     });
                     requests.push(write);
                     let delete = self.storage_request(StorageRequest {
@@ -1397,6 +1531,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                         durability: StorageDurability::BestEffort,
                         path: from,
                         bytes: Vec::new(),
+                        expected_checksum: None,
                     });
                     requests.push(delete);
                 }
@@ -1432,6 +1567,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                             durability: StorageDurability::Flush,
                             path,
                             bytes,
+                            expected_checksum: None,
                         });
                         requests.push(r);
                     }
@@ -1695,6 +1831,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                 durability: StorageDurability::BestEffort,
                 path,
                 bytes: text.into_bytes(),
+                expected_checksum: None,
             });
             requests.push(r);
         }
@@ -1885,6 +2022,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
             durability: StorageDurability::Flush,
             path: String::from(SAVED_CONFIG),
             bytes: text,
+            expected_checksum: None,
         });
         requests.push(write);
     }
@@ -2962,6 +3100,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                     durability: StorageDurability::Flush,
                     path: String::from("qkey"),
                     bytes: bytes.clone(),
+                    expected_checksum: None,
                 });
                 requests.push(write);
                 bytes
@@ -4269,6 +4408,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                 durability: StorageDurability::BestEffort,
                 path: String::from(SAVED_CONFIG),
                 bytes: Vec::new(),
+                expected_checksum: None,
             });
             requests.push(read);
             // Device legs: GL context and audio output are
@@ -4300,6 +4440,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                     durability: StorageDurability::BestEffort,
                     path: pak,
                     bytes: Vec::new(),
+                    expected_checksum: None,
                 });
                 requests.push(request);
             }
@@ -4378,11 +4519,9 @@ impl<G: Gpu + 'static> EngineComposition<G> {
     }
 
     /// `step` over an owned frame: storage completions are
-    /// consumed instead of cloned, so a pack's bytes move from
-    /// the decoded frame into its mount with no copy. The wasm
-    /// entry points use this; at boot the whole pack set can
-    /// arrive in one frame, and a copy then doubles the heap's
-    /// high-water mark.
+    /// consumed instead of cloned, so completed reads move from
+    /// the decoded frame into the file cache with no copy. The
+    /// wasm entry points use this.
     pub fn step_owned(&mut self, mut frame: FrameInput) -> (usize, Vec<HostRequest>) {
         self.incoming_storage = core::mem::take(&mut frame.storage);
         self.step(&frame)
@@ -4585,6 +4724,14 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                         .files
                         .insert(name.clone(), bytes.clone());
                 }
+                HostEvent::StoragePersistence {
+                    persistent,
+                    usage_bytes,
+                    quota_bytes,
+                } => {
+                    let line = persistence_line(*persistent, *usage_bytes, *quota_bytes);
+                    self.console_reply(&line, &mut requests);
+                }
                 _ => {}
             }
         }
@@ -4631,6 +4778,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                     durability: StorageDurability::Flush,
                     path: String::from("qkey"),
                     bytes,
+                    expected_checksum: None,
                 });
                 requests.push(write);
             }
@@ -4932,9 +5080,10 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                 }
             };
             mix(&host.mounts.feed().to_le_bytes());
-            for (name, bytes) in &host.pack_files {
+            for (name, source) in &host.packs {
                 mix(name.as_bytes());
-                mix(&bytes.len().to_le_bytes());
+                let size = source.store.size(source.handle).unwrap_or(0);
+                mix(&size.to_le_bytes());
             }
             for (name, bytes) in &host.files {
                 if name.ends_with(".jsonl") || name.starts_with("screenshots/") {
@@ -4957,7 +5106,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
         let host = &client_services::<G>(&mut self.client_host).host;
         let files = host.files.clone();
         // Pack-only server reads: the server mounts the same
-        // packs over the shared bytes, so game reads of files
+        // packs over the shared stores, so game reads of files
         // that exist only inside a pack resolve. Server packs
         // mount under the client's checksum feed, or pure
         // checksums differ across the loopback seat.
@@ -5017,13 +5166,13 @@ impl<G: Gpu + 'static> EngineComposition<G> {
     /// only when the file cache shape changes, because
     /// UI_REFRESH settles every frame and cloning pack
     /// bytes per frame would dwarf the frame. Packs mount
-    /// over the shared bytes: the snapshot copies the
+    /// over the shared stores and directories: the snapshot copies the
     /// loose files only.
     fn stage_ui_loader(&mut self) {
         let host = &client_services_ref::<G>(&self.client_host).host;
         let stamp = (
             host.files.len(),
-            host.pack_files.len(),
+            host.packs.len(),
             host.files.values().map(Vec::len).sum::<usize>(),
         );
         if self.ui_snapshot_stamp != stamp
@@ -5404,6 +5553,173 @@ mod tests {
         );
     }
 
+    fn logged(requests: &[HostRequest]) -> Vec<&str> {
+        requests
+            .iter()
+            .filter_map(|r| match r {
+                HostRequest::Log { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn storage_persistence_facts_reach_the_console() {
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        let fact = |persistent, usage_bytes, quota_bytes| FrameInput {
+            now_ms: 0,
+            events: alloc::vec![HostEvent::StoragePersistence {
+                persistent,
+                usage_bytes,
+                quota_bytes,
+            }],
+            ..FrameInput::default()
+        };
+        let (_legs, requests) = engine.step(&fact(false, 10, Some(1000)));
+        let lines = logged(&requests);
+        assert!(
+            lines.contains(
+                &"raw page: storage persistence denied; the browser may evict saved settings and cached packs (10 of 1000 bytes used)"
+            ),
+            "denial is said, with the quota picture: {lines:?}"
+        );
+        let (_legs, requests) = engine.step(&fact(true, 7, None));
+        let lines = logged(&requests);
+        assert!(
+            lines.contains(&"raw page: storage is persistent (7 bytes used, quota unknown)"),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_handle_that_is_not_a_pack_is_reported_and_released() {
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        let shell = FakeShell::install(&mut engine);
+        let HostRequest::Storage(request) = engine.storage_request(StorageRequest {
+            id: 0,
+            kind: StorageKind::Fetch,
+            class: StorageClass::PackCache,
+            durability: StorageDurability::BestEffort,
+            path: String::from("baseoa/pak0.pk3"),
+            bytes: Vec::new(),
+            expected_checksum: Some(String::from("1234")),
+        }) else {
+            unreachable!()
+        };
+        assert!(engine.pending_storage.contains_key(&request.id));
+        let frame = FrameInput {
+            now_ms: 0,
+            storage: alloc::vec![StorageCompletion {
+                id: request.id,
+                result: Ok(shell.open(9, alloc::vec![7; 123])),
+            }],
+            ..FrameInput::default()
+        };
+        let (_legs, requests) = engine.step(&frame);
+        assert!(
+            !engine.pending_storage.contains_key(&request.id),
+            "the fetch is settled"
+        );
+        assert!(
+            logged(&requests)
+                .iter()
+                .any(|l| l.contains("baseoa/pak0.pk3") && l.contains("not a pack")),
+            "{:?}",
+            logged(&requests)
+        );
+        // The host keeps nothing open for it: a release goes
+        // out, naming the same pack and checksum.
+        assert!(
+            requests.iter().any(|r| matches!(
+                r,
+                HostRequest::Storage(r)
+                    if r.kind == StorageKind::ReleasePack
+                        && r.path == "baseoa/pak0.pk3"
+                        && r.expected_checksum.as_deref() == Some("1234")
+            )),
+            "{requests:?}"
+        );
+        assert!(
+            client_services::<StubGpu>(&mut engine.client_host)
+                .host
+                .packs
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_pack_answered_with_bytes_is_refused_not_held() {
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        let HostRequest::Storage(request) = engine.storage_request(StorageRequest {
+            id: 0,
+            kind: StorageKind::Fetch,
+            class: StorageClass::PackCache,
+            durability: StorageDurability::BestEffort,
+            path: String::from("baseoa/pak0.pk3"),
+            bytes: Vec::new(),
+            expected_checksum: None,
+        }) else {
+            unreachable!()
+        };
+        let (_legs, requests) = engine.step(&FrameInput {
+            storage: alloc::vec![StorageCompletion {
+                id: request.id,
+                result: Ok(StorageValue::Bytes(alloc::vec![1, 2, 3])),
+            }],
+            ..FrameInput::default()
+        });
+        assert!(
+            logged(&requests)
+                .iter()
+                .any(|l| l.contains("instead of a pack handle")),
+            "{:?}",
+            logged(&requests)
+        );
+        let host = &client_services::<StubGpu>(&mut engine.client_host).host;
+        assert!(host.packs.is_empty());
+        assert!(!host.files.contains_key("baseoa/pak0.pk3"));
+    }
+
+    #[test]
+    fn mounting_a_big_pack_reads_its_directory_only() {
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        let shell = FakeShell::install(&mut engine);
+        let HostRequest::Storage(request) = engine.storage_request(StorageRequest {
+            id: 0,
+            kind: StorageKind::Fetch,
+            class: StorageClass::PackCache,
+            durability: StorageDurability::BestEffort,
+            path: String::from("baseoa/pak0.pk3"),
+            bytes: Vec::new(),
+            expected_checksum: None,
+        }) else {
+            unreachable!()
+        };
+        let pack = stored_pack("vm/cgame.qvm", &alloc::vec![5u8; 3 << 20]);
+        let total = pack.len();
+        let value = shell.open(2, pack);
+        engine.step(&FrameInput {
+            storage: alloc::vec![StorageCompletion {
+                id: request.id,
+                result: Ok(value),
+            }],
+            ..FrameInput::default()
+        });
+        let host = &mut client_services::<StubGpu>(&mut engine.client_host).host;
+        assert_eq!(host.packs.len(), 1, "the pack mounted");
+        let read: usize = shell.reads.borrow().iter().sum();
+        assert!(
+            // The tail window (TAIL + 22) and the directory.
+            read <= 65_557 + 4096 && read < total / 20,
+            "mount read {read} of {total} bytes: {:?}",
+            shell.reads.borrow()
+        );
+        // One entry reads its own bytes and nothing more.
+        shell.reads.borrow_mut().clear();
+        assert_eq!(host.read_named("vm/cgame.qvm").unwrap().len(), 3 << 20);
+        assert!(shell.reads.borrow().iter().sum::<usize>() <= total);
+    }
+
     /// Stored (method 0) zip with one entry. PackedFile checks
     /// that the two headers agree, not the CRC itself, so any
     /// number that differs between packs will do.
@@ -5457,9 +5773,59 @@ mod tests {
         out
     }
 
+    /// A fake shell behind `storage.read_range`: packs by
+    /// handle, with a log of every read the engine made.
+    #[derive(Clone, Default)]
+    struct FakeShell {
+        packs: Rc<core::cell::RefCell<BTreeMap<u32, Vec<u8>>>>,
+        reads: Rc<core::cell::RefCell<Vec<usize>>>,
+    }
+
+    impl crate::pack_imports::ReadRange for FakeShell {
+        fn read_range(&self, handle: u32, offset: u64, dst: &mut [u8]) -> i32 {
+            let packs = self.packs.borrow();
+            let Some(bytes) = packs.get(&handle) else {
+                return crate::pack_imports::READ_BAD_HANDLE;
+            };
+            let at = offset as usize;
+            if at > bytes.len() {
+                return crate::pack_imports::READ_OUT_OF_RANGE;
+            }
+            let n = dst.len().min(bytes.len() - at);
+            dst[..n].copy_from_slice(&bytes[at..at + n]);
+            self.reads.borrow_mut().push(n);
+            n as i32
+        }
+    }
+
+    impl FakeShell {
+        /// The shell the engine's client host reads through.
+        fn install(engine: &mut EngineComposition<StubGpu>) -> Self {
+            let shell = Self::default();
+            client_services::<StubGpu>(&mut engine.client_host)
+                .host
+                .range = Rc::new(crate::pack_imports::RangeStore::new(
+                Box::new(shell.clone()) as Box<dyn crate::pack_imports::ReadRange>,
+            ));
+            shell
+        }
+
+        /// A pack the shell opened: the `Pack` answer for it.
+        fn open(&self, handle: u32, bytes: Vec<u8>) -> StorageValue {
+            let size_bytes = bytes.len() as u64;
+            self.packs.borrow_mut().insert(handle, bytes);
+            StorageValue::Pack {
+                handle,
+                size_bytes,
+                persisted: true,
+            }
+        }
+    }
+
     #[test]
     fn storage_completion_lands_in_cache_and_mounts_pack() {
         let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        let shell = FakeShell::install(&mut engine);
         let request = engine.storage_request(StorageRequest {
             id: 0,
             kind: StorageKind::Fetch,
@@ -5467,6 +5833,7 @@ mod tests {
             durability: StorageDurability::BestEffort,
             path: String::from("baseoa/pak0.pk3"),
             bytes: Vec::new(),
+            expected_checksum: None,
         });
         let id = match request {
             HostRequest::Storage(r) => r.id,
@@ -5477,18 +5844,22 @@ mod tests {
             now_ms: 16,
             storage: alloc::vec![StorageCompletion {
                 id,
-                result: Ok(StorageValue::Bytes(pack.clone())),
+                result: Ok(shell.open(3, pack.clone())),
             }],
             ..FrameInput::default()
         };
         engine.step(&frame);
-        // Held once, shared by the mounts; not a loose entry.
+        // Held once, in the pack store; not a loose entry.
         let host = &client_services::<StubGpu>(&mut engine.client_host).host;
-        assert_eq!(&*host.pack_files["baseoa/pak0.pk3"], &pack[..]);
+        let source = &host.packs["baseoa/pak0.pk3"];
+        assert_eq!(
+            runtime::vfs::read_vec(&*source.store, source.handle, 0, pack.len()).unwrap(),
+            pack
+        );
         assert!(!host.files.contains_key("baseoa/pak0.pk3"));
         assert!(Rc::ptr_eq(
-            &host.pack_files["baseoa/pak0.pk3"],
-            host.pack_bytes.values().next().unwrap()
+            &source.pack,
+            &host.pack_sources.values().next().unwrap().pack
         ));
         assert_eq!(
             client_services::<StubGpu>(&mut engine.client_host)
@@ -5536,6 +5907,7 @@ mod tests {
         // Menu shaders bind their images when the UI loads, so
         // a UI loaded before the texture packs stays white.
         let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        let shell = FakeShell::install(&mut engine);
         let (_legs, requests) = engine.step(&FrameInput {
             events: alloc::vec![gl_event()],
             ..FrameInput::default()
@@ -5558,11 +5930,7 @@ mod tests {
         // The UI pack lands first, then a refused fetch, then
         // the rest: the UI is readable throughout, and waits.
         let ui_pack = stored_pack("vm/ui.qvm", &ui_guest_image());
-        settle(
-            &mut engine,
-            fetches.remove(0),
-            Ok(StorageValue::Bytes(ui_pack)),
-        );
+        settle(&mut engine, fetches.remove(0), Ok(shell.open(1, ui_pack)));
         settle(
             &mut engine,
             fetches.remove(0),
@@ -5571,7 +5939,7 @@ mod tests {
         for id in fetches {
             assert!(!engine.ui_menu_active && !engine.ui_menu_failed);
             let pack = stored_pack("textures/a.tga", &id.to_le_bytes());
-            settle(&mut engine, id, Ok(StorageValue::Bytes(pack)));
+            settle(&mut engine, id, Ok(shell.open(10 + id as u32, pack)));
         }
         assert!(
             client_services::<StubGpu>(&mut engine.client_host)
@@ -5597,7 +5965,8 @@ mod tests {
     #[test]
     fn pack_snapshots_share_bytes() {
         // UI and server snapshots mount the same packs: one
-        // buffer per pack, never a copy per mount table.
+        // store entry and one central directory per pack,
+        // never a copy or a parse per mount table.
         let mut host = CompositionHost::default();
         let pack = stored_pack("vm/ui.qvm", b"ui-bytes");
         host.mount_pack_bytes("baseoa/pak0.pk3", &pack);
@@ -5609,11 +5978,199 @@ mod tests {
             Some(&b"ui-bytes"[..])
         );
         assert!(Rc::ptr_eq(
-            &host.pack_files["baseoa/pak0.pk3"],
-            &snapshot.pack_files["baseoa/pak0.pk3"]
+            &host.packs["baseoa/pak0.pk3"].pack,
+            &snapshot.packs["baseoa/pak0.pk3"].pack
         ));
-        // Host, its pack_bytes entry, the snapshot's two.
-        assert_eq!(Rc::strong_count(&host.pack_files["baseoa/pak0.pk3"]), 4);
+        // Host and snapshot each: path entry, mount entry, mount table.
+        assert_eq!(Rc::strong_count(&host.packs["baseoa/pak0.pk3"].pack), 6);
+    }
+
+    /// A zip of stored entries, as large as its entries.
+    fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut directory = Vec::new();
+        for (name, data) in entries {
+            let crc = runtime::vfs::block_checksum(data.iter().copied());
+            let header = out.len() as u32;
+            out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            out.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(data);
+            directory.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            directory.extend_from_slice(&[20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            directory.extend_from_slice(&crc.to_le_bytes());
+            directory.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            directory.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            directory.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            directory.extend_from_slice(&[0; 12]);
+            directory.extend_from_slice(&header.to_le_bytes());
+            directory.extend_from_slice(name.as_bytes());
+        }
+        let start = out.len() as u32;
+        out.extend_from_slice(&directory);
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(directory.len() as u32).to_le_bytes());
+        out.extend_from_slice(&start.to_le_bytes());
+        out.extend_from_slice(&[0; 2]);
+        out
+    }
+
+    /// Two 3 MiB fillers around three small entries: about
+    /// 6 MiB, so a read of the whole shows in the counters.
+    fn multi_megabyte_pack() -> Vec<u8> {
+        let filler = alloc::vec![0xa5u8; 3 << 20];
+        stored_zip(&[
+            ("fill/first.bin", &filler),
+            ("vm/ui.qvm", b"ui-bytes"),
+            ("scripts/a.shader", b"white { }"),
+            ("fill/second.bin", &filler),
+            ("vm/cgame.qvm", b"cgame-bytes"),
+        ])
+    }
+
+    /// Mounting, existence, pure checksums, restart, snapshots
+    /// and entry reads never read a whole pack: the counters
+    /// of the store answer, against a pack of several MiB.
+    #[test]
+    fn pack_operations_never_read_a_whole_pack() {
+        use runtime::vfs::{Directory, TAIL};
+        let pack = multi_megabyte_pack();
+        assert!(pack.len() > 6 << 20);
+        let mut host = CompositionHost::default();
+        host.mounts.clear(11);
+        host.memory.reset_stats();
+        let handle_bytes = host.memory.stats();
+        assert_eq!(handle_bytes.bytes, 0);
+        // Mount: the end of the file and the directory only.
+        assert!(host.mount_pack_bytes("baseoa/pak0.pk3", &pack).is_some());
+        let mounted = host.memory.stats();
+        let directory_length = {
+            let at = pack.windows(4).rposition(|w| w == b"PK\x05\x06").unwrap();
+            let end = &pack[at..];
+            u32::from_le_bytes(end[12..16].try_into().unwrap()) as u64
+        };
+        assert_eq!(mounted.reads, 2);
+        assert!(mounted.longest <= (TAIL + 22) as u64, "{mounted:?}");
+        assert!(mounted.bytes <= (TAIL + 22) as u64 + directory_length);
+        assert!(mounted.bytes < 128 << 10, "{mounted:?}");
+
+        // file_exists: the directory alone, no read at all.
+        assert!(host.exists_named("vm/ui.qvm"));
+        assert!(host.exists_named("baseoa/scripts/A.shader"));
+        assert!(!host.exists_named("vm/missing.qvm"));
+        assert!(RenderHost::file_exists(&mut host, "vm/cgame.qvm"));
+        assert_eq!(host.memory.stats(), mounted);
+
+        // Pure checksums: the same numbers as a parse of the whole
+        // file, from the directory read at mount.
+        let reference = {
+            let tail = &pack[pack.len() - (TAIL + 22)..];
+            let directory = Directory::locate(tail, pack.len() as u32).unwrap();
+            let records = &pack[directory.offset as usize..][..directory.length as usize];
+            Pack::new(&directory, records, 11)
+        };
+        let mut expected = Mounts::default();
+        expected.clear(11);
+        expected.mount_pack(MountId(1), b"baseoa", b"pak0.pk3", reference);
+        assert_eq!(host.mounts.loaded_checksums(), expected.loaded_checksums());
+        assert_eq!(
+            host.mounts.loaded_pure_checksums(),
+            expected.loaded_pure_checksums()
+        );
+        assert_eq!(host.memory.stats(), mounted);
+
+        // restart_packs: remount under a new feed, no read, and the
+        // pure checksum follows the feed.
+        host.restart_packs(222);
+        assert_eq!(host.memory.stats(), mounted);
+        assert_ne!(
+            host.mounts.loaded_pure_checksums(),
+            expected.loaded_pure_checksums()
+        );
+        expected.clear(222);
+        let again = host.packs["baseoa/pak0.pk3"].pack.clone();
+        expected.mount_pack(MountId(1), b"baseoa", b"pak0.pk3", again);
+        assert_eq!(
+            host.mounts.loaded_pure_checksums(),
+            expected.loaded_pure_checksums()
+        );
+        assert_eq!(host.mounts.loaded_checksums(), expected.loaded_checksums());
+
+        // pack_snapshot: no read, and the same directory.
+        let mut snapshot = host.pack_snapshot(host.mounts.feed());
+        assert_eq!(host.memory.stats(), mounted);
+        assert!(Rc::ptr_eq(
+            &host.packs["baseoa/pak0.pk3"].pack,
+            &snapshot.packs["baseoa/pak0.pk3"].pack
+        ));
+        assert_eq!(
+            snapshot.mounts.loaded_pure_checksums(),
+            host.mounts.loaded_pure_checksums()
+        );
+
+        // Single-entry reads, from the host and from the snapshot:
+        // the entry's header and data, never more than a part.
+        host.memory.reset_stats();
+        assert_eq!(
+            host.read_named("vm/ui.qvm").as_deref(),
+            Some(&b"ui-bytes"[..])
+        );
+        assert_eq!(
+            snapshot.read_named("vm/cgame.qvm").as_deref(),
+            Some(&b"cgame-bytes"[..])
+        );
+        let read = host.memory.stats();
+        assert!(read.longest <= u64::from(runtime::vfs::PART), "{read:?}");
+        assert!(read.bytes < 4096, "{read:?}");
+    }
+
+    /// The three failures of a range read, through the engine.
+    #[test]
+    fn pack_read_faults_fail_the_read_not_the_engine() {
+        use runtime::vfs::PackReadError;
+        let pack = multi_megabyte_pack();
+        // Bad handle: a released pack cannot be read, and a handle
+        // the store never issued does not mount.
+        let mut host = CompositionHost::default();
+        host.mount_pack_bytes("baseoa/pak0.pk3", &pack).unwrap();
+        let handle = host.packs["baseoa/pak0.pk3"].handle;
+        assert!(host.read_named("vm/ui.qvm").is_some());
+        host.memory.release(handle);
+        assert_eq!(host.read_named("vm/ui.qvm"), None);
+        let store: Rc<dyn PackStore> = host.memory.clone();
+        assert!(
+            host.mount_pack("baseoa/pak9.pk3", store, PackHandle(77))
+                .is_none()
+        );
+        // Out of range and I/O: the entry read fails once and the
+        // next read works. Reads 0 and 1 are the mount's.
+        for error in [PackReadError::OutOfRange, PackReadError::Io] {
+            let mut host = CompositionHost::default();
+            host.mount_pack_bytes("baseoa/pak0.pk3", &pack).unwrap();
+            host.memory.fail_read(0, error);
+            assert_eq!(host.read_named("vm/ui.qvm"), None, "{error:?}");
+            assert_eq!(
+                host.read_named("vm/ui.qvm").as_deref(),
+                Some(&b"ui-bytes"[..])
+            );
+        }
+        // A failure while the directory is read: not mounted, and
+        // a retry mounts.
+        for (after, error) in [(0, PackReadError::Io), (1, PackReadError::OutOfRange)] {
+            let mut host = CompositionHost::default();
+            host.memory.fail_read(after, error);
+            assert!(host.mount_pack_bytes("baseoa/pak0.pk3", &pack).is_none());
+            assert!(host.packs.is_empty());
+            assert!(host.mount_pack_bytes("baseoa/pak0.pk3", &pack).is_some());
+        }
     }
 
     #[test]
@@ -6476,6 +7033,7 @@ mod tests {
                     r,
                     HostRequest::Storage(StorageRequest {
                         kind: StorageKind::Fetch,
+                        expected_checksum: None,
                         ..
                     })
                 )),

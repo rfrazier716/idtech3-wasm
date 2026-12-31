@@ -70,8 +70,8 @@ PORT = int(os.environ.get("HARNESS_PORT", "0"))
 # later names are searched first, so pak6-patch088 wins
 # over pak0.
 BASEOA_PAKS = [
-    "pak0.pk3", "pak1-maps.pk3", "pak2-players.pk3",
-    "pak4-textures.pk3", "pak5-TA.pk3", "pak6-misc.pk3",
+    "pak0.pk3", "pak1-maps.pk3", "pak2-players-mature.pk3",
+    "pak2-players.pk3", "pak4-textures.pk3", "pak5-TA.pk3", "pak6-misc.pk3",
     "pak6-patch085.pk3", "pak6-patch088.pk3",
 ]
 
@@ -246,7 +246,7 @@ def _build_serve_dir(dist: Path, full: bool, extra_files,
                      serve: Path) -> None:
     """Temp tree the raw page boots from.
 
-    raw.html/host.js/host_web.wasm symlink from dist. The
+    raw.html, host.js, the engine worker scripts and host_web.wasm symlink from dist. The
     harness pack serves as baseoa/pak0.pk3 unless full,
     when the dist pack set serves under its own names.
     Extra .pk3 files take free pak slots and loose extra
@@ -259,7 +259,7 @@ def _build_serve_dir(dist: Path, full: bool, extra_files,
     """
     serve.mkdir(parents=True, exist_ok=True)
     (serve / "baseoa").mkdir(exist_ok=True)
-    for name in ("raw.html", "host.js", "host_web.wasm"):
+    for name in ("raw.html", "host.js", "host_web.wasm", "engine-client.js", "engine-worker-core.js", "engine-worker.js"):
         (serve / name).symlink_to((dist / name).resolve())
     occupied = {}
     if full:
@@ -341,7 +341,8 @@ def _launch_browser(p, args):
                 "webgl.force-enabled": True,
                 "webgl.disabled": False,
                 "gfx.webrender.software": True,
-                "layers.acceleration.disabled": True})
+                "layers.acceleration.disabled": True,
+                "dom.quotaManager.temporaryStorage.fixedLimit": 4194304})
     return p.chromium.launch(
         executable_path=os.environ.get("CHROME_HEADLESS_SHELL"),
         args=["--use-gl=angle", "--use-angle=swiftshader",
@@ -747,8 +748,18 @@ def manual_stepping(args, cmds, dist) -> int:
             return 1
         print(f"run{run}: {len(trace)} probes, final {json.dumps(trace[-1])}")
         runs.append(trace)
-    ok = len(runs[0]) == len(MANUAL_SESSION) + 2 and runs[0] == runs[1]
-    diffs = [i for i, (a, b) in enumerate(zip(*runs)) if a != b]
+    # heap_bytes is the wasm allocator high-water mark; pack
+    # fetch timing interleaves with stepping, so growth timing
+    # legitimately differs between runs (#168). Game state,
+    # io counters, and every other probe field must match
+    # exactly; heap is bounded by the resource checks instead.
+    def normalized(trace):
+        return [{k: v for k, v in probe.items()
+                 if k != "heap_bytes"} for probe in trace]
+    ok = (len(runs[0]) == len(MANUAL_SESSION) + 2
+          and normalized(runs[0]) == normalized(runs[1]))
+    diffs = [i for i, (a, b) in enumerate(
+        zip(normalized(runs[0]), normalized(runs[1]))) if a != b]
     print(f"probe diff: {len(diffs)} steps differ"
           + (f" (first {diffs[0]}: {runs[0][diffs[0]]} vs "
              f"{runs[1][diffs[0]]})" if diffs else ""))

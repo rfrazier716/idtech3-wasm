@@ -210,7 +210,11 @@ sessions with real browser input. The product page has none of it.
   machine speed.
 - `__rawHost.probe()` (and the return value of `step`) is a
   read-only JSON view of composition state: steps run, heap bytes,
-  packs mounted, menu active, key catcher, the UI cursor as drawn
+  packs mounted, the bytes their central directories hold
+  (`pack_dir_bytes`) and the weight of the archives at rest
+  (`pack_open_bytes`), `io` (the debug worker's tap on pack
+  reads, downloads and archive bytes handed over as values),
+  menu active, key catcher, the UI cursor as drawn
   (centre of the last stretch-pic with the UI's cursor shader, in
   canvas pixels), client session state, map, snapshot (valid,
   server time, number, entity count), the player (client number,

@@ -114,6 +114,7 @@ emcc/em++ scoped to the engine configure.
 | Fetch OpenArena assets -> `dist/baseoa/` | `./tools/fetch-assets.sh` |
 | Build minimal harness pack | `python3 tools/make-harness-pack.py` |
 | End-to-end scenarios and core journeys (setup: "End-to-end tests") | `.venv/bin/idt3-e2e harness/e2e/games/openarena`, `.venv/bin/python harness/e2e/journey.py --journeys` |
+| Resource E2E: heap, residency and range-read bounds at the menu and in a map (the `resources` checks of the repeatable journey), and cold vs warm boot over one OPFS | `.venv/bin/python harness/e2e/journey.py --tier repeatable`, `.venv/bin/python harness/e2e/warm_boot.py` |
 | Serve / play in browser | `python3 -m http.server -d dist 8000` |
 | Smoke: menu boot + screenshot | `.venv/bin/python harness/smoke.py` |
 | Smoke: map load | `.venv/bin/python harness/smoke.py --map aggressor --wait-frames 1200` |

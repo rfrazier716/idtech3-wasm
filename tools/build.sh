@@ -35,21 +35,25 @@ esac
 if [ "$mode" = debug ]; then
     out=dist-debug
     page=web/raw-debug.html
+    worker=web/engine-worker-debug.js
     map=build/host_web-debug.map
     IDT3_HARNESS=1 ./tools/build-host-web.sh
 elif [ "$mode" = push-cube ]; then
     out=dist-pushcube
     page=web/raw.html
+    worker=web/engine-worker.js
     map=build/host_web-pushcube.map
     IDT3_HARNESS=0 IDT3_PUSH_CUBE=1 IDT3_LEGACY_QVM=0 ./tools/build-host-web.sh
 elif [ "$mode" = no-game ]; then
     out=dist-nogame
     page=web/raw.html
+    worker=web/engine-worker.js
     map=build/host_web-nogame.map
     IDT3_HARNESS=0 IDT3_LEGACY_QVM=0 ./tools/build-host-web.sh
 else
     out=dist
     page=web/raw.html
+    worker=web/engine-worker.js
     map=build/host_web.map
     IDT3_HARNESS=0 ./tools/build-host-web.sh
 fi
@@ -58,6 +62,8 @@ mkdir -p "$out" build
 cp dist-host/host_web.wasm "$out/host_web.wasm"
 cp dist-host/host_web.map "$map"
 cp web/host.js "$out/host.js"
+cp web/engine-client.js web/engine-worker-core.js "$out/"
+cp "$worker" "$out/engine-worker.js"
 cp "$page" "$out/raw.html"
 cp web/index.html "$out/index.html"
 if [ "$mode" = debug ] || [ "$mode" = push-cube ]; then

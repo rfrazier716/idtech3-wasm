@@ -31,8 +31,16 @@
       "check": "console_clean"
     },
     {
-      "check": "heap",
-      "max_mb": 1024
+      "check": "resources",
+      "report": true,
+      "min_archive_ratio": 3,
+      "max_dir_mb": 1,
+      "max_read_mb": 1,
+      "name": "menu",
+      "max_heap_mb": 48,
+      "max_pack_fraction": 0.25,
+      "max_boot_read_mb": 3,
+      "max_total_read_mb": 4
     },
     {
       "do": "phase",
@@ -140,8 +148,16 @@
       }
     },
     {
-      "check": "heap",
-      "max_mb": 1024
+      "check": "resources",
+      "report": true,
+      "min_archive_ratio": 3,
+      "max_dir_mb": 1,
+      "max_read_mb": 1,
+      "name": "in-map",
+      "max_heap_mb": 160,
+      "max_pack_fraction": 0.9,
+      "max_boot_read_mb": 3,
+      "max_total_read_mb": 64
     },
     {
       "do": "phase",
@@ -378,6 +394,18 @@
       "check": "game_time",
       "since": "rejoined",
       "runs": true
+    },
+    {
+      "check": "resources",
+      "report": true,
+      "min_archive_ratio": 3,
+      "max_dir_mb": 1,
+      "max_read_mb": 1,
+      "name": "rejoined",
+      "max_heap_mb": 160,
+      "max_pack_fraction": 0.9,
+      "max_boot_read_mb": 3,
+      "max_total_read_mb": 96
     }
   ]
 }

@@ -91,6 +91,9 @@ pub struct Pack {
     /// Entries sorted by name. Of several with one name the last comes first.
     index: Vec<u32>,
     files: u32,
+    /// CRCs of the files that are not empty, in directory order: what both
+    /// checksums are made of.
+    contents: Vec<u32>,
     checksum: u32,
     pure_checksum: u32,
 }
@@ -104,6 +107,7 @@ impl Pack {
             names: Vec::new(),
             index: Vec::new(),
             files: directory.files,
+            contents: Vec::new(),
             checksum: 0,
             pure_checksum: 0,
         };
@@ -127,7 +131,8 @@ impl Pack {
             }
         }
         pack.checksum = digest::checksum(contents.iter().copied());
-        pack.pure_checksum = digest::checksum([feed].into_iter().chain(contents));
+        pack.contents = contents;
+        pack.pure_checksum = pack.pure_checksum_for(feed);
         let mut index: Vec<u32> = (0..pack.entries.len() as u32).collect();
         index.sort_unstable_by(|&a, &b| {
             path::compare(pack.name(a), pack.name(b)).then(Reverse(a).cmp(&Reverse(b)))
@@ -160,6 +165,16 @@ impl Pack {
         (0..self.entries.len() as u32).map(|entry| self.name(entry))
     }
 
+    /// Bytes this directory holds in memory: entries, names, the
+    /// sorted index and the content checksums. Nothing of the
+    /// archive's file data is among them.
+    pub fn resident_bytes(&self) -> usize {
+        self.entries.len() * core::mem::size_of::<Entry>()
+            + self.names.len()
+            + self.index.len() * core::mem::size_of::<u32>()
+            + self.contents.len() * core::mem::size_of::<u32>()
+    }
+
     /// The number of files the pack claims to have.
     pub fn files(&self) -> u32 {
         self.files
@@ -170,9 +185,16 @@ impl Pack {
         self.checksum
     }
 
-    /// The same, but different for every server start.
+    /// The same, but different for every server start. Under the feed the
+    /// pack was read with.
     pub fn pure_checksum(&self) -> u32 {
         self.pure_checksum
+    }
+
+    /// The pure checksum under another feed, so one directory can be mounted
+    /// by several tables that each have a feed of their own.
+    pub fn pure_checksum_for(&self, feed: u32) -> u32 {
+        digest::checksum([feed].into_iter().chain(self.contents.iter().copied()))
     }
 }
 

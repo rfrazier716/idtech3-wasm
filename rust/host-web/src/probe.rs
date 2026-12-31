@@ -44,6 +44,7 @@ fn quoted(bytes: &[u8]) -> String {
 /// One JSON object; `steps` and `heap_bytes` come from the
 /// wasm shell, which owns them.
 pub fn probe<G: Gpu>(engine: &EngineComposition<G>, steps: u32, heap_bytes: u64) -> String {
+    let packs = &crate::composition::client_services_ref::<G>(&engine.client_host).host;
     let core = &engine.client_host.state.core;
     let snap = &core.snap;
     let p = &snap.player;
@@ -62,6 +63,7 @@ pub fn probe<G: Gpu>(engine: &EngineComposition<G>, steps: u32, heap_bytes: u64)
     format!(
         concat!(
             "{{\"steps\":{},\"heap_bytes\":{},\"packs\":{},",
+            "\"pack_dir_bytes\":{},\"pack_open_bytes\":{},",
             "\"menu\":{},\"menu_failed\":{},\"server\":{},",
             "\"catcher\":{},\"cursor\":{},",
             "\"state\":\"{}\",\"map\":{},\"snap\":{{\"valid\":{},",
@@ -72,10 +74,13 @@ pub fn probe<G: Gpu>(engine: &EngineComposition<G>, steps: u32, heap_bytes: u64)
         ),
         steps,
         heap_bytes,
-        crate::composition::client_services_ref::<G>(&engine.client_host)
-            .host
-            .pack_bytes
-            .len(),
+        packs.pack_sources.len(),
+        packs
+            .pack_sources
+            .values()
+            .map(|source| source.pack.resident_bytes() as u64)
+            .sum::<u64>(),
+        packs.range.open_bytes(),
         engine.ui_menu_active,
         engine.ui_menu_failed,
         engine.server_running,

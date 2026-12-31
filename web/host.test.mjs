@@ -1048,6 +1048,37 @@ test("queue overflow drops oldest and synthesizes releases", () => {
   host.detach();
 });
 
+test("Present finishes the frame on a worker's OffscreenCanvas only", async () => {
+  // A worker context queues GL commands to another thread; a
+  // frame heavier than the pace it is issued at grows the queue
+  // until the canvas never shows. finish() bounds it to one frame.
+  const finishesOver = async (makeCanvas) => {
+    const canvas = makeCanvas();
+    const finishes = [];
+    canvas.gl.finish = () => finishes.push("finish");
+    const { host } = makeHost({ canvas });
+    await host.execute({ type: "Present" });
+    const beforeContext = finishes.length;
+    await host.execute({ type: "CreateGlContext", attributes: {} });
+    await host.execute({ type: "Present" });
+    await host.execute({ type: "Present" });
+    host.detach();
+    return { beforeContext, total: finishes.length };
+  };
+  const saved = globalThis.OffscreenCanvas;
+  class FakeOffscreen extends FakeCanvas {}
+  globalThis.OffscreenCanvas = FakeOffscreen;
+  try {
+    assert.deepEqual(await finishesOver(() => new FakeOffscreen()),
+      { beforeContext: 0, total: 2 }, "one finish per Present once a context exists");
+    assert.deepEqual(await finishesOver(() => new FakeCanvas()),
+      { beforeContext: 0, total: 0 }, "a page canvas is not finished");
+  } finally {
+    if (saved === undefined) delete globalThis.OffscreenCanvas;
+    else globalThis.OffscreenCanvas = saved;
+  }
+});
+
 test("capabilities, presentation requests, unknown types", async () => {
   const seen = [];
   const { host } = makeHost({
@@ -1163,16 +1194,79 @@ class FakeFileHandle {
     };
   }
   async move(dir, name) {
+    if (dir.locks.get(name)?.count > 0) {
+      const err = new Error("target is open elsewhere");
+      err.name = "NoModificationAllowedError";
+      throw err;
+    }
     dir.files.set(name, this.dir.files.get(this.name));
     this.dir.files.delete(this.name);
+  }
+  // Sync access handles as a worker has them: exclusive
+  // read-write, or shared read-only where the browser has
+  // modes (dir.supportsModes). Writes past the end grow the
+  // file; a write beyond dir.capacityBytes throws as quota.
+  async createSyncAccessHandle(options) {
+    const dir = this.dir;
+    const name = this.name;
+    const lock = dir.locks.get(name) ?? { mode: null, count: 0 };
+    dir.locks.set(name, lock);
+    const readOnly = dir.supportsModes && options?.mode === "read-only";
+    if (lock.count > 0 && !(readOnly && lock.mode === "read-only")) {
+      const err = new Error("locked");
+      err.name = "NoModificationAllowedError";
+      throw err;
+    }
+    lock.mode = readOnly ? "read-only" : "readwrite";
+    lock.count++;
+    let closed = false;
+    const file = () => dir.files.get(name);
+    return {
+      getSize: () => file().length,
+      read(dst, { at }) {
+        const n = Math.max(0, Math.min(dst.length, file().length - at));
+        dst.set(file().subarray(at, at + n));
+        return n;
+      },
+      write(bytes, { at }) {
+        if (readOnly) throw new TypeError("read-only handle");
+        const end = at + bytes.length;
+        const treeBytes = (d) => [...d.files.values()].reduce((n, b) => n + b.length, 0)
+          + [...d.dirs.values()].reduce((n, c) => n + treeBytes(c), 0);
+        const root = dir.root;
+        const grows = Math.max(0, end - file().length);
+        if ((dir.capacityBytes !== undefined && end > dir.capacityBytes) ||
+            (root.totalCapacityBytes !== undefined && treeBytes(root) + grows > root.totalCapacityBytes)) {
+          const err = new Error("quota");
+          err.name = "QuotaExceededError";
+          throw err;
+        }
+        const old = file();
+        const next = new Uint8Array(Math.max(old.length, end));
+        next.set(old);
+        next.set(bytes, at);
+        dir.files.set(name, next);
+        return bytes.length;
+      },
+      truncate(size) { dir.files.set(name, file().slice(0, size)); },
+      flush() {},
+      close() {
+        if (closed) return;
+        closed = true;
+        lock.count--;
+        lock.mode = lock.count ? lock.mode : null;
+      },
+    };
   }
 }
 
 class FakeDirHandle {
-  constructor() {
+  constructor(root) {
     this.kind = "directory";
+    this.root = root ?? this;
     this.dirs = new Map();
     this.files = new Map();
+    this.locks = new Map();
   }
   async getDirectoryHandle(name, { create = false } = {}) {
     if (!this.dirs.has(name)) {
@@ -1181,7 +1275,10 @@ class FakeDirHandle {
         err.name = "NotFoundError";
         throw err;
       }
-      this.dirs.set(name, new FakeDirHandle());
+      const dir = new FakeDirHandle(this.root);
+      dir.supportsModes = this.supportsModes;
+      dir.capacityBytes = this.capacityBytes;
+      this.dirs.set(name, dir);
     }
     return this.dirs.get(name);
   }
@@ -1209,15 +1306,18 @@ class FakeDirHandle {
   }
 }
 
-function fakeOpfsNavigator(persisted) {
+function fakeOpfsNavigator(persisted, { supportsModes = true, capacityBytes, totalCapacityBytes, quota = 1000000 } = {}) {
   const root = new FakeDirHandle();
+  root.totalCapacityBytes = totalCapacityBytes;
+  root.supportsModes = supportsModes;
+  root.capacityBytes = capacityBytes;
   return {
     root,
     navigator: {
       storage: {
         getDirectory: async () => root,
         persist: async () => persisted,
-        estimate: async () => ({ usage: 12, quota: 1000000 }),
+        estimate: async () => ({ usage: 12, quota }),
       },
     },
   };
@@ -1320,32 +1420,76 @@ test("persist denial is a capability fact", async () => {
   assert.equal(fact.persistent, false);
 });
 
-test("pack fetch caches by checksum key, progress, then cache hit", async () => {
+// A response whose body arrives in the given chunks.
+function chunkedResponse(chunks, { length } = {}) {
+  const total = length ?? chunks.reduce((n, c) => n + c.length, 0);
+  let at = 0;
+  return {
+    ok: true,
+    status: 200,
+    headers: { get: (name) => name === "content-length" ? String(total) : null },
+    body: {
+      getReader: () => ({
+        read: async () => at < chunks.length
+          ? { done: false, value: chunks[at++] }
+          : { done: true },
+      }),
+    },
+  };
+}
+
+function packRequest(id, kind, extra = {}) {
+  return {
+    id, kind, class: "PackCache", durability: "BestEffort",
+    path: "baseoa/pak9.pk3", url: "https://assets.example/pak9.pk3", ...extra,
+  };
+}
+
+test("pack fetch answers a handle, streams once, then opens without the network", async () => {
   let fetches = 0;
-  const payload = new Uint8Array([9, 8, 7, 6]);
   const host = createMemoryStorageHost({
     fetch: async () => {
       fetches++;
-      return {
-        ok: true,
-        status: 200,
-        headers: { get: () => String(payload.length) },
-        arrayBuffer: async () => payload.slice().buffer,
-      };
+      return chunkedResponse([Uint8Array.of(9, 8), Uint8Array.of(7, 6)]);
     },
   });
   const progress = [];
-  const request = {
-    id: 1, kind: "Fetch", class: "PackCache", durability: "BestEffort",
-    path: packCacheKey("baseoa/pak9.pk3", "deadbeef").slice("packs/".length),
-    url: "https://assets.example/pak9.pk3",
-  };
-  const first = await host.execute(request, (p) => progress.push(p));
-  assert.deepEqual([...first.result.value.bytes], [9, 8, 7, 6]);
-  assert.deepEqual(progress, [{ id: 1, receivedBytes: 4, totalBytes: 4 }]);
-  const second = await host.execute({ ...request, id: 2 });
-  assert.deepEqual([...second.result.value.bytes], [9, 8, 7, 6]);
+  const first = await host.execute(
+    packRequest(1, "Fetch", { checksum: "deadbeef" }),
+    (p) => progress.push(p),
+  );
+  assert.equal(first.result.ok, true);
+  assert.deepEqual(first.result.value, { type: "Pack", handle: 1, sizeBytes: 4, persisted: false });
+  assert.deepEqual(progress, [
+    { id: 1, receivedBytes: 2, totalBytes: 4 },
+    { id: 1, receivedBytes: 4, totalBytes: 4 },
+  ]);
+  assert.deepEqual([...host.blobs.get("packs/deadbeef/pak9.pk3")], [9, 8, 7, 6]);
+  // Range reads: inside, at the end, past the end, bad handle.
+  const dst = new Uint8Array(3);
+  assert.equal(host.readRange(1, 1n, dst), 3);
+  assert.deepEqual([...dst], [8, 7, 6]);
+  assert.equal(host.readRange(1, 3n, dst), 1, "short at the end of the pack");
+  assert.equal(host.readRange(1, 4n, dst), 0);
+  assert.equal(host.readRange(1, 5n, dst), -2);
+  assert.equal(host.readRange(77, 0n, dst), -1);
+  // A second fetch of the same pack is the same handle, no network.
+  const second = await host.execute(packRequest(2, "Fetch", { checksum: "deadbeef" }));
+  assert.equal(second.result.value.handle, 1);
   assert.equal(fetches, 1);
+  // Release closes the handle; the file stays, so a later fetch
+  // opens it again without a download.
+  const released = await host.execute(packRequest(3, "ReleasePack", { checksum: "deadbeef" }));
+  assert.equal(released.result.ok, true);
+  assert.equal(host.readRange(1, 0n, dst), -1);
+  const again = await host.execute(packRequest(4, "Fetch", { checksum: "deadbeef" }));
+  assert.equal(again.result.ok, true);
+  assert.equal(again.result.value.type, "Pack");
+  assert.equal(fetches, 1);
+  // Releasing what is not open is loud.
+  const twice = await host.execute(packRequest(5, "ReleasePack", { checksum: "nope" }));
+  assert.equal(twice.result.error, "Failed");
+  assert.match(twice.result.message, /no open pack for packs\/nope\/pak9\.pk3/);
 });
 
 test("missing pak fetch reports HttpStatus; cancel reports Cancelled", async () => {
@@ -1553,6 +1697,123 @@ test("wire codec refuses unknown shapes loudly", () => {
   assert.throws(() => decodeHostRequests(Uint8Array.of(1, 2, 3)), /bad magic/);
 });
 
+// Pack contract surface (#168 slice 2). The hex strings are the
+// same bytes rust/host-web/src/wire.rs pins, so the Rust encoder
+// and this decoder/encoder cannot drift apart.
+const PACK_FRAME_HEX =
+  "4944543301010000000000000000000000000000000001000000020000000000000001050300000000f2052a01000000010000000000000000";
+const RELEASE_REQUEST_HEX =
+  "49445433010100000001070000000000000008000005000000702e706b330000000001020000006162";
+const fromHex = (hex) => Uint8Array.from(hex.match(/../g), (b) => parseInt(b, 16));
+const toHex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+test("StorageValue::Pack encodes as tag 5 with a 64-bit size", () => {
+  const bytes = encodeFrameInput({
+    nowMs: 1,
+    gamepadsRevealed: false,
+    storage: [{
+      id: 2,
+      result: {
+        ok: true,
+        value: { type: "Pack", handle: 3, sizeBytes: 5_000_000_000, persisted: true },
+      },
+    }],
+  });
+  assert.equal(toHex(bytes), PACK_FRAME_HEX);
+  // Existing values keep their tags: Written (2) still has persisted.
+  const written = encodeFrameInput({
+    nowMs: 1,
+    gamepadsRevealed: false,
+    storage: [{ id: 2, result: { ok: true, value: { type: "Written", persisted: true } } }],
+  });
+  // ok flag, tag 2, persisted, then empty progress and random lists.
+  assert.ok(toHex(written).endsWith("01" + "02" + "01" + "00000000" + "00000000"));
+});
+
+test("ReleasePack requests decode with and without an expected checksum", () => {
+  const [release] = decodeHostRequests(fromHex(RELEASE_REQUEST_HEX));
+  assert.equal(release.type, "Storage");
+  assert.deepEqual(
+    { ...release.request, bytes: [...release.request.bytes] },
+    {
+      id: 7, kind: "ReleasePack", class: "PackCache", durability: "BestEffort",
+      path: "p.pk3", bytes: [], checksum: "ab",
+    },
+  );
+  // The same request without a checksum ends in one zero flag.
+  const bare = fromHex(RELEASE_REQUEST_HEX).slice(0, -6);
+  bare[bare.length - 1] = 0;
+  const [plain] = decodeHostRequests(bare);
+  assert.equal(plain.request.kind, "ReleasePack");
+  assert.equal(plain.request.checksum, null);
+  // Truncating the checksum is an error, not a silent null.
+  assert.throws(
+    () => decodeHostRequests(fromHex(RELEASE_REQUEST_HEX).slice(0, -1)),
+    /truncated/,
+  );
+});
+
+test("pack completions and persistence facts settle through the wasm", async () => {
+  const host = await load();
+  host.queueFrame({
+    nowMs: 16,
+    hiddenMs: 0,
+    gamepadsRevealed: false,
+    events: [
+      { type: "StoragePersistence", persistent: false, usageBytes: 10, quotaBytes: 1000 },
+    ],
+    // No request is pending under id 2: the wasm must still decode
+    // the Pack value and ignore the stray completion.
+    storage: [{
+      id: 2,
+      result: {
+        ok: true,
+        value: { type: "Pack", handle: 3, sizeBytes: 5_000_000_000, persisted: true },
+      },
+    }],
+  });
+  const logs = host.takeRequests().filter((r) => r.type === "Log").map((r) => r.text);
+  assert.ok(
+    logs.includes(
+      "raw page: storage persistence denied; the browser may evict saved settings and cached packs (10 of 1000 bytes used)",
+    ),
+    logs.join("\n"),
+  );
+  host.destroy();
+});
+
+test("pack requests key by expected checksum", async () => {
+  const host = createMemoryStorageHost({ persisted: true });
+  const request = (id, kind, extra = {}) => ({
+    id, kind, class: "PackCache", durability: "BestEffort",
+    path: "baseoa/pak0.pk3", ...extra,
+  });
+  const wrote = await host.execute(
+    request(1, "Write", { bytes: Uint8Array.of(7), checksum: "1234" }),
+  );
+  assert.equal(wrote.result.ok, true);
+  // Only the same checksum finds it; a checksum-less read is the
+  // old unkeyed path and sees nothing.
+  const same = await host.execute(request(2, "Read", { checksum: "1234" }));
+  assert.deepEqual([...same.result.value.bytes], [7]);
+  const other = await host.execute(request(3, "Read", { checksum: "9999" }));
+  assert.equal(other.result.error, "NotFound");
+  const unkeyed = await host.execute(request(4, "Read"));
+  assert.equal(unkeyed.result.error, "NotFound");
+  const names = await host.execute(request(5, "List", { path: "x", checksum: "1234" }));
+  assert.equal(names.result.ok, true);
+  // A checksum is one word-character segment, and only for packs.
+  for (const checksum of ["../x", "a/b", ""]) {
+    const bad = await host.execute(request(6, "Read", { checksum }));
+    assert.equal(bad.result.error, "Denied", checksum);
+  }
+  const user = await host.execute({
+    id: 7, kind: "Read", class: "UserState", durability: "BestEffort",
+    path: "baseoa/q3config.cfg", checksum: "1234",
+  });
+  assert.equal(user.result.error, "Denied");
+});
+
 test("audio, capture, random, and endpoint requests settle", async () => {
   const submitted = [];
   let closedEndpoints = [];
@@ -1706,4 +1967,326 @@ test("appends to one file issued together keep their order", async () => {
   });
   await Promise.all([append(1, "one "), append(2, "two "), append(3, "three")]);
   assert.equal(new TextDecoder().decode(files.get("a.dm_71")), "one two three");
+});
+
+// ---- pack storage in a worker: OPFS sync access handles ----
+
+const opfsPack = (navigator, extra = {}) => createOpfsStorageHost({
+  navigator, lockRetries: 2, lockRetryMs: 1, ...extra,
+});
+
+test("OPFS pack: streams to a temp file, renames, reads by range, reopens warm", async () => {
+  const { root, navigator } = fakeOpfsNavigator(true);
+  let fetches = 0;
+  const payload = Uint8Array.from({ length: 300 }, (_, i) => i & 255);
+  const host = opfsPack(navigator, {
+    fetch: async () => {
+      fetches++;
+      return chunkedResponse([payload.slice(0, 100), payload.slice(100, 250), payload.slice(250)]);
+    },
+  });
+  await host.persistence();
+  const progress = [];
+  const first = await host.execute(packRequest(1, "Fetch"), (p) => progress.push(p.receivedBytes));
+  assert.equal(first.result.ok, true, JSON.stringify(first.result));
+  assert.deepEqual(first.result.value, { type: "Pack", handle: 1, sizeBytes: 300, persisted: true });
+  assert.deepEqual(progress, [100, 250, 300]);
+  // Whole and in place; no temp file left in the pack folder.
+  const dir = root.dirs.get("packs").dirs.get("baseoa");
+  assert.deepEqual([...dir.files.keys()], ["pak9.pk3"]);
+  const dst = new Uint8Array(50);
+  assert.equal(host.readRange(1, 125n, dst), 50);
+  assert.deepEqual([...dst], [...payload.subarray(125, 175)]);
+  // A new executor over the same storage (the next boot): zero
+  // network, the file is opened and nothing else.
+  host.closeAll();
+  const warm = opfsPack(navigator, { fetch: async () => { throw new Error("network used"); } });
+  const second = await warm.execute(packRequest(2, "Fetch"));
+  assert.equal(second.result.ok, true, JSON.stringify(second.result));
+  assert.equal(second.result.value.sizeBytes, 300);
+  assert.equal(fetches, 1);
+  // Release closes the access handle, so the file can be replaced.
+  assert.equal(dir.locks.get("pak9.pk3").count, 1);
+  await warm.execute(packRequest(3, "ReleasePack"));
+  assert.equal(dir.locks.get("pak9.pk3").count, 0);
+});
+
+test("OPFS pack: a short body leaves no pack and no temp file", async () => {
+  const { root, navigator } = fakeOpfsNavigator(false);
+  const host = opfsPack(navigator, {
+    fetch: async () => chunkedResponse([Uint8Array.of(1, 2, 3)], { length: 10 }),
+  });
+  const result = await host.execute(packRequest(1, "Fetch"));
+  assert.equal(result.result.ok, false);
+  assert.equal(result.result.error, "Network");
+  const dir = root.dirs.get("packs").dirs.get("baseoa");
+  assert.deepEqual([...dir.files.keys()], []);
+});
+
+test("OPFS pack: quota refusal fails loudly with exact numbers, nothing held", async () => {
+  const { root, navigator } = fakeOpfsNavigator(false, { capacityBytes: 150, quota: 1000 });
+  const errors = [];
+  const original = console.error;
+  console.error = (...args) => errors.push(args.join(" "));
+  try {
+    const host = opfsPack(navigator, {
+      fetch: async () => chunkedResponse([new Uint8Array(100), new Uint8Array(100)]),
+    });
+    const result = await host.execute(packRequest(1, "Fetch"));
+    assert.equal(result.result.ok, false);
+    assert.equal(result.result.error, "QuotaExceeded");
+    assert.equal(result.result.neededBytes, 200);
+    assert.equal(result.result.availableBytes, 988);
+    assert.equal(host.readRange(1, 0n, new Uint8Array(1)), -1, "no handle was given out");
+  } finally {
+    console.error = original;
+  }
+  assert.match(errors.join("\n"), /pack packs\/baseoa\/pak9\.pk3 cannot be stored: .*QuotaExceeded/);
+  const dir = root.dirs.get("packs").dirs.get("baseoa");
+  assert.deepEqual([...dir.files.keys()], [], "the partial temp file is removed");
+});
+
+test("OPFS pack: a second tab reads the same cache read-only", async () => {
+  const { navigator } = fakeOpfsNavigator(false, { supportsModes: true });
+  const fetch = async () => chunkedResponse([Uint8Array.of(1, 2, 3, 4)]);
+  const one = opfsPack(navigator, { fetch });
+  const two = opfsPack(navigator, { fetch: async () => { throw new Error("network used"); } });
+  assert.equal((await one.execute(packRequest(1, "Fetch"))).result.ok, true);
+  const second = await two.execute(packRequest(1, "Fetch"));
+  assert.equal(second.result.ok, true, JSON.stringify(second.result));
+  const dst = new Uint8Array(4);
+  assert.equal(two.readRange(1, 0n, dst), 4);
+  assert.deepEqual([...dst], [1, 2, 3, 4]);
+});
+
+test("OPFS pack: without read-only handles a locked pack is a named failure", async () => {
+  const { navigator } = fakeOpfsNavigator(false, { supportsModes: false });
+  const one = opfsPack(navigator, {
+    fetch: async () => chunkedResponse([Uint8Array.of(1, 2, 3, 4)]),
+  });
+  const two = opfsPack(navigator, { fetch: async () => { throw new Error("network used"); } });
+  assert.equal((await one.execute(packRequest(1, "Fetch"))).result.ok, true);
+  const second = await two.execute(packRequest(1, "Fetch"));
+  assert.equal(second.result.ok, false);
+  assert.equal(second.result.error, "Failed");
+  assert.match(second.result.message, /locked by another tab/);
+  assert.match(second.result.message, /packs\/baseoa\/pak9\.pk3/);
+  // Once the first tab lets go, the second can open it.
+  await one.execute(packRequest(2, "ReleasePack"));
+  assert.equal((await two.execute(packRequest(2, "Fetch"))).result.ok, true);
+});
+
+test("OPFS pack: without rename the temp file is copied over the target", async () => {
+  const { root, navigator } = fakeOpfsNavigator(false);
+  // A browser with no FileSystemFileHandle.move.
+  const original = FakeFileHandle.prototype.move;
+  FakeFileHandle.prototype.move = undefined;
+  try {
+    const payload = Uint8Array.from({ length: 70000 }, (_, i) => (i * 7) & 255);
+    const host = opfsPack(navigator, { fetch: async () => chunkedResponse([payload]) });
+    const result = await host.execute(packRequest(1, "Fetch"));
+    assert.equal(result.result.ok, true, JSON.stringify(result.result));
+    const dir = root.dirs.get("packs").dirs.get("baseoa");
+    assert.deepEqual([...dir.files.keys()], ["pak9.pk3"]);
+    const dst = new Uint8Array(16);
+    assert.equal(host.readRange(1, 65530n, dst), 16);
+    assert.deepEqual([...dst], [...payload.subarray(65530, 65546)]);
+  } finally {
+    FakeFileHandle.prototype.move = original;
+  }
+});
+
+function silenced(fn) {
+  const lines = [];
+  const saved = { error: console.error, warn: console.warn };
+  console.error = (...a) => lines.push(`error: ${a.join(" ")}`);
+  console.warn = (...a) => lines.push(`warn: ${a.join(" ")}`);
+  const done = () => { console.error = saved.error; console.warn = saved.warn; };
+  return fn(lines).finally(done);
+}
+
+const sizedRequest = (id, path, checksum) => ({
+  id, kind: "Fetch", class: "PackCache", durability: "BestEffort",
+  path, url: `/${path}`, ...(checksum ? { checksum } : {}),
+});
+
+test("OPFS unavailable: an explicit error, nothing held in memory", async () => {
+  await silenced(async (lines) => {
+    const host = createOpfsStorageHost({
+      navigator: { storage: {} },
+      fetch: async () => chunkedResponse([Uint8Array.of(1, 2, 3)]),
+    });
+    const result = await host.execute(packRequest(1, "Fetch"));
+    assert.equal(result.result.ok, false);
+    assert.equal(result.result.error, "Unavailable");
+    assert.match(result.result.message, /OPFS is unavailable/);
+    assert.equal(host.readRange(1, 0n, new Uint8Array(1)), -1, "no handle, no bytes in memory");
+    assert.match(lines.join("\n"), /error: pack packs\/baseoa\/pak9\.pk3 cannot be stored: .*OPFS is unavailable/);
+    await assert.rejects(host.persistence(), /OPFS is unavailable/);
+  });
+});
+
+test("OPFS quota: a stale checksum copy of the same pack is evicted, the download retried", async () => {
+  // Room for one 100-byte pack and a little: the old version must go.
+  const { root, navigator } = fakeOpfsNavigator(false, { totalCapacityBytes: 150, quota: 150 });
+  const old = await root.getDirectoryHandle("packs", { create: true });
+  const oldDir = await old.getDirectoryHandle("oldsum", { create: true });
+  oldDir.files.set("pak9.pk3", new Uint8Array(100));
+  let downloads = 0;
+  await silenced(async (lines) => {
+    const host = opfsPack(navigator, {
+      fetch: async () => { downloads++; return chunkedResponse([new Uint8Array(60), new Uint8Array(40)], { length: 100 }); },
+    });
+    const result = await host.execute(sizedRequest(1, "baseoa/pak9.pk3", "newsum"));
+    assert.equal(result.result.ok, true, JSON.stringify(result.result));
+    assert.equal(result.result.value.sizeBytes, 100);
+    assert.equal(downloads, 2, "one refused attempt, one retry");
+    assert.equal(oldDir.files.has("pak9.pk3"), false, "the stale version is gone");
+    const warning = lines.find((l) => l.startsWith("warn:"));
+    assert.match(warning, /needs 100 bytes/);
+    assert.match(warning, /evicted 1 stale pack\(s\), 100 bytes: packs\/oldsum\/pak9\.pk3/);
+  });
+  assert.equal(root.dirs.get("packs").dirs.get("newsum").files.get("pak9.pk3").length, 100);
+});
+
+test("OPFS quota: packs this session asked for are never evicted, a pack that cannot fit fails with numbers", async () => {
+  const { root, navigator } = fakeOpfsNavigator(false, { totalCapacityBytes: 150, quota: 1000 });
+  await silenced(async (lines) => {
+    const host = opfsPack(navigator, {
+      fetch: async () => chunkedResponse([new Uint8Array(100)], { length: 100 }),
+    });
+    assert.equal((await host.execute(sizedRequest(1, "baseoa/a.pk3"))).result.ok, true);
+    // b needs room a holds. a is in this session's working set.
+    const refused = await host.execute(sizedRequest(2, "baseoa/b.pk3"));
+    assert.equal(refused.result.ok, false);
+    assert.equal(refused.result.error, "QuotaExceeded");
+    assert.equal(refused.result.neededBytes, 100);
+    assert.equal(refused.result.availableBytes, 988);
+    assert.equal(root.dirs.get("packs").dirs.get("baseoa").files.has("a.pk3"), true, "a was kept");
+    assert.deepEqual([...root.dirs.get("packs").dirs.get("baseoa").files.keys()], ["a.pk3"], "no temp left");
+    assert.equal(host.readRange(2, 0n, new Uint8Array(1)), -1, "b holds no memory-backed copy");
+    assert.match(lines.join("\n"), /pack packs\/baseoa\/b\.pk3 cannot be stored: .*"neededBytes":100/);
+  });
+});
+
+test("OPFS quota: an unrequested pack of another name is evicted when the same-name tier has none", async () => {
+  const { root, navigator } = fakeOpfsNavigator(false, { totalCapacityBytes: 150, quota: 150 });
+  const baseoa = await (await root.getDirectoryHandle("packs", { create: true })).getDirectoryHandle("baseoa", { create: true });
+  baseoa.files.set("leftover.pk3", new Uint8Array(100));
+  await silenced(async (lines) => {
+    const host = opfsPack(navigator, {
+      fetch: async () => chunkedResponse([new Uint8Array(100)], { length: 100 }),
+    });
+    assert.equal((await host.execute(sizedRequest(1, "baseoa/new.pk3"))).result.ok, true);
+    assert.match(lines.join("\n"), /evicted 1 stale pack\(s\), 100 bytes: packs\/baseoa\/leftover\.pk3/);
+  });
+  assert.deepEqual([...baseoa.files.keys()].sort(), ["new.pk3"]);
+});
+
+test("OPFS quota: a stale pack another tab holds is skipped, not forced", async () => {
+  const { root, navigator } = fakeOpfsNavigator(false, { totalCapacityBytes: 150, quota: 150 });
+  const baseoa = await (await root.getDirectoryHandle("packs", { create: true })).getDirectoryHandle("baseoa", { create: true });
+  baseoa.files.set("held.pk3", new Uint8Array(100));
+  // The other tab's open handle: removal now throws as the browser does.
+  const realRemove = baseoa.removeEntry.bind(baseoa);
+  baseoa.removeEntry = async (name) => {
+    if (name === "held.pk3") {
+      const err = new Error("held open");
+      err.name = "NoModificationAllowedError";
+      throw err;
+    }
+    return realRemove(name);
+  };
+  await silenced(async () => {
+    const host = opfsPack(navigator, {
+      fetch: async () => chunkedResponse([new Uint8Array(100)], { length: 100 }),
+    });
+    const result = await host.execute(sizedRequest(1, "baseoa/new.pk3"));
+    assert.equal(result.result.ok, false);
+    assert.equal(result.result.error, "QuotaExceeded");
+  });
+  assert.equal(baseoa.files.has("held.pk3"), true);
+});
+
+test("pack reads: a short answer, an I/O error, and a bad range are codes, not crashes", async () => {
+  const host = createMemoryStorageHost({ persisted: true });
+  await host.execute({ id: 1, kind: "Write", class: "PackCache", durability: "BestEffort", path: "baseoa/p.pk3", bytes: Uint8Array.of(1, 2, 3, 4) });
+  const fetched = await host.execute({ id: 2, kind: "Fetch", class: "PackCache", durability: "BestEffort", path: "baseoa/p.pk3" });
+  assert.equal(fetched.result.ok, true, JSON.stringify(fetched.result));
+  const handle = fetched.result.value.handle;
+  assert.equal(host.readRange(handle, 9n, new Uint8Array(1)), -2, "past the end");
+  assert.equal(host.readRange(handle, -1n, new Uint8Array(1)), -2, "negative offset");
+  assert.equal(host.readRange(99, 0n, new Uint8Array(1)), -1, "unknown handle");
+  assert.equal(host.readRange(handle, 2n, new Uint8Array(8)), 2, "clamped to the pack");
+  // An access handle whose read throws (NotReadableError, detached file).
+  const { navigator } = fakeOpfsNavigator(false);
+  const opfs = opfsPack(navigator, { fetch: async () => chunkedResponse([Uint8Array.of(1, 2, 3, 4)]) });
+  const got = await opfs.execute(packRequest(1, "Fetch"));
+  const dir = (await navigator.storage.getDirectory()).dirs.get("packs").dirs.get("baseoa");
+  const realGet = dir.files.get.bind(dir.files);
+  dir.files.get = () => { throw new Error("NotReadableError"); };
+  assert.equal(opfs.readRange(got.result.value.handle, 0n, new Uint8Array(2)), -3);
+  dir.files.get = realGet;
+});
+
+test("a pack is never served as bytes from the executor path", async () => {
+  const host = createMemoryStorageHost({
+    fetch: async () => chunkedResponse([Uint8Array.of(5)]),
+  });
+  const result = await host.execute(packRequest(1, "Fetch"));
+  assert.equal(result.result.value.type, "Pack");
+  assert.equal(result.result.value.bytes, undefined);
+});
+
+test("worker-side attach: size from the main thread, DOM requests forwarded, no storage on the page", async () => {
+  const sent = [];
+  const sizes = [];
+  let size = { width: 800, height: 600, scaleMilli: 2000 };
+  const canvas = new FakeCanvas();
+  const queued = [];
+  const { host } = makeHost({
+    canvas,
+    options: {
+      sizeSource: () => size,
+      forward: { types: new Set(["SetCursor", "SubmitAudio"]), send: (r) => sent.push(r) },
+    },
+  });
+  // The worker host applies the size to its canvas and never
+  // queues a Resize of its own.
+  assert.equal(canvas.width, 800);
+  assert.equal(host.pending(), 0);
+  size = { width: 1024, height: 768, scaleMilli: 1000 };
+  const frame = host.drainFrame(5);
+  assert.deepEqual(frame.events, []);
+  assert.equal(canvas.height, 768);
+  assert.equal(await host.execute({ type: "SetCursor", cursor: "Text" }), true);
+  assert.deepEqual(sent, [{ type: "SetCursor", cursor: "Text" }]);
+  assert.equal(canvas.style.cursor, undefined, "the worker does not touch the DOM");
+  // The page side: no storage leg, a transferred canvas it must
+  // not resize, and a callback when an event queues.
+  const page = makeHost({
+    canvas: new FakeCanvas(),
+    options: {
+      storage: null,
+      applySize: (s) => sizes.push(s),
+      onQueued: () => queued.push(1),
+    },
+  });
+  assert.equal(page.canvas.width, 300, "applySize owns the backing store");
+  assert.equal(sizes.length >= 1, true);
+  assert.equal(page.host.storage, null);
+  assert.equal(await page.host.execute({ type: "Storage", request: {} }), false);
+  page.host.queue({ type: "Focus", focused: true });
+  assert.equal(queued.length >= 1, true);
+});
+
+test("the module instantiates with the default storage import and with a server", async () => {
+  const host = await loadHost(await readFile(wasmPath));
+  host.destroy();
+  const seen = [];
+  const served = await loadHost(await readFile(wasmPath), {
+    storage: { read_range: (handle, offset, ptr, len) => { seen.push([handle, offset, ptr, len]); return 0; } },
+  });
+  served.destroy();
+  assert.deepEqual(seen, []);
 });

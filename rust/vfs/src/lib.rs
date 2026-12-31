@@ -23,6 +23,7 @@ mod path;
 mod pattern;
 mod server;
 pub mod storage;
+mod store;
 
 pub use digest::checksum_bytes as block_checksum;
 pub use identity::md5_hex;
@@ -32,3 +33,6 @@ pub use pack::{Directory, Extent, Pack, TAIL};
 pub use packed_file::{Damaged, PART, PackedFile, Progress, Request};
 pub use pattern::{matches as path_matches, matches_name};
 pub use server::ServerPack;
+pub use store::{
+    MemoryPackStore, PackHandle, PackReadError, PackStore, ReadStats, open_pack, read_vec,
+};

@@ -562,6 +562,13 @@ pub enum StorageKind {
     List,
     /// Usage and quota for the request's class.
     Quota,
+    /// Close the runtime handle a [`StorageValue::Pack`] gave
+    /// out, keeping the pack in storage: a later `Fetch` of the
+    /// same checksum opens it again without a download.
+    /// `Delete` is the request that removes the file. The pack
+    /// is named as the `Fetch` named it: `path` and
+    /// `expected_checksum` of the request that answered `Pack`.
+    ReleasePack,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -573,6 +580,12 @@ pub struct StorageRequest {
     pub path: String,
     /// Payload for `Write` and `Append`; empty otherwise.
     pub bytes: Vec<u8>,
+    /// The pack checksum the caller expects, so a
+    /// `PackCache` blob is keyed `packs/<checksum>/<base>` and
+    /// a cached copy of another build is never served for it.
+    /// Absent for user state and for packs whose checksum is
+    /// not known before the fetch.
+    pub expected_checksum: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -591,6 +604,18 @@ pub enum StorageValue {
         persistent: bool,
     },
     Done,
+    /// A pack is at rest in storage and open for range reads
+    /// through the synchronous `storage.read_range` import.
+    /// `handle` is the runtime number that import takes, and
+    /// is valid until [`StorageKind::ReleasePack`]. The
+    /// archive bytes never cross the request boundary.
+    /// `persisted` says whether the host believes the file
+    /// survives reload.
+    Pack {
+        handle: u32,
+        size_bytes: u64,
+        persisted: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1235,6 +1260,7 @@ mod tests {
             durability: StorageDurability::BestEffort,
             path: String::from("baseoa/pak0.pk3"),
             bytes: Vec::new(),
+            expected_checksum: None,
         }));
         host.request(HostRequest::Exit);
         assert_eq!(host.requests.len(), 3);
