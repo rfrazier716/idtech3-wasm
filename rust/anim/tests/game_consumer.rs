@@ -17,7 +17,7 @@
 //! (#116), so the palette goes to a test sink and the scene gets the
 //! socket-attached weapon as an ordinary `SceneEntity`.
 //!
-//! The skeletal cases are 4b fill points; the Layer 1 cases run.
+//! Layer 1 and skeletal cases both run.
 
 mod common;
 
@@ -265,16 +265,227 @@ fn shell_preview_matches_session() {
     }
 }
 
-#[test]
-#[ignore = "fill: server hit boxes and client palette/socket from replicated cursor words agree bitwise across a match timeline"]
-fn skeletal_server_client_round_trip() {
-    let _ = WORDS_PER_LAYER;
+/// This test game's layer policy, identical on server and client:
+/// legs run under a torso layer under an additive aim, masks and
+/// weights fixed by the game, cursors replicated as words.
+fn biped_layers(rig: &anim::Rig, words: &[[i32; WORDS_PER_LAYER]; 3]) -> [anim::LayerPlay; 3] {
+    let decode = |w: [i32; WORDS_PER_LAYER], mask: anim::LayerMask, weight: f32| anim::LayerPlay {
+        current: anim::ClipCursor {
+            clip: ClipId(w[0] as u16),
+            start_ms: w[1],
+            speed_permille: w[2],
+        },
+        prev: (w[3] >= 0).then_some(anim::ClipCursor {
+            clip: ClipId(w[3] as u16),
+            start_ms: w[4],
+            speed_permille: 1000,
+        }),
+        blend_ms: 200,
+        mask,
+        weight,
+    };
+    [
+        decode(words[0], rig.all_joints(), 1.0),
+        decode(words[1], rig.subtree_mask(anim::JointId(1)).unwrap(), 1.0),
+        decode(words[2], rig.all_joints(), 0.8),
+    ]
 }
 
 #[test]
-#[ignore = "fill: socket-attached weapon submitted as a SceneEntity sits at the hand socket"]
-fn socket_attachment_submitted() {}
+fn skeletal_server_client_round_trip() {
+    // Server and client load the same blobs separately.
+    let (server_rig, server_clips) = common::biped_world();
+    let (client_rig, client_clips) = common::biped_world();
+    let mut server_pose = anim::Pose::for_rig(&server_rig);
+    let mut client_pose = anim::Pose::for_rig(&client_rig);
+    let placement = anim::Placement {
+        axis: angles_to_axis([0.0, 130.0, 0.0]),
+        scale: 1.0,
+    };
+    let entity_origin = [500.0, -200.0, 24.0];
+    let mut scene = FakeScene::default();
+    for frame in 0..240 {
+        let t = frame * 16;
+        // Server game policy: run, torso, aim; torso clip changes at
+        // t=1600 with a crossfade from the previous torso cursor.
+        let torso_words = if t < 1600 {
+            [1, 0, 1000, -1, 0]
+        } else {
+            [1, 1600, 1500, 1, 0]
+        };
+        let words = [[0, 0, 1000, -1, 0], torso_words, [2, 0, 1000, -1, 0]];
+        let server_layers = biped_layers(&server_rig, &words);
+        anim::evaluate_pose(
+            &server_rig,
+            &server_clips,
+            &server_layers,
+            t,
+            &mut server_pose,
+        )
+        .unwrap();
+        let mut server_boxes = Vec::new();
+        anim::compute_hit_boxes(
+            &server_rig,
+            &server_pose,
+            &placement,
+            0x2,
+            &mut server_boxes,
+        )
+        .unwrap();
+        let server_socket = anim::compute_socket(
+            &server_rig,
+            &server_pose,
+            server_rig.socket_by_name(b"weapon").unwrap(),
+        )
+        .unwrap();
+
+        // The words are all that crosses the wire; the client decodes
+        // and evaluates at the same game time.
+        let client_layers = biped_layers(&client_rig, &words);
+        anim::evaluate_pose(
+            &client_rig,
+            &client_clips,
+            &client_layers,
+            t,
+            &mut client_pose,
+        )
+        .unwrap();
+        let mut client_boxes = Vec::new();
+        anim::compute_hit_boxes(
+            &client_rig,
+            &client_pose,
+            &placement,
+            0x2,
+            &mut client_boxes,
+        )
+        .unwrap();
+        assert_eq!(server_boxes, client_boxes, "frame {frame}");
+        // World box centers are origin plus relative center.
+        for b in &server_boxes {
+            let world = [
+                entity_origin[0] + b.center[0],
+                entity_origin[1] + b.center[1],
+                entity_origin[2] + b.center[2],
+            ];
+            assert!(world.iter().all(|v| v.is_finite()));
+        }
+        let mut palette = Vec::new();
+        anim::compute_palette(&client_rig, &client_pose, &mut palette).unwrap();
+        assert_eq!(palette.len(), client_rig.joint_count());
+        let client_socket = anim::compute_socket(
+            &client_rig,
+            &client_pose,
+            client_rig.socket_by_name(b"weapon").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(server_socket, client_socket, "frame {frame}");
+        // The weapon rides the socket as an ordinary SceneEntity.
+        let (axis, origin) = deterministic_math::mat3x4_axis_origin(client_socket);
+        scene.clear();
+        scene.add_entity(&SceneEntity {
+            axis,
+            origin: [
+                entity_origin[0] + origin[0],
+                entity_origin[1] + origin[1],
+                entity_origin[2] + origin[2],
+            ],
+            ..SceneEntity::default()
+        });
+        scene.render(&SceneView::default()).unwrap();
+        assert_eq!(scene.entities.len(), 1);
+    }
+    assert_eq!(scene.renders, 240);
+}
 
 #[test]
-#[ignore = "fill: quadruped with three layers and a turret with yaw plus pitch additive run the same server/client path"]
-fn non_humanoid_entities() {}
+fn socket_attachment_submitted() {
+    let (rig, clips) = common::biped_world();
+    let mut pose = anim::Pose::for_rig(&rig);
+    let layers = biped_layers(
+        &rig,
+        &[
+            [0, 0, 1000, -1, 0],
+            [1, 0, 1000, -1, 0],
+            [2, 0, 1000, -1, 0],
+        ],
+    );
+    anim::evaluate_pose(&rig, &clips, &layers, 400, &mut pose).unwrap();
+    let socket = anim::compute_socket(&rig, &pose, rig.socket_by_name(b"weapon").unwrap()).unwrap();
+    let (axis, origin) = deterministic_math::mat3x4_axis_origin(socket);
+    let entity_origin = [10.0, 20.0, 30.0];
+    let mut scene = FakeScene::default();
+    scene.add_entity(&SceneEntity {
+        axis,
+        origin: [
+            entity_origin[0] + origin[0],
+            entity_origin[1] + origin[1],
+            entity_origin[2] + origin[2],
+        ],
+        frame: 3,
+        ..SceneEntity::default()
+    });
+    scene.render(&SceneView::default()).unwrap();
+    // The submitted weapon sits at the hand socket: its origin is the
+    // entity origin plus the socket translation, its forward axis is
+    // the socket's first axis row.
+    assert_eq!(scene.entities[0].axis, axis);
+    assert_eq!(
+        scene.entities[0].origin,
+        [
+            entity_origin[0] + socket[0][3],
+            entity_origin[1] + socket[1][3],
+            entity_origin[2] + socket[2][3],
+        ]
+    );
+    assert_eq!(scene.entities[0].frame, 3);
+}
+
+#[test]
+fn non_humanoid_entities() {
+    // Quadruped with three layers and a turret with yaw plus pitch
+    // additive, through the same server/client path: independently
+    // loaded copies, same cursors, bitwise equal boxes and sockets.
+    for (world, layer_clips) in [
+        (common::quadruped_world(), vec![0u16, 1, 2]),
+        (common::turret_world(), vec![0, 1]),
+    ] {
+        let (server_rig, server_clips) = world;
+        let (client_rig, client_clips) = if server_rig.joint_count() == 8 {
+            common::quadruped_world()
+        } else {
+            common::turret_world()
+        };
+        let layers: Vec<anim::LayerPlay> = layer_clips
+            .iter()
+            .map(|&clip| anim::LayerPlay {
+                current: anim::ClipCursor {
+                    clip: ClipId(clip),
+                    start_ms: 0,
+                    speed_permille: 1000,
+                },
+                prev: None,
+                blend_ms: 0,
+                mask: server_rig.all_joints(),
+                weight: 1.0,
+            })
+            .collect();
+        let mut server_pose = anim::Pose::for_rig(&server_rig);
+        let mut client_pose = anim::Pose::for_rig(&client_rig);
+        let placement = anim::Placement {
+            axis: angles_to_axis([0.0, -60.0, 0.0]),
+            scale: 2.0,
+        };
+        for t in (0..2000).step_by(50) {
+            anim::evaluate_pose(&server_rig, &server_clips, &layers, t, &mut server_pose).unwrap();
+            anim::evaluate_pose(&client_rig, &client_clips, &layers, t, &mut client_pose).unwrap();
+            let (mut a, mut b) = (Vec::new(), Vec::new());
+            anim::compute_hit_boxes(&server_rig, &server_pose, &placement, 1, &mut a).unwrap();
+            anim::compute_hit_boxes(&client_rig, &client_pose, &placement, 1, &mut b).unwrap();
+            assert_eq!(a, b, "t={t}");
+            assert_eq!(
+                anim::compute_socket(&server_rig, &server_pose, anim::SocketId(0)).unwrap(),
+                anim::compute_socket(&client_rig, &client_pose, anim::SocketId(0)).unwrap()
+            );
+        }
+    }
+}

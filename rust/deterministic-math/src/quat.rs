@@ -6,7 +6,7 @@
 //! it says so: a game that composes many rotations renormalizes with
 //! [`quat_normalize`] where it chooses to.
 
-use crate::{Mat3, Vec3};
+use crate::{Mat3, Vec3, add, cross, lerp, scale, sin_cos, sqrt};
 
 /// A rotation quaternion `[x, y, z, w]`: vector part first, scalar
 /// last (the glTF and IQM order, so baked data needs no shuffle).
@@ -23,20 +23,22 @@ pub const QUAT_IDENTITY: Quat = [0.0, 0.0, 0.0, 1.0];
 /// `w = aw*bw - ax*bx - ay*by - az*bz`.
 /// Exact for the identity on either side.
 pub fn quat_mul(a: Quat, b: Quat) -> Quat {
-    let _ = (a, b);
-    todo!("fill: Hamilton product, lanes in the documented order")
+    [
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    ]
 }
 
 /// `[-x, -y, -z, w]`: the inverse of a unit quaternion. Exact.
 pub fn quat_conjugate(q: Quat) -> Quat {
-    let _ = q;
-    todo!("fill: negate the vector part")
+    [-q[0], -q[1], -q[2], q[3]]
 }
 
 /// `ax*bx + ay*by + az*bz + aw*bw`, summed left to right.
 pub fn quat_dot(a: Quat, b: Quat) -> f32 {
-    let _ = (a, b);
-    todo!("fill: four products summed left to right")
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
 }
 
 /// `q` scaled to unit length through [`crate::sqrt`] of
@@ -45,8 +47,12 @@ pub fn quat_dot(a: Quat, b: Quat) -> f32 {
 /// degenerate blend never yields NaN. Non-finite lanes propagate.
 /// Result length within `3` ulp of 1 for finite non-zero input.
 pub fn quat_normalize(q: Quat) -> Quat {
-    let _ = q;
-    todo!("fill: sqrt of dot, divide each lane; zero -> identity")
+    let len = sqrt(quat_dot(q, q));
+    if len == 0.0 {
+        QUAT_IDENTITY
+    } else {
+        [q[0] / len, q[1] / len, q[2] / len, q[3] / len]
+    }
 }
 
 /// Normalized linear interpolation from `a` to `b` along the shorter
@@ -58,8 +64,17 @@ pub fn quat_normalize(q: Quat) -> Quat {
 /// server and client agreeing). At `t == 0` returns `a` normalized;
 /// at `t == 1` returns `b'` normalized only to rounding.
 pub fn quat_nlerp(a: Quat, b: Quat, t: f32) -> Quat {
-    let _ = (a, b, t);
-    todo!("fill: shortest-path sign flip, per-lane lerp, quat_normalize")
+    let b = if quat_dot(a, b) < 0.0 {
+        [-b[0], -b[1], -b[2], -b[3]]
+    } else {
+        b
+    };
+    quat_normalize([
+        lerp(a[0], b[0], t),
+        lerp(a[1], b[1], t),
+        lerp(a[2], b[2], t),
+        lerp(a[3], b[3], t),
+    ])
 }
 
 /// `v` rotated by unit `q`, as `v + 2w (u x v) + 2 (u x (u x v))` with
@@ -67,8 +82,10 @@ pub fn quat_nlerp(a: Quat, b: Quat, t: f32) -> Quat {
 /// [`crate::add`] in that order. Within `4e-7 * |v|` of the exact
 /// rotation for unit `q`.
 pub fn quat_rotate(q: Quat, v: Vec3) -> Vec3 {
-    let _ = (q, v);
-    todo!("fill: v + 2w(u x v) + 2(u x (u x v)) via the leaf vector ops")
+    let u = [q[0], q[1], q[2]];
+    let c1 = cross(u, v);
+    let c2 = cross(u, c1);
+    add(add(v, scale(c1, 2.0 * q[3])), scale(c2, 2.0))
 }
 
 /// The rotation of `radians` about unit `axis`:
@@ -77,18 +94,34 @@ pub fn quat_rotate(q: Quat, v: Vec3) -> Vec3 {
 /// `abs(radians) <= 2^17`; callers with large angles reduce first
 /// ([`crate::periodic_phase`] for time-driven spins).
 pub fn quat_from_axis_angle(axis: Vec3, radians: f32) -> Quat {
-    let _ = (axis, radians);
-    todo!("fill: sin_cos of the half angle, scale the axis")
+    let (s, c) = sin_cos(radians * 0.5);
+    [axis[0] * s, axis[1] * s, axis[2] * s, c]
 }
 
 /// Axis rows of unit `q` (the rotated basis vectors, the
 /// `contracts::SceneEntity::axis` shape): `axis[i]` is
 /// [`quat_rotate`]`(q, e_i)` written out as the standard
-/// `1 - 2(yy + zz)`, `2(xy + wz)`, ... products, in a fixed order the
-/// fill documents here. Each lane within `4e-7` of the exact matrix for
+/// `1 - 2(yy + zz)`, `2(xy + wz)`, `2(xz - wy)` on the first row and
+/// cyclically on the others, each product and sum in that order. Each lane within `4e-7` of the exact matrix for
 /// unit `q`. Rows of a non-unit `q` are scaled and skewed; normalize
 /// first.
 pub fn quat_to_mat3(q: Quat) -> Mat3 {
-    let _ = q;
-    todo!("fill: standard quaternion-to-matrix products, rows are rotated basis vectors")
+    let (x, y, z, w) = (q[0], q[1], q[2], q[3]);
+    [
+        [
+            1.0 - 2.0 * (y * y + z * z),
+            2.0 * (x * y + w * z),
+            2.0 * (x * z - w * y),
+        ],
+        [
+            2.0 * (x * y - w * z),
+            1.0 - 2.0 * (x * x + z * z),
+            2.0 * (y * z + w * x),
+        ],
+        [
+            2.0 * (x * z + w * y),
+            2.0 * (y * z - w * x),
+            1.0 - 2.0 * (x * x + y * y),
+        ],
+    ]
 }

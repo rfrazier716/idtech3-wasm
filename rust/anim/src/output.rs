@@ -27,7 +27,7 @@
 
 use alloc::vec::Vec;
 
-use deterministic_math::{Mat3, Mat3x4, Vec3};
+use deterministic_math::{Mat3, Mat3x4, Vec3, add, mat3x4_mul, quat_rotate, quat_to_mat3, scale};
 
 use crate::{AnimError, JointId, Pose, Rig, SocketId};
 
@@ -61,8 +61,15 @@ pub struct HitBox {
 /// the socket's fixed offset. `Err` for an unknown socket or a pose not
 /// sized for `rig`.
 pub fn compute_socket(rig: &Rig, pose: &Pose, socket: SocketId) -> Result<Mat3x4, AnimError> {
-    let _ = (rig, pose, socket);
-    todo!("fill: mat3x4_mul(model[joint].to_matrix(), offset)")
+    pose.check_rig(rig)?;
+    let socket = rig
+        .sockets
+        .get(socket.0 as usize)
+        .ok_or(AnimError::UnknownSocket(socket))?;
+    Ok(mat3x4_mul(
+        pose.model[socket.joint.0 as usize].to_matrix(),
+        socket.offset,
+    ))
 }
 
 /// The skinning palette in model space: `out[j] = model[j] *
@@ -70,8 +77,12 @@ pub fn compute_socket(rig: &Rig, pose: &Pose, socket: SocketId) -> Result<Mat3x4
 /// the bind pose. `out` is cleared and refilled; it allocates only if
 /// its capacity is below the joint count. `Err` leaves `out` untouched.
 pub fn compute_palette(rig: &Rig, pose: &Pose, out: &mut Vec<Mat3x4>) -> Result<(), AnimError> {
-    let _ = (rig, pose, out);
-    todo!("fill: per joint mat3x4_mul(model.to_matrix(), inverse_bind)")
+    pose.check_rig(rig)?;
+    out.clear();
+    for (joint, model) in rig.joints.iter().zip(pose.model.iter()) {
+        out.push(mat3x4_mul(model.to_matrix(), joint.inverse_bind));
+    }
+    Ok(())
 }
 
 /// The rig's hit boxes for this pose, in relative space through
@@ -89,8 +100,44 @@ pub fn compute_hit_boxes(
     contents: i32,
     out: &mut Vec<HitBox>,
 ) -> Result<(), AnimError> {
-    let _ = (rig, pose, placement, contents, out);
-    todo!(
-        "fill: per descriptor compose joint model transform, then placement axis and scale, no origin"
+    pose.check_rig(rig)?;
+    if !placement.scale.is_finite() || placement.scale <= 0.0 {
+        return Err(AnimError::InvalidPlacement);
+    }
+    out.clear();
+    for desc in &rig.hit_boxes {
+        let model = pose.model[desc.joint.0 as usize];
+        let model_center = add(
+            model.translation,
+            quat_rotate(model.rotation, scale(desc.center, model.scale)),
+        );
+        let center = scale(
+            axis_transform(placement.axis, model_center),
+            placement.scale,
+        );
+        let box_rows = quat_to_mat3(desc.rotation);
+        let mut axis = [[0.0; 3]; 3];
+        for row in 0..3 {
+            axis[row] = axis_transform(placement.axis, quat_rotate(model.rotation, box_rows[row]));
+        }
+        let extent_scale = model.scale * placement.scale;
+        out.push(HitBox {
+            tag: desc.tag,
+            joint: desc.joint,
+            center,
+            axis,
+            half_extents: scale(desc.half_extents, extent_scale),
+            contents,
+        });
+    }
+    Ok(())
+}
+
+/// `v` taken through axis rows: `v[0]*axis[0] + v[1]*axis[1] +
+/// v[2]*axis[2]`, summed left to right per lane.
+fn axis_transform(axis: Mat3, v: Vec3) -> Vec3 {
+    add(
+        add(scale(axis[0], v[0]), scale(axis[1], v[1])),
+        scale(axis[2], v[2]),
     )
 }

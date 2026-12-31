@@ -8,7 +8,9 @@
 //! it cannot, the evidence says so rather than claiming cross-target
 //! agreement.
 //!
-//! The Layer 1 digests run; the skeletal cases are 4b fill points.
+//! Layer 1 and skeletal digests both run; the skeletal digest
+//! tables live in `common` so the wasm scratch check can include the
+//! same code.
 
 mod common;
 
@@ -104,17 +106,90 @@ fn swing_digest_pinned() {
 }
 
 #[test]
-#[ignore = "fill: digest of pose locals and model transforms for each fixture rig over a layer and time table; constant recorded at fill"]
-fn pose_digest_pinned() {}
+fn pose_digest_pinned() {
+    assert_eq!(
+        common::pose_digest(),
+        0x8d97a0730f76af4a,
+        "recorded at fill"
+    );
+}
 
 #[test]
-#[ignore = "fill: digest of palettes, sockets and hit boxes over the same table; constant recorded at fill"]
-fn outputs_digest_pinned() {}
+fn outputs_digest_pinned() {
+    assert_eq!(
+        common::outputs_digest(),
+        0x1cc1875b85a732d9,
+        "recorded at fill"
+    );
+}
 
 #[test]
-#[ignore = "fill: server and client load the same blobs separately, evaluate the same cursors at the same times, and get bitwise equal hit boxes, sockets and palettes"]
-fn server_and_client_agree_bitwise() {}
+fn server_and_client_agree_bitwise() {
+    // Independently loaded copies of the same blobs (the server and
+    // client each load from bytes) evaluate the same cursors at the
+    // same times to bitwise equal outputs.
+    let (server_rig, server_clips) = common::biped_world();
+    let (client_rig, client_clips) = common::biped_world();
+    assert_eq!(server_rig.fingerprint(), client_rig.fingerprint());
+    let layers = common::digest_layers(&server_clips, &server_rig);
+    let mut server_pose = anim::Pose::for_rig(&server_rig);
+    let mut client_pose = anim::Pose::for_rig(&client_rig);
+    let placement = anim::Placement {
+        axis: deterministic_math::angles_to_axis([0.0, 75.0, 0.0]),
+        scale: 1.25,
+    };
+    for layer_set in &layers {
+        for time in common::DIGEST_TIMES {
+            anim::evaluate_pose(
+                &server_rig,
+                &server_clips,
+                layer_set,
+                time,
+                &mut server_pose,
+            )
+            .unwrap();
+            anim::evaluate_pose(
+                &client_rig,
+                &client_clips,
+                layer_set,
+                time,
+                &mut client_pose,
+            )
+            .unwrap();
+            assert_eq!(server_pose.local(), client_pose.local());
+            assert_eq!(server_pose.model(), client_pose.model());
+            let (mut server_boxes, mut client_boxes) = (Vec::new(), Vec::new());
+            anim::compute_hit_boxes(&server_rig, &server_pose, &placement, 3, &mut server_boxes)
+                .unwrap();
+            anim::compute_hit_boxes(&client_rig, &client_pose, &placement, 3, &mut client_boxes)
+                .unwrap();
+            assert_eq!(server_boxes, client_boxes);
+            let (mut server_palette, mut client_palette) = (Vec::new(), Vec::new());
+            anim::compute_palette(&server_rig, &server_pose, &mut server_palette).unwrap();
+            anim::compute_palette(&client_rig, &client_pose, &mut client_palette).unwrap();
+            assert_eq!(server_palette, client_palette);
+            assert_eq!(
+                anim::compute_socket(&server_rig, &server_pose, anim::SocketId(0)).unwrap(),
+                anim::compute_socket(&client_rig, &client_pose, anim::SocketId(0)).unwrap()
+            );
+        }
+    }
+}
 
 #[test]
-#[ignore = "fill: a cursor first seen mid-clip (late join) evaluates bitwise equal to one stepped from the start"]
-fn late_join_matches_continuous_play() {}
+fn late_join_matches_continuous_play() {
+    // A cursor is pure game time: evaluating first at a late time
+    // gives the same bits as stepping through every earlier frame.
+    let (rig, clips) = common::biped_world();
+    let layers = common::digest_layers(&clips, &rig);
+    let mut stepped = anim::Pose::for_rig(&rig);
+    let mut late = anim::Pose::for_rig(&rig);
+    for layer_set in &layers {
+        for time in (0..=2000).step_by(16) {
+            anim::evaluate_pose(&rig, &clips, layer_set, time, &mut stepped).unwrap();
+        }
+        anim::evaluate_pose(&rig, &clips, layer_set, 2000, &mut late).unwrap();
+        assert_eq!(stepped.local(), late.local());
+        assert_eq!(stepped.model(), late.model());
+    }
+}

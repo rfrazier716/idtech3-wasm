@@ -136,6 +136,192 @@ pub const UNIT_TOLERANCE: f32 = 1.0e-3;
 /// identity check for "server and client loaded the same rig" (the
 /// game can publish it in a configstring), not a security hash.
 pub fn fingerprint(bytes: &[u8]) -> u64 {
-    let _ = bytes;
-    todo!("fill: FNV-1a 64 over bytes")
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// A bounds-checked little-endian cursor over a blob. Every read that
+/// runs past the end is `Truncated` at the offset the field started;
+/// nothing here indexes unchecked, so arbitrary bytes cannot panic.
+pub(crate) struct Reader<'a> {
+    bytes: &'a [u8],
+    pub(crate) pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    pub(crate) fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, pos: 0 }
+    }
+
+    pub(crate) fn remaining(&self) -> usize {
+        self.bytes.len() - self.pos
+    }
+
+    fn fault(&self, offset: usize, fault: crate::BlobFault) -> crate::AnimError {
+        crate::AnimError::Malformed { offset, fault }
+    }
+
+    pub(crate) fn take(&mut self, n: usize) -> Result<&'a [u8], crate::AnimError> {
+        if self.remaining() < n {
+            return Err(self.fault(self.pos, crate::BlobFault::Truncated));
+        }
+        let out = &self.bytes[self.pos..self.pos + n];
+        self.pos += n;
+        Ok(out)
+    }
+
+    /// Fails `Truncated` unless at least `n` bytes remain, without
+    /// consuming them. Loaders call this with a section's minimum size
+    /// before allocating for its count, so a forged count in a short
+    /// blob is rejected before it can size an allocation.
+    pub(crate) fn require(&self, n: u64) -> Result<(), crate::AnimError> {
+        if (self.remaining() as u64) < n {
+            return Err(self.fault(self.pos, crate::BlobFault::Truncated));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn u8(&mut self) -> Result<u8, crate::AnimError> {
+        Ok(self.take(1)?[0])
+    }
+
+    pub(crate) fn u16(&mut self) -> Result<u16, crate::AnimError> {
+        let b = self.take(2)?;
+        Ok(u16::from_le_bytes([b[0], b[1]]))
+    }
+
+    pub(crate) fn u32(&mut self) -> Result<u32, crate::AnimError> {
+        let b = self.take(4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    pub(crate) fn u64(&mut self) -> Result<u64, crate::AnimError> {
+        let b = self.take(8)?;
+        Ok(u64::from_le_bytes([
+            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+        ]))
+    }
+
+    pub(crate) fn f32(&mut self) -> Result<f32, crate::AnimError> {
+        Ok(f32::from_bits(self.u32()?))
+    }
+
+    /// A finite `f32`; NaN and infinities are `NonFinite` at the field.
+    pub(crate) fn finite_f32(&mut self) -> Result<f32, crate::AnimError> {
+        let offset = self.pos;
+        let v = self.f32()?;
+        if !v.is_finite() {
+            return Err(self.fault(offset, crate::BlobFault::NonFinite));
+        }
+        Ok(v)
+    }
+
+    pub(crate) fn vec3(&mut self) -> Result<deterministic_math::Vec3, crate::AnimError> {
+        Ok([self.finite_f32()?, self.finite_f32()?, self.finite_f32()?])
+    }
+
+    /// A finite, unit-within-tolerance rotation; bits kept as baked.
+    pub(crate) fn quat(&mut self) -> Result<deterministic_math::Quat, crate::AnimError> {
+        let offset = self.pos;
+        let q = [
+            self.finite_f32()?,
+            self.finite_f32()?,
+            self.finite_f32()?,
+            self.finite_f32()?,
+        ];
+        check_unit(q).map_err(|fault| self.fault(offset, fault))?;
+        Ok(q)
+    }
+
+    /// A finite, positive scale or half extent.
+    pub(crate) fn positive_f32(&mut self) -> Result<f32, crate::AnimError> {
+        let offset = self.pos;
+        let v = self.finite_f32()?;
+        if v <= 0.0 {
+            return Err(self.fault(offset, crate::BlobFault::NonPositive));
+        }
+        Ok(v)
+    }
+
+    /// A `name`: length byte then printable ASCII, no spaces.
+    pub(crate) fn name(&mut self) -> Result<alloc::vec::Vec<u8>, crate::AnimError> {
+        let offset = self.pos;
+        let len = self.u8()? as usize;
+        if len == 0 || len > MAX_NAME_LEN {
+            return Err(self.fault(offset, crate::BlobFault::BadName));
+        }
+        let bytes = self.take(len)?;
+        if bytes.iter().any(|&b| !(0x21..=0x7e).contains(&b)) {
+            return Err(self.fault(offset, crate::BlobFault::BadName));
+        }
+        Ok(bytes.to_vec())
+    }
+
+    /// The shared header: magic, version, zero flags. Returns after
+    /// the flags field.
+    pub(crate) fn header(&mut self, magic: [u8; 4]) -> Result<(), crate::AnimError> {
+        let got = self.take(4)?;
+        if got != magic {
+            return Err(self.fault(0, crate::BlobFault::BadMagic));
+        }
+        let version = self.u32()?;
+        if version != FORMAT_VERSION {
+            return Err(self.fault(4, crate::BlobFault::UnsupportedVersion(version)));
+        }
+        let flags = self.u32()?;
+        if flags != 0 {
+            return Err(self.fault(8, crate::BlobFault::ReservedNonZero));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn reserved_u16(&mut self) -> Result<(), crate::AnimError> {
+        let offset = self.pos;
+        if self.u16()? != 0 {
+            return Err(self.fault(offset, crate::BlobFault::ReservedNonZero));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(&self) -> Result<(), crate::AnimError> {
+        if self.pos != self.bytes.len() {
+            return Err(self.fault(self.pos, crate::BlobFault::TrailingBytes));
+        }
+        Ok(())
+    }
+}
+
+/// The unit-rotation rule, shared by loaders and the encoder.
+pub(crate) fn check_unit(q: deterministic_math::Quat) -> Result<(), crate::BlobFault> {
+    let d = deterministic_math::quat_dot(q, q);
+    if (d - 1.0).abs() <= UNIT_TOLERANCE {
+        Ok(())
+    } else {
+        Err(crate::BlobFault::NonUnitRotation)
+    }
+}
+
+/// The name rule over an encoder description's name.
+pub(crate) fn check_name(name: &[u8]) -> Result<(), crate::BlobFault> {
+    if name.is_empty()
+        || name.len() > MAX_NAME_LEN
+        || name.iter().any(|&b| !(0x21..=0x7e).contains(&b))
+    {
+        Err(crate::BlobFault::BadName)
+    } else {
+        Ok(())
+    }
+}
+
+/// Finite lanes, for encoder descriptions.
+pub(crate) fn check_finite(v: &[f32]) -> Result<(), crate::BlobFault> {
+    if v.iter().all(|x| x.is_finite()) {
+        Ok(())
+    } else {
+        Err(crate::BlobFault::NonFinite)
+    }
 }

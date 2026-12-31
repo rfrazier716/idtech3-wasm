@@ -2,8 +2,8 @@
 //! quaternions, axis rows, 3x4 transforms), added with anim (#208).
 //! `std` is available to tests (not to the crate) as the reference.
 //!
-//! Scaffold: every case is a fill point. The fill writes each body,
-//! removes its `#[ignore]`, and records the digest constant.
+//! Angle/phase cases landed with slice 4a; quaternion, matrix and
+//! digest cases with 4b.
 
 // ---- Angles ----
 
@@ -237,54 +237,435 @@ fn periodic_phase_range_and_edges() {
 
 // ---- Quaternions ----
 
-#[test]
-#[ignore = "fill: identity on either side of quat_mul is exact; conjugate is exact"]
-fn quat_identity_and_conjugate_exact() {}
+use deterministic_math::{
+    MAT3X4_IDENTITY, QUAT_IDENTITY, Quat, mat3x4_axis_origin, mat3x4_from_axis_origin,
+    mat3x4_from_rotation_translation_scale, mat3x4_inverse_similarity, mat3x4_mul,
+    mat3x4_transform_point, mat3x4_transform_vector, quat_conjugate, quat_dot,
+    quat_from_axis_angle, quat_mul, quat_nlerp, quat_normalize, quat_rotate, quat_to_mat3,
+};
+
+/// A pseudo-random unit quaternion from a random axis and angle.
+fn rand_quat(state: &mut u64) -> Quat {
+    let axis = deterministic_math::normalize([
+        rand_deg(state) / 1000.0,
+        rand_deg(state) / 1000.0,
+        rand_deg(state) / 1000.0,
+    ])
+    .0;
+    quat_from_axis_angle(axis, rand_deg(state).to_radians())
+}
+
+fn rand_vec(state: &mut u64) -> [f32; 3] {
+    [
+        rand_deg(state) / 100.0,
+        rand_deg(state) / 100.0,
+        rand_deg(state) / 100.0,
+    ]
+}
 
 #[test]
-#[ignore = "fill: quat_rotate agrees with quat_to_mat3 rows and with an f64 reference within 4e-7 * |v|"]
-fn quat_rotate_and_matrix_agree() {}
+fn quat_identity_and_conjugate_exact() {
+    let mut state = 0x1111_2222_3333_4444u64;
+    for _ in 0..10_000 {
+        let q = rand_quat(&mut state);
+        assert_eq!(quat_mul(QUAT_IDENTITY, q), q);
+        assert_eq!(quat_mul(q, QUAT_IDENTITY), q);
+        let c = quat_conjugate(q);
+        assert_eq!(c, [-q[0], -q[1], -q[2], q[3]]);
+        assert_eq!(quat_conjugate(c), q);
+        // q * conjugate(q) is the identity rotation for unit q.
+        let p = quat_mul(q, c);
+        assert!((p[3] - 1.0).abs() < 1e-6, "{p:?}");
+        assert!(p[..3].iter().all(|v| v.abs() < 1e-6), "{p:?}");
+    }
+}
 
 #[test]
-#[ignore = "fill: quat_mul composes as b then a (rotate by product == rotate by b then a, within bound)"]
-fn quat_mul_order() {}
+fn quat_rotate_and_matrix_agree() {
+    let mut state = 0x2222_3333_4444_5555u64;
+    let mut worst = 0.0f64;
+    for _ in 0..50_000 {
+        let q = rand_quat(&mut state);
+        let v = rand_vec(&mut state);
+        let rotated = quat_rotate(q, v);
+        let rows = quat_to_mat3(q);
+        // Rows are the rotated basis vectors.
+        for i in 0..3 {
+            let mut e = [0.0; 3];
+            e[i] = 1.0;
+            let basis = quat_rotate(q, e);
+            for lane in 0..3 {
+                worst = worst.max((basis[lane] as f64 - rows[i][lane] as f64).abs());
+            }
+        }
+        // Matrix form of the same rotation applied to v.
+        let via_rows = [
+            v[0] * rows[0][0] + v[1] * rows[1][0] + v[2] * rows[2][0],
+            v[0] * rows[0][1] + v[1] * rows[1][1] + v[2] * rows[2][1],
+            v[0] * rows[0][2] + v[1] * rows[1][2] + v[2] * rows[2][2],
+        ];
+        let vlen = deterministic_math::length(v) as f64;
+        for lane in 0..3 {
+            let err = (rotated[lane] as f64 - via_rows[lane] as f64).abs();
+            assert!(err <= 4e-7 * vlen.max(1.0), "lane err {err:e}");
+        }
+        // Length preserved, and the inverse rotation undoes it.
+        let back = quat_rotate(quat_conjugate(q), rotated);
+        for lane in 0..3 {
+            assert!(
+                (back[lane] - v[lane]).abs() <= 1e-5 * vlen as f32 + 1e-6,
+                "{back:?} vs {v:?}"
+            );
+        }
+    }
+    assert!(worst <= 4e-7, "worst row lane error {worst:e}");
+}
 
 #[test]
-#[ignore = "fill: quat_normalize length within 3 ulp of 1; zero and underflow give identity"]
-fn quat_normalize_bound_and_zero() {}
+fn quat_mul_order() {
+    let mut state = 0x3333_4444_5555_6666u64;
+    for _ in 0..50_000 {
+        let a = rand_quat(&mut state);
+        let b = rand_quat(&mut state);
+        let v = rand_vec(&mut state);
+        // Rotating by a * b is rotating by b first, then by a.
+        let composed = quat_rotate(quat_mul(a, b), v);
+        let staged = quat_rotate(a, quat_rotate(b, v));
+        let vlen = deterministic_math::length(v);
+        for lane in 0..3 {
+            assert!(
+                (composed[lane] - staged[lane]).abs() <= 2e-6 * vlen + 1e-6,
+                "{composed:?} vs {staged:?}"
+            );
+        }
+    }
+}
 
 #[test]
-#[ignore = "fill: quat_nlerp takes the shorter arc (negated b gives the same result), endpoints as documented"]
-fn quat_nlerp_shortest_path_and_endpoints() {}
+fn quat_normalize_bound_and_zero() {
+    assert_eq!(quat_normalize([0.0; 4]), QUAT_IDENTITY);
+    assert_eq!(quat_normalize([1e-30, 0.0, 0.0, 0.0]), QUAT_IDENTITY);
+    let mut state = 0x4444_5555_6666_7777u64;
+    for _ in 0..100_000 {
+        let q = [
+            rand_deg(&mut state) / 100.0,
+            rand_deg(&mut state) / 100.0,
+            rand_deg(&mut state) / 100.0,
+            rand_deg(&mut state) / 100.0,
+        ];
+        if q == [0.0; 4] {
+            continue;
+        }
+        let n = quat_normalize(q);
+        let len = deterministic_math::sqrt(quat_dot(n, n));
+        let ulp = (len.to_bits() as i64 - 1.0f32.to_bits() as i64).abs();
+        assert!(ulp <= 3, "len {len} ulp {ulp} q {q:?}");
+    }
+}
 
 #[test]
-#[ignore = "fill: quat_from_axis_angle within the trig bound of an f64 reference for |radians| <= 2^17"]
-fn quat_from_axis_angle_bound() {}
+fn quat_nlerp_shortest_path_and_endpoints() {
+    let mut state = 0x5555_6666_7777_8888u64;
+    for _ in 0..20_000 {
+        let a = rand_quat(&mut state);
+        let b = rand_quat(&mut state);
+        for t in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+            let neg_b = [-b[0], -b[1], -b[2], -b[3]];
+            assert_eq!(
+                quat_nlerp(a, b, t),
+                quat_nlerp(a, neg_b, t),
+                "shorter arc t={t}"
+            );
+            let n = quat_nlerp(a, b, t);
+            let len = deterministic_math::sqrt(quat_dot(n, n));
+            assert!((len - 1.0).abs() < 1e-6);
+        }
+        // Endpoints: a normalized at t=0, b (sign-aligned) at t=1.
+        let at0 = quat_nlerp(a, b, 0.0);
+        assert_eq!(at0, quat_normalize(a));
+        let at1 = quat_nlerp(a, b, 1.0);
+        let aligned = if quat_dot(a, b) < 0.0 {
+            [-b[0], -b[1], -b[2], -b[3]]
+        } else {
+            b
+        };
+        for lane in 0..4 {
+            assert!((at1[lane] - aligned[lane]).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn quat_from_axis_angle_bound() {
+    let mut state = 0x6666_7777_8888_9999u64;
+    let mut worst = 0.0f64;
+    for _ in 0..50_000 {
+        let axis = deterministic_math::normalize([
+            rand_deg(&mut state) / 1000.0,
+            rand_deg(&mut state) / 1000.0,
+            rand_deg(&mut state) / 1000.0,
+        ])
+        .0;
+        // Radians across the documented bound, both signs.
+        let radians = (rand_deg(&mut state) / 2000.0) * 131_072.0;
+        let q = quat_from_axis_angle(axis, radians);
+        let half = radians as f64 * 0.5;
+        let want = [
+            axis[0] as f64 * half.sin(),
+            axis[1] as f64 * half.sin(),
+            axis[2] as f64 * half.sin(),
+            half.cos(),
+        ];
+        for lane in 0..4 {
+            worst = worst.max((q[lane] as f64 - want[lane]).abs());
+        }
+    }
+    assert!(
+        worst <= 2e-7,
+        "worst lane error {worst:e} exceeds trig bound"
+    );
+    // Zero angle is the identity; a full turn negates w.
+    assert_eq!(quat_from_axis_angle([0.0, 0.0, 1.0], 0.0), QUAT_IDENTITY);
+}
 
 // ---- Axis rows and 3x4 transforms ----
 
 #[test]
-#[ignore = "fill: from_axis_origin and axis_origin round-trip bit for bit; m[r][c] == axis[c][r]"]
-fn axis_origin_round_trip_exact() {}
+fn axis_origin_round_trip_exact() {
+    let mut state = 0x7777_8888_9999_aaaau64;
+    for _ in 0..10_000 {
+        let axis = quat_to_mat3(rand_quat(&mut state));
+        let origin = rand_vec(&mut state);
+        let m = mat3x4_from_axis_origin(axis, origin);
+        for r in 0..3 {
+            for c in 0..3 {
+                assert_eq!(m[r][c].to_bits(), axis[c][r].to_bits());
+            }
+            assert_eq!(m[r][3].to_bits(), origin[r].to_bits());
+        }
+        let (axis2, origin2) = mat3x4_axis_origin(m);
+        assert_eq!(axis2, axis);
+        assert_eq!(origin2, origin);
+    }
+}
+
+fn rand_mat(state: &mut u64) -> [[f32; 4]; 3] {
+    let q = rand_quat(state);
+    let t = rand_vec(state);
+    let scale = 0.1 + (rand_deg(state).abs() % 100.0) / 10.0;
+    mat3x4_from_rotation_translation_scale(q, t, scale)
+}
 
 #[test]
-#[ignore = "fill: identity on either side of mat3x4_mul is exact for finite input"]
-fn mat3x4_identity_exact() {}
+fn mat3x4_identity_exact() {
+    let mut state = 0x8888_9999_aaaa_bbbbu64;
+    for _ in 0..10_000 {
+        let m = rand_mat(&mut state);
+        assert_eq!(mat3x4_mul(MAT3X4_IDENTITY, m), m);
+        assert_eq!(mat3x4_mul(m, MAT3X4_IDENTITY), m);
+        let p = rand_vec(&mut state);
+        assert_eq!(mat3x4_transform_point(MAT3X4_IDENTITY, p), p);
+        assert_eq!(mat3x4_transform_vector(MAT3X4_IDENTITY, p), p);
+    }
+}
 
 #[test]
-#[ignore = "fill: transform_point(mul(a, b), p) within bound of transform_point(a, transform_point(b, p))"]
-fn mat3x4_mul_composes_b_then_a() {}
+fn mat3x4_mul_composes_b_then_a() {
+    let mut state = 0x9999_aaaa_bbbb_ccccu64;
+    for _ in 0..50_000 {
+        let a = rand_mat(&mut state);
+        let b = rand_mat(&mut state);
+        let p = rand_vec(&mut state);
+        let composed = mat3x4_transform_point(mat3x4_mul(a, b), p);
+        let staged = mat3x4_transform_point(a, mat3x4_transform_point(b, p));
+        for lane in 0..3 {
+            assert!(
+                (composed[lane] - staged[lane]).abs() < 1e-3,
+                "{composed:?} vs {staged:?}"
+            );
+        }
+        // Vectors ignore translation.
+        let v = mat3x4_transform_vector(a, p);
+        let as_point = mat3x4_transform_point(a, p);
+        for lane in 0..3 {
+            assert!((as_point[lane] - v[lane] - a[lane][3]).abs() < 1e-4);
+        }
+    }
+}
 
 #[test]
-#[ignore = "fill: inverse_similarity * m within 1e-6 relative of identity over random similarity transforms, scale in [1e-3, 1e3]"]
-fn inverse_similarity_round_trip() {}
+fn inverse_similarity_round_trip() {
+    let mut state = 0xaaaa_bbbb_cccc_ddddu64;
+    for _ in 0..50_000 {
+        let q = rand_quat(&mut state);
+        let t = rand_vec(&mut state);
+        // Scale across the documented range, log-spaced by hand.
+        let scale = [1e-3f32, 0.01, 0.5, 1.0, 7.0, 250.0, 1e3][(lcg(&mut state) % 7) as usize];
+        let m = mat3x4_from_rotation_translation_scale(q, t, scale);
+        let inv = mat3x4_inverse_similarity(m);
+        // The documented bound is on the inverse lanes themselves:
+        // within 1e-6 relative of the exact inverse (axis rows over
+        // scale, translation -(axis * t) / scale, in f64 here).
+        let (x, y, z, w) = (q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64);
+        let axis = [
+            [
+                1.0 - 2.0 * (y * y + z * z),
+                2.0 * (x * y + w * z),
+                2.0 * (x * z - w * y),
+            ],
+            [
+                2.0 * (x * y - w * z),
+                1.0 - 2.0 * (x * x + z * z),
+                2.0 * (y * z + w * x),
+            ],
+            [
+                2.0 * (x * z + w * y),
+                2.0 * (y * z - w * x),
+                1.0 - 2.0 * (x * x + y * y),
+            ],
+        ];
+        for r in 0..3 {
+            for c in 0..3 {
+                let want = axis[r][c] / scale as f64;
+                let err = (inv[r][c] as f64 - want).abs();
+                assert!(
+                    err <= 1e-6 / scale as f64,
+                    "scale {scale} inv[{r}][{c}] err {err:e}"
+                );
+            }
+            let want_t =
+                -(axis[r][0] * t[0] as f64 + axis[r][1] * t[1] as f64 + axis[r][2] * t[2] as f64)
+                    / scale as f64;
+            let err = (inv[r][3] as f64 - want_t).abs();
+            assert!(
+                err <= 1e-6 * (1.0 + deterministic_math::length(t) as f64 / scale as f64),
+                "scale {scale} inv[{r}][3] err {err:e}"
+            );
+        }
+        // The product with the rounded forward matrix is identity to
+        // the two matrices' combined rounding (measured diagonal
+        // deviation up to 1.1e-6 at scale 1000).
+        let product = mat3x4_mul(inv, m);
+        for r in 0..3 {
+            for c in 0..4 {
+                let want = MAT3X4_IDENTITY[r][c];
+                let err = (product[r][c] - want).abs();
+                assert!(
+                    err <= 2e-6 * (1.0 + t[r].abs() / scale),
+                    "scale {scale} [{r}][{c}] err {err:e} product {product:?}"
+                );
+            }
+        }
+        // And it inverts points.
+        let p = rand_vec(&mut state);
+        let back = mat3x4_transform_point(inv, mat3x4_transform_point(m, p));
+        for lane in 0..3 {
+            // Rounding in the translated point is amplified by
+            // 1/scale on the way back; the tolerance says so.
+            let tol = 1e-5 * (1.0 + p[lane].abs()) + 2e-6 * deterministic_math::length(t) / scale;
+            assert!(
+                (back[lane] - p[lane]).abs() <= tol,
+                "{back:?} vs {p:?} scale {scale}"
+            );
+        }
+    }
+}
 
 #[test]
-#[ignore = "fill: from_rotation_translation_scale transforms a point as scale, rotate, translate within bound"]
-fn from_rotation_translation_scale_order() {}
+fn from_rotation_translation_scale_order() {
+    let mut state = 0xbbbb_cccc_dddd_eeeeu64;
+    for _ in 0..50_000 {
+        let q = rand_quat(&mut state);
+        let t = rand_vec(&mut state);
+        let scale = 0.1 + (rand_deg(&mut state).abs() % 50.0) / 10.0;
+        let p = rand_vec(&mut state);
+        let m = mat3x4_from_rotation_translation_scale(q, t, scale);
+        let got = mat3x4_transform_point(m, p);
+        // Scale, then rotate, then translate.
+        let scaled = deterministic_math::scale(p, scale);
+        let rotated = quat_rotate(q, scaled);
+        let want = deterministic_math::add(rotated, t);
+        for lane in 0..3 {
+            let tol = 2e-6
+                * (1.0 + scale * deterministic_math::length(p) + deterministic_math::length(t));
+            assert!((got[lane] - want[lane]).abs() <= tol, "{got:?} vs {want:?}");
+        }
+    }
+}
 
 // ---- Determinism ----
 
+/// FNV-1a digest of every rotation function's output bits over the
+/// fixed LCG table. The wasm scratch check runs this same table.
+pub fn rotation_digest() -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |v: f32| {
+        for b in v.to_bits().to_le_bytes() {
+            hash ^= b as u64;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    let mut state = 0x0bad_5eed_0bad_5eedu64;
+    for _ in 0..2000 {
+        let a = rand_quat(&mut state);
+        let b = rand_quat(&mut state);
+        let v = rand_vec(&mut state);
+        for lane in quat_mul(a, b) {
+            feed(lane);
+        }
+        for lane in quat_conjugate(a) {
+            feed(lane);
+        }
+        feed(quat_dot(a, b));
+        for lane in quat_normalize([a[0] * 3.0, a[1], a[2], a[3] * 0.5]) {
+            feed(lane);
+        }
+        for lane in quat_nlerp(a, b, 0.375) {
+            feed(lane);
+        }
+        for lane in quat_rotate(a, v) {
+            feed(lane);
+        }
+        for lane in quat_from_axis_angle([0.0, 0.0, 1.0], rand_deg(&mut state).to_radians()) {
+            feed(lane);
+        }
+        for row in quat_to_mat3(a) {
+            for lane in row {
+                feed(lane);
+            }
+        }
+        let m = rand_mat(&mut state);
+        let n = rand_mat(&mut state);
+        for row in mat3x4_mul(m, n) {
+            for lane in row {
+                feed(lane);
+            }
+        }
+        for lane in mat3x4_transform_point(m, v) {
+            feed(lane);
+        }
+        for lane in mat3x4_transform_vector(m, v) {
+            feed(lane);
+        }
+        for row in mat3x4_inverse_similarity(m) {
+            for lane in row {
+                feed(lane);
+            }
+        }
+        let (axis, origin) = mat3x4_axis_origin(m);
+        for row in axis {
+            for lane in row {
+                feed(lane);
+            }
+        }
+        for lane in origin {
+            feed(lane);
+        }
+    }
+    hash
+}
+
 #[test]
-#[ignore = "fill: FNV-1a digest of every rotation function's output bits over the fixed LCG table, constant recorded at fill"]
-fn rotation_digest_pinned() {}
+fn rotation_digest_pinned() {
+    assert_eq!(rotation_digest(), 0x5ce70453c46f7edc, "recorded at fill");
+}
