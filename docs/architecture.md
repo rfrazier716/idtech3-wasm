@@ -47,7 +47,8 @@ what exists; the engine decides how pixels get made.
 
 The product is `dist/host_web.wasm`: a raw `wasm32-unknown-unknown`
 Rust module (`rust/host-web`) plus the hand-written JS shell in
-`web/host.js`, assembled by `tools/build.sh` with `web/index.html`
+`web/host.js` and the frame-jank monitor in `web/jank.js`,
+assembled by `tools/build.sh` with `web/index.html`
 as the entry and `web/raw.html` as the game page. No Emscripten,
 SDL, binder, or retained C shim is in that artifact. The binder
 and the Emscripten harness build are deleted; Emscripten remains
@@ -61,7 +62,13 @@ receives `HostRequest` values back. Nothing re-enters the engine
 from an async callback; fetch, storage, and transport settle
 through the shell and arrive as input on a later step. Host imports
 are an explicit allowlist (`rust/host-imports-target.txt`), checked
-by the guardrails product mode.
+by the guardrails product mode. Frame timing lives in the shell,
+where `performance.now()` and animation-frame intervals are
+observable: `web/jank.js` compares each frame interval against a
+rolling baseline and, on a hitch, logs one structured console
+event naming the frame's phase timings, input queue depth, and
+attributed storage reads, retaining events in a bounded ring for
+session capture.
 
 Storage is OPFS for both classes: fetched content packs and
 writable game data (config, saves) live under one origin-private
