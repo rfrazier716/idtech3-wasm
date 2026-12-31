@@ -156,10 +156,12 @@ def pack_set(data: dict, dist: Path, full: bool):
 
 
 def run(dist, data: dict, startup, *, extra=(), full=False, viewport,
-        drive=None, stop_when=None, timeout: int = 600):
+        drive=None, stop_when=None, timeout: int = 600,
+        video_dir=None):
     """Boot a raw debug build. With drive(ManualPage), frames run
     only as it steps them; otherwise the page runs until
-    stop_when(screenshot names). Returns (console, screenshots)."""
+    stop_when(screenshot names). Returns (console, screenshots).
+    With video_dir, Playwright records the page to a webm there."""
     from playwright.sync_api import sync_playwright
 
     dist = Path(dist)
@@ -173,7 +175,13 @@ def run(dist, data: dict, startup, *, extra=(), full=False, viewport,
         _serve_dir(dist, pack_set(data, dist, full), extra, tree)
         with serve(tree) as url, sync_playwright() as p:
             browser = launch_browser(p)
-            page = browser.new_page(viewport=viewport)
+            options = {"viewport": viewport}
+            if video_dir is not None:
+                Path(video_dir).mkdir(parents=True, exist_ok=True)
+                options["record_video_dir"] = str(video_dir)
+                options["record_video_size"] = viewport
+            context = browser.new_context(**options)
+            page = context.new_page()
             page.on("pageerror",
                     lambda e: console.append(f"PAGEERROR: {e}"))
             page.set_default_timeout(timeout * 1000)
@@ -204,5 +212,6 @@ def run(dist, data: dict, startup, *, extra=(), full=False, viewport,
                 console.extend(final["logs"])
             shots = {Path(n).name: base64.b64decode(d)
                      for n, d in final["shots"].items()}
+            context.close()  # finishes the video
             browser.close()
     return console, shots
