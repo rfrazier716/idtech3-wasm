@@ -31,6 +31,13 @@ function capture(request) {
 }
 
 startEngineWorker({
+  persistenceFact: false,
+  // Free-running harness frames are paced by a timer: in Firefox
+  // a worker's animation frame leaves some scene captures with
+  // a brighter sky, run to run (renderer-scenes oa_shouse-*),
+  // which the main-thread loop never did. Timer pacing renders
+  // the 56 scenes identically, three runs in a row.
+  timerPacing: true,
   onInit(init, engine) {
     manual = init.manual === true;
     stepMs = init.stepMs ?? 16;

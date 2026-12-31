@@ -57,6 +57,10 @@ export function mergeFrame(into, input) {
 ///   settled(engine)               the frame's requests have
 ///                                 run, before its message
 ///   afterFrame(ran, engine)       false stops the loop
+///   timerPacing: true             pace frames with a 16 ms timer, not
+///                                 the worker's animation frame
+///   persistenceFact: false        keep the storage persistence
+///                                 fact out of the console
 ///   takeExtra()                   a value to carry on the
 ///                                 next frame message
 export function startEngineWorker(extension = null) {
@@ -101,6 +105,7 @@ export function startEngineWorker(extension = null) {
       window: { devicePixelRatio: 1 },
       document: { hidden: false },
       navigator: scope.navigator,
+      persistenceFact: extension?.persistenceFact !== false,
       now: realClock,
       sizeSource,
       forward: {
@@ -183,7 +188,7 @@ export function startEngineWorker(extension = null) {
   }
 
   function loop() {
-    const raf = scope.requestAnimationFrame
+    const raf = extension?.timerPacing !== true && scope.requestAnimationFrame
       ? (fn) => scope.requestAnimationFrame(fn)
       : (fn) => setTimeout(() => fn(performance.now()), 16);
     const tick = async (at) => {

@@ -1760,7 +1760,11 @@ export function attachBrowserHost(canvas, options = {}) {
   let audioOut = null;
   let audioCapture = null;
   let lastUnderruns = 0;
-  if (storageHost && (options.storage || typeof nav?.storage?.getDirectory === "function")) {
+  // A harness page turns the fact off (`persistenceFact: false`):
+  // the browser's persistence grant is environment state, and
+  // a console line it prints must not reach captured frames.
+  if (options.persistenceFact !== false && storageHost &&
+      (options.storage || typeof nav?.storage?.getDirectory === "function")) {
     storageHost.persistence?.()
       .then((fact) => enqueue(fact))
       .catch(() => {});
