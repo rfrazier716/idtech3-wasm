@@ -34,7 +34,7 @@ def _maps(game, goldens) -> list[tuple[str, Path]]:
     return [(pk3.name, pk3)]
 
 
-def _capture_world(dist: Path, game, goldens, args) -> dict[str, bytes]:
+def _capture_world(dist: Path, game, goldens, args, video_dir=None) -> dict[str, bytes]:
     startup = [*COMMON, *RESOLUTION, *goldens.startup]
     # One script for both engines, so both take each picture on
     # the same game frame. A script, because the engine drops
@@ -53,7 +53,7 @@ def _capture_world(dist: Path, game, goldens, args) -> dict[str, bytes]:
         if engine.is_raw(dist):
             _, shots = engine.run(
                 dist, game.data, startup, extra=extra, viewport=VIEWPORT,
-                timeout=args.timeout,
+                timeout=args.timeout, video_dir=video_dir,
                 stop_when=lambda names: len(names) >= count)
         else:
             shots = reference.screenshots(dist, game.data, startup, extra,
@@ -64,7 +64,7 @@ def _capture_world(dist: Path, game, goldens, args) -> dict[str, bytes]:
 MENU_SIZE = ("+set r_fullscreen 0", "+set con_notifytime 0", *RESOLUTION)
 
 
-def _capture_menu(dist: Path, game, goldens, args) -> dict[str, bytes]:
+def _capture_menu(dist: Path, game, goldens, args, video_dir=None) -> dict[str, bytes]:
     """A fresh engine per view: boot, press the keys, look."""
     extra = _maps(game, goldens)
     startup = ["+set sv_pure 0", *MENU_SIZE, *goldens.startup]
@@ -88,18 +88,22 @@ def _capture_menu(dist: Path, game, goldens, args) -> dict[str, bytes]:
             manual.step(40)
             taken[view.name] = manual.page.locator("canvas").screenshot()
 
+        view_video = None
+        if video_dir is not None:
+            view_video = Path(video_dir) / view.name
         console, _ = engine.run(dist, game.data, startup, extra=extra,
                                 viewport=VIEWPORT, drive=drive,
-                                timeout=args.timeout)
+                                timeout=args.timeout,
+                                video_dir=view_video)
         for line in console:
             if line.startswith("DRIVE FAILED"):
                 raise RuntimeError(line)
     return taken
 
 
-def _capture(dist, game, goldens, args):
+def _capture(dist, game, goldens, args, video_dir=None):
     capture = _capture_world if goldens.kind == "world" else _capture_menu
-    return capture(Path(dist), game, goldens, args)
+    return capture(Path(dist), game, goldens, args, video_dir)
 
 
 def path_of(game, goldens, view) -> Path:
@@ -138,8 +142,8 @@ def update(game, goldens, args):
            _capture(game.paths["debug"], game, goldens, args))
 
 
-def verify(game, goldens, args, out: Path) -> list[dict]:
-    shots = _capture(game.paths["debug"], game, goldens, args)
+def verify(game, goldens, args, out: Path, video_dir=None) -> list[dict]:
+    shots = _capture(game.paths["debug"], game, goldens, args, video_dir)
     results = []
     for view in goldens.views:
         golden = path_of(game, goldens, view)

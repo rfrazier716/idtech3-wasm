@@ -103,17 +103,24 @@ class BrowserPage:
             self.click_button(frames, button="middle")
 
 
-def run_shipped(scenario, viewport, out: Path, dist: Path, run) -> None:
+def run_shipped(scenario, viewport, out: Path, dist: Path, run,
+                video_dir=None) -> None:
     """One scenario at one viewport against the product build,
-    served as it is."""
+    served as it is. With video_dir, Playwright records the page
+    to a webm there."""
     from playwright.sync_api import sync_playwright
 
     width, height, dpr = viewport
     with serve(dist) as url, sync_playwright() as p:
         browser = launch_browser(p)
-        context = browser.new_context(
-            viewport={"width": width, "height": height},
-            device_scale_factor=dpr)
+        options = {"viewport": {"width": width, "height": height},
+                   "device_scale_factor": dpr}
+        if video_dir is not None:
+            Path(video_dir).mkdir(parents=True, exist_ok=True)
+            options["record_video_dir"] = str(video_dir)
+            options["record_video_size"] = {
+                "width": min(width, 1280), "height": min(height, 720)}
+        context = browser.new_context(**options)
         player = BrowserPage(context.new_page(), out)
         run.player = player
         try:

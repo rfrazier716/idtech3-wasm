@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from . import demo, engine
@@ -27,6 +28,7 @@ class Run:
     def __init__(self, game: Game, player=None):
         self.game = game
         self.player = player
+        self.t0 = time.monotonic()
         self.results: list[dict] = []
         self._ui = None
 
@@ -38,7 +40,9 @@ class Run:
         return self._ui
 
     def check(self, what: str, ok: bool, detail: str = ""):
-        self.results.append({"check": what, "ok": bool(ok), "detail": detail})
+        self.results.append({"check": what, "ok": bool(ok),
+                             "detail": detail,
+                             "t": round(time.monotonic() - self.t0, 2)})
         print(f"  {what}: {'pass' if ok else 'FAIL'} {detail}")
 
 
@@ -56,7 +60,13 @@ def run_scenario(game, scenario, args) -> list[dict]:
             where = out if len(scenario.viewports) == 1 else \
                 fresh(out / "{}x{}@{}".format(*viewport))
             run = Run(game)
-            run_shipped(scenario, viewport, where, game.paths["product"], run)
+            video = None
+            if getattr(args, "video", None):
+                video = Path(args.video) / f"{game.name}-{scenario.name}"
+                if len(scenario.viewports) > 1:
+                    video = video / "{}x{}@{}".format(*viewport)
+            run_shipped(scenario, viewport, where, game.paths["product"],
+                        run, video_dir=video)
             results += run.results
         (out / "results.json").write_text(json.dumps(results, indent=1))
         return results
@@ -101,10 +111,14 @@ def run_debug(game, scenario, args, out: Path) -> list[dict]:
 
     startup = ["+set fixedtime 50", f"+set harness_seed {args.seed}",
                *game.startup, *scenario.startup]
+    video = None
+    if getattr(args, "video", None):
+        video = Path(args.video) / f"{game.name}-{scenario.name}"
     console, _ = engine.run(
         game.paths["debug"], game.data, startup, full=True,
         viewport={"width": 800, "height": 600}, drive=drive,
-        timeout=args.timeout, extra=[(p.name, p) for p in packs])
+        timeout=args.timeout, extra=[(p.name, p) for p in packs],
+        video_dir=video)
     (out / "console.log").write_text("\n".join(console))
     for line in console:
         if line.startswith("DRIVE FAILED"):
@@ -135,6 +149,9 @@ def main(argv: list[str] | None = None) -> int:
     for key, text in PATHS.items():
         ap.add_argument(f"--{key.replace('_', '-')}", help=text)
     ap.add_argument("--seed", type=int, default=1337)
+    ap.add_argument("--video", metavar="DIR",
+                    help="record each scenario to a webm under DIR, "
+                         "one subdirectory per scenario")
     ap.add_argument("--timeout", type=int, default=600)
     args = ap.parse_args(argv)
     argv = sys.argv[1:] if argv is None else argv
@@ -161,7 +178,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"=== {game.name} {name} ===")
         if name in game.goldens:
             out = fresh(game.paths["out"] / f"{game.name}-{name}")
-            results = golden.verify(game, game.goldens[name], args, out)
+            video = None
+            if args.video:
+                video = Path(args.video) / f"{game.name}-{name}"
+            results = golden.verify(game, game.goldens[name], args, out,
+                                    video_dir=video)
         else:
             results = run_scenario(game, game.scenarios[name], args)
         for r in results:
