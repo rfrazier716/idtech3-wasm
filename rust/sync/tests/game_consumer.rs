@@ -11,10 +11,6 @@
 //! The word layout below is this test game's own decision, exactly as
 //! a real game's codec is: sync never sees it.
 
-// Scaffold only: every case is still a fill point, so the fakes and
-// codec are unused until the fill. The fill deletes this allow.
-#![allow(dead_code)]
-
 use contracts::{
     EntityNum, EntityWords, PlayerWords, SnapshotCursor, SnapshotView, Snapshots, UserCmd, Vec3,
     Word,
@@ -301,12 +297,20 @@ fn unacceptable(saved: &Player, auth: &Player) -> bool {
 }
 
 fn visible(old: &Player, new: &Player) -> Option<Vec3> {
-    let d = [
-        old.origin[0] - new.origin[0],
-        old.origin[1] - new.origin[1],
-        old.origin[2] - new.origin[2],
+    // The displacement beyond the motion the old prediction already
+    // expected over the interval between the two prediction times.
+    let dt = (new.cmd_time_ms - old.cmd_time_ms) as f32 * 0.001;
+    let expected = [
+        old.origin[0] + old.velocity[0] * dt,
+        old.origin[1] + old.velocity[1] * dt,
+        old.origin[2] + old.velocity[2] * dt,
     ];
-    (dist2(old.origin, new.origin) > 0.01).then_some(d)
+    let d = [
+        expected[0] - new.origin[0],
+        expected[1] - new.origin[1],
+        expected[2] - new.origin[2],
+    ];
+    (dist2(expected, new.origin) > 0.01).then_some(d)
 }
 
 fn dist2(a: Vec3, b: Vec3) -> f32 {
@@ -395,186 +399,917 @@ fn remote(num: u32, epoch: u32, base: Vec3, delta: Vec3, time_ms: i32) -> Remote
 
 // ---- Timeline over snapshots ----
 
+fn player(cmd_time_ms: i32, x: f32) -> Player {
+    Player {
+        cmd_time_ms,
+        origin: [x, 0.0, 0.0],
+        velocity: [1000.0, 0.0, 0.0],
+    }
+}
+
+fn num(n: u32) -> EntityNum {
+    EntityNum::new(n as i32, 1024).unwrap()
+}
+
+fn advance<const CAP: usize>(
+    timeline: &mut SnapshotTimeline<CAP>,
+    host: &mut FakeHost,
+    render_time_ms: i32,
+) -> Result<(Option<SnapshotWindow>, Vec<SnapEvent>), TimelineError<GameErr>> {
+    let mut events = Vec::new();
+    let window = timeline.advance(host, render_time_ms, entity_key, snapshot_key, |e| {
+        events.push(e);
+        Ok(())
+    })?;
+    Ok((window, events))
+}
+
 #[test]
-#[ignore = "fill: SnapshotTimeline::advance"]
 fn no_snapshot_yet_gives_no_window_and_no_events() {
-    // Empty host: advance returns Ok(None), no events, processed 0.
-    todo!()
+    let mut host = FakeHost::default();
+    let mut timeline = SnapshotTimeline::<1024>::new();
+    let (window, events) = advance(&mut timeline, &mut host, 1000).unwrap();
+    assert_eq!(window, None);
+    assert!(events.is_empty());
+    assert_eq!(timeline.processed_snap_num(), 0);
+    assert_eq!(timeline.prev(), None);
 }
 
 #[test]
-#[ignore = "fill: SnapshotTimeline::advance"]
 fn first_snapshot_resets_and_enters_every_entity() {
-    // One snapshot with entities 3 and 7: events Reset{1}, EnterPvs(3),
-    // EnterPvs(7) in snapshot order; window prev 1, next None,
-    // fraction 0.
-    todo!()
+    let mut host = FakeHost::default();
+    host.push_snapshot(
+        1000,
+        &player(1000, 0.0),
+        &[
+            remote(3, 0, [0.0; 3], [10.0, 0.0, 0.0], 1000),
+            remote(7, 0, [0.0, 50.0, 0.0], [0.0; 3], 1000),
+        ],
+    );
+    host.arrive(1);
+    let mut timeline = SnapshotTimeline::<1024>::new();
+    let (window, events) = advance(&mut timeline, &mut host, 1000).unwrap();
+    assert_eq!(
+        events,
+        vec![
+            SnapEvent::Reset { number: 1 },
+            SnapEvent::EnterPvs(num(3)),
+            SnapEvent::EnterPvs(num(7))
+        ]
+    );
+    let window = window.unwrap();
+    assert_eq!(window.prev.number, 1);
+    assert_eq!(window.next, None);
+    assert_eq!(window.fraction, 0.0);
+    assert!(timeline.is_present(num(3)));
+    assert!(timeline.is_present(num(7)));
+    assert!(!timeline.is_present(num(9)));
+    assert_eq!(timeline.processed_snap_num(), 1);
 }
 
 #[test]
-#[ignore = "fill: SnapshotTimeline::advance"]
 fn interpolates_between_prev_and_next_with_clamped_fraction() {
-    // Snapshots at 1000 and 1050, render 1025: window prev 1 next 2,
-    // fraction 0.5; the window's interpolate of entity 3's decoded
-    // trajectories is the midpoint; render 990 gives fraction 0.0.
-    todo!()
+    let mut host = FakeHost::default();
+    host.push_snapshot(
+        1000,
+        &player(1000, 0.0),
+        &[remote(3, 0, [0.0; 3], [100.0, 0.0, 0.0], 1000)],
+    );
+    host.push_snapshot(
+        1050,
+        &player(1048, 48.0),
+        &[remote(3, 0, [5.0, 0.0, 0.0], [100.0, 0.0, 0.0], 1050)],
+    );
+    host.arrive(2);
+    let mut timeline = SnapshotTimeline::<1024>::new();
+    let (window, events) = advance(&mut timeline, &mut host, 1025).unwrap();
+    assert_eq!(
+        events,
+        vec![SnapEvent::Reset { number: 1 }, SnapEvent::EnterPvs(num(3))]
+    );
+    let window = window.unwrap();
+    assert_eq!(window.prev.number, 1);
+    assert_eq!(window.next.unwrap().number, 2);
+    assert_eq!(window.fraction, 0.5);
+    let prev_tr = decode_remote(&host.get(1).unwrap().entities[0]).tr;
+    let next_tr = decode_remote(&host.get(2).unwrap().entities[0]).tr;
+    assert_eq!(window.interpolate(&prev_tr, &next_tr), [2.5, 0.0, 0.0]);
+    assert!(timeline.interpolates(num(3)));
+    let (window, events) = advance(&mut timeline, &mut host, 990).unwrap();
+    assert!(events.is_empty());
+    assert_eq!(window.unwrap().fraction, 0.0);
 }
 
 #[test]
-#[ignore = "fill: SnapshotTimeline::advance"]
 fn transition_reports_leave_enter_and_carry_over() {
-    // Snap 1 has {3, 7}, snap 2 has {7, 9}; render reaches 2's time:
-    // LeavePvs(3), then Transition(7), EnterPvs(9) in snap 2's order;
-    // is_present(3) false afterwards.
-    todo!()
+    let mut host = FakeHost::default();
+    host.push_snapshot(
+        1000,
+        &player(1000, 0.0),
+        &[
+            remote(3, 0, [0.0; 3], [0.0; 3], 1000),
+            remote(7, 0, [0.0; 3], [0.0; 3], 1000),
+        ],
+    );
+    host.push_snapshot(
+        1050,
+        &player(1048, 48.0),
+        &[
+            remote(7, 0, [0.0; 3], [0.0; 3], 1050),
+            remote(9, 0, [0.0; 3], [0.0; 3], 1050),
+        ],
+    );
+    host.arrive(2);
+    let mut timeline = SnapshotTimeline::<1024>::new();
+    let (window, events) = advance(&mut timeline, &mut host, 1050).unwrap();
+    assert_eq!(
+        events,
+        vec![
+            SnapEvent::Reset { number: 1 },
+            SnapEvent::EnterPvs(num(3)),
+            SnapEvent::EnterPvs(num(7)),
+            SnapEvent::LeavePvs(num(3)),
+            SnapEvent::Transition(num(7)),
+            SnapEvent::EnterPvs(num(9)),
+        ]
+    );
+    assert_eq!(window.unwrap().prev.number, 2);
+    assert!(!timeline.is_present(num(3)));
+    assert!(timeline.is_present(num(7)));
+    assert!(timeline.is_present(num(9)));
 }
 
 #[test]
-#[ignore = "fill: SnapshotTimeline::advance"]
 fn teleport_epoch_change_stops_interpolation() {
-    // Entity 7's epoch toggles between snap 1 and 2: Teleport(7) when
-    // snap 2 becomes next, interpolates(7) false, interpolates of an
-    // unchanged entity true; player epoch toggle gives PlayerTeleport
-    // and player_interpolates false.
-    todo!()
+    let mut host = FakeHost::default();
+    host.push_snapshot(
+        1000,
+        &player(1000, 0.0),
+        &[
+            remote(3, 0, [0.0; 3], [0.0; 3], 1000),
+            remote(7, 0, [0.0; 3], [0.0; 3], 1000),
+        ],
+    );
+    host.push_snapshot(
+        1050,
+        &player(1048, 48.0),
+        &[
+            remote(3, 0, [0.0; 3], [0.0; 3], 1050),
+            remote(7, 1, [500.0, 0.0, 0.0], [0.0; 3], 1050),
+        ],
+    );
+    host.snaps[1].player = encode_player(&player(1048, 48.0), 1);
+    host.arrive(2);
+    let mut timeline = SnapshotTimeline::<1024>::new();
+    let (_, events) = advance(&mut timeline, &mut host, 1025).unwrap();
+    assert_eq!(
+        events,
+        vec![
+            SnapEvent::Reset { number: 1 },
+            SnapEvent::EnterPvs(num(3)),
+            SnapEvent::EnterPvs(num(7)),
+            SnapEvent::Teleport(num(7)),
+            SnapEvent::PlayerTeleport,
+        ]
+    );
+    assert!(!timeline.interpolates(num(7)));
+    assert!(timeline.interpolates(num(3)));
+    assert!(!timeline.player_interpolates());
 }
 
 #[test]
-#[ignore = "fill: SnapshotTimeline::advance"]
 fn session_epoch_change_resets_everything() {
-    // Snap 2 carries SNAP_RESTART: Reset{2} and EnterPvs for each of
-    // its entities, no Transition or LeavePvs from snap 1.
-    todo!()
+    let mut host = FakeHost::default();
+    host.push_snapshot(
+        1000,
+        &player(1000, 0.0),
+        &[
+            remote(3, 0, [0.0; 3], [0.0; 3], 1000),
+            remote(7, 0, [0.0; 3], [0.0; 3], 1000),
+        ],
+    );
+    host.push_snapshot(
+        1050,
+        &player(1048, 48.0),
+        &[remote(9, 0, [0.0; 3], [0.0; 3], 1050)],
+    );
+    host.snaps[1].snap_flags = SNAP_RESTART;
+    host.arrive(2);
+    let mut timeline = SnapshotTimeline::<1024>::new();
+    let (window, events) = advance(&mut timeline, &mut host, 1050).unwrap();
+    assert_eq!(
+        events,
+        vec![
+            SnapEvent::Reset { number: 1 },
+            SnapEvent::EnterPvs(num(3)),
+            SnapEvent::EnterPvs(num(7)),
+            SnapEvent::Reset { number: 2 },
+            SnapEvent::EnterPvs(num(9)),
+        ]
+    );
+    assert_eq!(window.unwrap().prev.number, 2);
+    assert!(!timeline.is_present(num(3)));
+    assert!(timeline.is_present(num(9)));
 }
 
 #[test]
-#[ignore = "fill: SnapshotTimeline::advance"]
 fn dropped_snapshots_are_skipped_and_slow_frames_consume_several() {
-    // Snapshots 1..5 arrive at once, 3 dropped, render past 5's time:
-    // window prev 5; events for 2, 4, 5 transitions in order; 3 is
-    // never read again (host gets count does not grow on re-advance).
-    todo!()
+    let mut host = FakeHost::default();
+    let sets: [&[u32]; 5] = [&[3], &[3, 7], &[3, 7, 9], &[7, 9], &[7, 9, 11]];
+    for (i, set) in sets.iter().enumerate() {
+        let time = 1000 + 50 * i as i32;
+        let remotes: Vec<_> = set
+            .iter()
+            .map(|&n| remote(n, 0, [0.0; 3], [0.0; 3], time))
+            .collect();
+        host.push_snapshot(time, &player(time, 0.0), &remotes);
+    }
+    host.dropped = vec![3];
+    host.arrive(5);
+    let mut timeline = SnapshotTimeline::<1024>::new();
+    let (window, events) = advance(&mut timeline, &mut host, 1200).unwrap();
+    assert_eq!(window.unwrap().prev.number, 5);
+    assert_eq!(
+        events,
+        vec![
+            SnapEvent::Reset { number: 1 },
+            SnapEvent::EnterPvs(num(3)),
+            SnapEvent::Transition(num(3)),
+            SnapEvent::EnterPvs(num(7)),
+            SnapEvent::LeavePvs(num(3)),
+            SnapEvent::Transition(num(7)),
+            SnapEvent::EnterPvs(num(9)),
+            SnapEvent::Transition(num(7)),
+            SnapEvent::Transition(num(9)),
+            SnapEvent::EnterPvs(num(11)),
+        ]
+    );
+    assert_eq!(timeline.processed_snap_num(), 5);
+    let gets = host.gets;
+    let (_, events) = advance(&mut timeline, &mut host, 1200).unwrap();
+    assert!(events.is_empty());
+    assert_eq!(host.gets, gets, "dropped snapshot must not be read again");
 }
 
 #[test]
-#[ignore = "fill: SnapshotTimeline::advance"]
 fn backwards_time_and_numbers_are_errors_and_change_nothing() {
-    // A next snapshot earlier than prev: TimeWentBackwards, timeline
-    // equal to its clone from before the call. Entity number past CAP
-    // (SnapshotTimeline<8>): EntityOutOfRange. Two entities keyed 7:
-    // DuplicateEntity(7).
-    todo!()
+    // Time going backwards on the next snapshot.
+    let mut host = FakeHost::default();
+    host.push_snapshot(
+        1050,
+        &player(1048, 48.0),
+        &[remote(3, 0, [0.0; 3], [0.0; 3], 1050)],
+    );
+    host.push_snapshot(
+        1000,
+        &player(1000, 0.0),
+        &[remote(3, 0, [0.0; 3], [0.0; 3], 1000)],
+    );
+    host.arrive(1);
+    let mut timeline = SnapshotTimeline::<1024>::new();
+    advance(&mut timeline, &mut host, 1050).unwrap();
+    host.arrive(1);
+    let err = advance(&mut timeline, &mut host, 1050).unwrap_err();
+    assert_eq!(
+        err,
+        TimelineError::TimeWentBackwards {
+            prev_ms: 1050,
+            next_ms: 1000
+        }
+    );
+    assert_eq!(timeline.prev().unwrap().number, 1);
+    assert_eq!(timeline.next(), None);
+    assert_eq!(timeline.processed_snap_num(), 1);
+    assert!(timeline.is_present(num(3)));
+    // Snapshot numbers going backwards.
+    host.visible = 0;
+    let err = advance(&mut timeline, &mut host, 1050).unwrap_err();
+    assert_eq!(
+        err,
+        TimelineError::SnapshotsWentBackwards {
+            processed: 1,
+            latest: 0
+        }
+    );
+    assert_eq!(timeline.prev().unwrap().number, 1);
+
+    // Entity number past capacity.
+    let mut host = FakeHost::default();
+    host.push_snapshot(
+        1000,
+        &player(1000, 0.0),
+        &[remote(9, 0, [0.0; 3], [0.0; 3], 1000)],
+    );
+    host.arrive(1);
+    let mut small = SnapshotTimeline::<8>::new();
+    let err = advance(&mut small, &mut host, 1000).unwrap_err();
+    assert_eq!(err, TimelineError::EntityOutOfRange(num(9)));
+    assert_eq!(small.prev(), None);
+    assert_eq!(small.processed_snap_num(), 0);
+
+    // Two entities keyed with one number.
+    let mut host = FakeHost::default();
+    host.push_snapshot(
+        1000,
+        &player(1000, 0.0),
+        &[
+            remote(7, 0, [0.0; 3], [0.0; 3], 1000),
+            remote(7, 0, [1.0, 0.0, 0.0], [0.0; 3], 1000),
+        ],
+    );
+    host.arrive(1);
+    let mut timeline = SnapshotTimeline::<1024>::new();
+    let err = advance(&mut timeline, &mut host, 1000).unwrap_err();
+    assert_eq!(err, TimelineError::DuplicateEntity(num(7)));
+    assert_eq!(timeline.prev(), None);
+    assert_eq!(timeline.processed_snap_num(), 0);
 }
 
 #[test]
-#[ignore = "fill: SnapshotTimeline::advance"]
 fn closure_error_leaves_timeline_unchanged_and_redelivers() {
-    // on_event fails on the second event: Err(Caller), timeline equal
-    // to its pre-call clone; the next advance with an infallible sink
-    // delivers the full event list once.
-    todo!()
+    let mut host = FakeHost::default();
+    host.push_snapshot(
+        1000,
+        &player(1000, 0.0),
+        &[
+            remote(3, 0, [0.0; 3], [0.0; 3], 1000),
+            remote(7, 0, [0.0; 3], [0.0; 3], 1000),
+        ],
+    );
+    host.arrive(1);
+    let mut timeline = SnapshotTimeline::<1024>::new();
+    let mut delivered = 0;
+    let err = timeline
+        .advance(&mut host, 1000, entity_key, snapshot_key, |_| {
+            delivered += 1;
+            if delivered == 2 {
+                Err(GameErr("sink failed"))
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap_err();
+    assert_eq!(err, TimelineError::Caller(GameErr("sink failed")));
+    assert_eq!(timeline.prev(), None);
+    assert_eq!(timeline.processed_snap_num(), 0);
+    assert!(!timeline.is_present(num(3)));
+    let (_, events) = advance(&mut timeline, &mut host, 1000).unwrap();
+    assert_eq!(
+        events,
+        vec![
+            SnapEvent::Reset { number: 1 },
+            SnapEvent::EnterPvs(num(3)),
+            SnapEvent::EnterPvs(num(7))
+        ]
+    );
+    let (_, events) = advance(&mut timeline, &mut host, 1000).unwrap();
+    assert!(events.is_empty());
 }
 
 // ---- Prediction replay ----
 
+fn predict(
+    buffer: &mut PredictionBuffer<Player>,
+    host: &mut FakeHost,
+    stepper: &mut Stepper,
+    auth: &Player,
+    error_time_ms: i32,
+) -> Result<PredictionReport, GameErr> {
+    buffer.predict(
+        auth,
+        PredictFrame {
+            auth_cmd_time_ms: auth.cmd_time_ms,
+            error_time_ms,
+            decay: ErrorDecay::Linear { decay_ms: 100 },
+        },
+        host,
+        |p, cmd| stepper.step(p, cmd),
+        unacceptable,
+        visible,
+    )
+}
+
+/// Frame 1 shared by the reconciliation cases: commands 1..4 at
+/// 1008..1032 predicted from an authoritative state at 1000, so the
+/// saved states hold origins 8, 16, 24, 32 and the prediction is 32.
+fn predicted_four_cmds() -> (FakeHost, Stepper, PredictionBuffer<Player>) {
+    let mut host = FakeHost::default();
+    for time in [1008, 1016, 1024, 1032] {
+        host.push_cmd(time, 127);
+    }
+    let mut stepper = Stepper {
+        steps: 0,
+        fail_at: None,
+    };
+    let mut buffer = PredictionBuffer::new();
+    let report = predict(
+        &mut buffer,
+        &mut host,
+        &mut stepper,
+        &player(1000, 0.0),
+        1000,
+    )
+    .unwrap();
+    assert_eq!(report.replayed, 4);
+    assert_eq!(buffer.predicted().unwrap().origin, [32.0, 0.0, 0.0]);
+    (host, stepper, buffer)
+}
+
 #[test]
-#[ignore = "fill: PredictionBuffer::predict"]
 fn replays_only_unacknowledged_cmds() {
-    // Authoritative cmd time 1016, cmds at 1008, 1016, 1024, 1032:
-    // only 1024 and 1032 run (replayed 2, stepper.steps 2), predicted
-    // cmd time 1032, origin authoritative + 16 forward.
-    todo!()
+    let mut host = FakeHost::default();
+    for time in [1008, 1016, 1024, 1032] {
+        host.push_cmd(time, 127);
+    }
+    let mut stepper = Stepper {
+        steps: 0,
+        fail_at: None,
+    };
+    let mut buffer = PredictionBuffer::new();
+    let report = predict(
+        &mut buffer,
+        &mut host,
+        &mut stepper,
+        &player(1016, 16.0),
+        1016,
+    )
+    .unwrap();
+    assert_eq!(report.start, sync::ReplayStart::Authoritative);
+    assert_eq!(report.replayed, 2);
+    assert_eq!(stepper.steps, 2);
+    assert!(!report.unacceptable);
+    assert!(!report.history_exhausted);
+    assert_eq!(report.new_error, None);
+    let predicted = buffer.predicted().unwrap();
+    assert_eq!(predicted.cmd_time_ms, 1032);
+    assert_eq!(predicted.origin, [32.0, 0.0, 0.0]);
 }
 
 #[test]
-#[ignore = "fill: PredictionBuffer::predict"]
 fn reconciles_from_saved_state_within_tolerance() {
-    // Frame 1 predicts cmds 1..4. Server acknowledges cmd 2 with an
-    // origin 0.5 off the saved one: start Cached{2}, replayed only the
-    // cmds after 2 that are new or still unacknowledged, no new
-    // error beyond visible threshold handling.
-    todo!()
+    let (mut host, mut stepper, mut buffer) = predicted_four_cmds();
+    host.push_cmd(1040, 127);
+    // Server acknowledges command 2, half a unit off the saved state:
+    // within tolerance, so the chain is trusted and only the command
+    // built since the last frame runs.
+    let report = predict(
+        &mut buffer,
+        &mut host,
+        &mut stepper,
+        &player(1016, 16.5),
+        1032,
+    )
+    .unwrap();
+    assert_eq!(report.start, sync::ReplayStart::Cached { cmd_number: 4 });
+    assert_eq!(report.replayed, 1);
+    assert_eq!(stepper.steps, 5);
+    assert!(!report.unacceptable);
+    assert_eq!(report.new_error, None);
+    assert_eq!(buffer.predicted().unwrap().origin, [40.0, 0.0, 0.0]);
+    assert_eq!(buffer.predicted().unwrap().cmd_time_ms, 1040);
 }
 
 #[test]
-#[ignore = "fill: PredictionBuffer::predict"]
 fn unacceptable_error_snaps_to_authoritative() {
-    // Same, but 5 units off: unacceptable true, start Authoritative,
-    // every unacknowledged cmd replayed, new_error Some(displacement),
-    // and a later frame finds no stale cached state from before the
-    // snap.
-    todo!()
+    let (mut host, mut stepper, mut buffer) = predicted_four_cmds();
+    host.push_cmd(1040, 127);
+    // Five units off the saved state at command 2: snap and replay
+    // every unacknowledged command from the authoritative state.
+    let report = predict(
+        &mut buffer,
+        &mut host,
+        &mut stepper,
+        &player(1016, 21.0),
+        1032,
+    )
+    .unwrap();
+    assert!(report.unacceptable);
+    assert_eq!(report.start, sync::ReplayStart::Authoritative);
+    assert_eq!(report.replayed, 3);
+    assert_eq!(report.new_error, Some([-5.0, 0.0, 0.0]));
+    assert_eq!(buffer.predicted().unwrap().origin, [45.0, 0.0, 0.0]);
+    assert_eq!(buffer.error(), ([-5.0, 0.0, 0.0], 1032));
+    // A later frame reconciles against the post-snap chain (saved
+    // command 3 at origin 29), not the stale pre-snap one (origin 24,
+    // which would have judged this authoritative state unacceptable).
+    host.push_cmd(1048, 127);
+    let report = predict(
+        &mut buffer,
+        &mut host,
+        &mut stepper,
+        &player(1024, 29.0),
+        1040,
+    )
+    .unwrap();
+    assert!(!report.unacceptable);
+    assert_eq!(report.start, sync::ReplayStart::Cached { cmd_number: 5 });
+    assert_eq!(report.replayed, 1);
+    assert_eq!(buffer.predicted().unwrap().origin, [53.0, 0.0, 0.0]);
 }
 
 #[test]
-#[ignore = "fill: PredictionBuffer::predict"]
 fn smooth_decay_converges_after_a_correction() {
-    // After an unacceptable snap with error e at error_time t:
-    // decayed_error(t) == e, (t + 50) == e / 2 with Linear 100,
-    // (t + 100) == 0; a second error before decay ends is added to
-    // the decayed residual.
-    todo!()
+    let (mut host, mut stepper, mut buffer) = predicted_four_cmds();
+    host.push_cmd(1040, 127);
+    let report = predict(
+        &mut buffer,
+        &mut host,
+        &mut stepper,
+        &player(1016, 21.0),
+        2000,
+    )
+    .unwrap();
+    assert_eq!(report.new_error, Some([-5.0, 0.0, 0.0]));
+    let decay = ErrorDecay::Linear { decay_ms: 100 };
+    assert_eq!(buffer.decayed_error(2000, decay), [-5.0, 0.0, 0.0]);
+    assert_eq!(buffer.decayed_error(2050, decay), [-2.5, 0.0, 0.0]);
+    assert_eq!(buffer.decayed_error(2100, decay), [0.0; 3]);
+    // A second correction before the first has decayed is added to
+    // the decayed residual: -2.5 + 3 = 0.5, restamped at 2050.
+    host.push_cmd(1048, 127);
+    let report = predict(
+        &mut buffer,
+        &mut host,
+        &mut stepper,
+        &player(1024, 26.0),
+        2050,
+    )
+    .unwrap();
+    assert!(report.unacceptable);
+    assert_eq!(report.new_error, Some([3.0, 0.0, 0.0]));
+    assert_eq!(buffer.error(), ([0.5, 0.0, 0.0], 2050));
+    assert_eq!(buffer.decayed_error(2050, decay), [0.5, 0.0, 0.0]);
+    assert_eq!(buffer.decayed_error(2100, decay), [0.25, 0.0, 0.0]);
+    assert_eq!(buffer.decayed_error(2150, decay), [0.0; 3]);
 }
 
 #[test]
-#[ignore = "fill: PredictionBuffer::predict"]
 fn exhausted_history_predicts_authoritative_unreplayed() {
-    // cmd_history 4 and the authoritative time older than the oldest
-    // held cmd: history_exhausted, replayed 0, predicted == auth.
-    todo!()
+    let mut host = FakeHost {
+        cmd_history: 4,
+        ..Default::default()
+    };
+    for i in 0..8 {
+        host.push_cmd(1000 + 8 * i, 127);
+    }
+    // The host holds only commands at 1032..1056; the authoritative
+    // state at 1008 needs commands that are gone.
+    let mut stepper = Stepper {
+        steps: 0,
+        fail_at: None,
+    };
+    let mut buffer = PredictionBuffer::new();
+    let auth = player(1008, 8.0);
+    let report = predict(&mut buffer, &mut host, &mut stepper, &auth, 1008).unwrap();
+    assert!(report.history_exhausted);
+    assert_eq!(report.replayed, 0);
+    assert_eq!(stepper.steps, 0);
+    assert_eq!(report.start, sync::ReplayStart::Authoritative);
+    assert_eq!(buffer.predicted(), Some(&auth));
 }
 
 #[test]
-#[ignore = "fill: PredictionBuffer::predict"]
 fn step_error_leaves_buffer_unchanged() {
-    // Stepper fail_at 1 during a 3-cmd replay: Err(GameErr), and
-    // predicted(), error() and the next frame's cache start equal the
-    // pre-call state.
-    todo!()
+    let mut host = FakeHost::default();
+    for time in [1008, 1016, 1024] {
+        host.push_cmd(time, 127);
+    }
+    let mut stepper = Stepper {
+        steps: 0,
+        fail_at: None,
+    };
+    let mut buffer = PredictionBuffer::new();
+    predict(
+        &mut buffer,
+        &mut host,
+        &mut stepper,
+        &player(1000, 0.0),
+        1000,
+    )
+    .unwrap();
+    assert_eq!(buffer.predicted().unwrap().origin, [24.0, 0.0, 0.0]);
+    for time in [1032, 1040, 1048] {
+        host.push_cmd(time, 127);
+    }
+    stepper.fail_at = Some(stepper.steps + 1);
+    let err = predict(
+        &mut buffer,
+        &mut host,
+        &mut stepper,
+        &player(1016, 16.0),
+        1024,
+    )
+    .unwrap_err();
+    assert_eq!(err, GameErr("step failed"));
+    assert_eq!(buffer.predicted().unwrap().origin, [24.0, 0.0, 0.0]);
+    assert_eq!(buffer.predicted().unwrap().cmd_time_ms, 1024);
+    assert_eq!(buffer.error(), ([0.0; 3], 0));
+    // The cache is intact: the retry resumes from saved command 3.
+    stepper.fail_at = None;
+    let report = predict(
+        &mut buffer,
+        &mut host,
+        &mut stepper,
+        &player(1016, 16.0),
+        1024,
+    )
+    .unwrap();
+    assert_eq!(report.start, sync::ReplayStart::Cached { cmd_number: 3 });
+    assert_eq!(report.replayed, 3);
+    assert_eq!(buffer.predicted().unwrap().origin, [48.0, 0.0, 0.0]);
 }
 
 #[test]
-#[ignore = "fill: PredictionBuffer::predict"]
 fn two_independent_buffers_predict_player_and_vehicle() {
-    // A PredictionBuffer<Player> and a PredictionBuffer<Vehicle> over
-    // the same host and cmds, different step closures: each replays
-    // and caches on its own; resetting one leaves the other.
-    todo!()
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Vehicle {
+        cmd_time_ms: i32,
+        angle: f32,
+    }
+    let mut host = FakeHost::default();
+    for time in [1008, 1016] {
+        host.push_cmd(time, 127);
+    }
+    let mut stepper = Stepper {
+        steps: 0,
+        fail_at: None,
+    };
+    let mut player_buffer: PredictionBuffer<Player> = PredictionBuffer::new();
+    let mut vehicle_buffer: PredictionBuffer<Vehicle> = PredictionBuffer::new();
+    let frame = |auth_cmd_time_ms| PredictFrame {
+        auth_cmd_time_ms,
+        error_time_ms: auth_cmd_time_ms,
+        decay: ErrorDecay::None,
+    };
+    let vehicle_step = |v: &mut Vehicle, cmd: &UserCmd| -> Result<(), GameErr> {
+        v.angle += (cmd.server_time - v.cmd_time_ms) as f32 * 0.25;
+        v.cmd_time_ms = cmd.server_time;
+        Ok(())
+    };
+    let report = predict(
+        &mut player_buffer,
+        &mut host,
+        &mut stepper,
+        &player(1000, 0.0),
+        1000,
+    )
+    .unwrap();
+    assert_eq!(report.replayed, 2);
+    let report = vehicle_buffer
+        .predict(
+            &Vehicle {
+                cmd_time_ms: 1000,
+                angle: 0.0,
+            },
+            frame(1000),
+            &mut host,
+            vehicle_step,
+            |saved: &Vehicle, auth: &Vehicle| (saved.angle - auth.angle).abs() > 1.0,
+            |_: &Vehicle, _: &Vehicle| None,
+        )
+        .unwrap();
+    assert_eq!(report.replayed, 2);
+    assert_eq!(vehicle_buffer.predicted().unwrap().angle, 4.0);
+    host.push_cmd(1024, 127);
+    let report = predict(
+        &mut player_buffer,
+        &mut host,
+        &mut stepper,
+        &player(1008, 8.0),
+        1016,
+    )
+    .unwrap();
+    assert_eq!(report.start, sync::ReplayStart::Cached { cmd_number: 2 });
+    assert_eq!(report.replayed, 1);
+    let report = vehicle_buffer
+        .predict(
+            &Vehicle {
+                cmd_time_ms: 1008,
+                angle: 2.0,
+            },
+            frame(1008),
+            &mut host,
+            vehicle_step,
+            |saved: &Vehicle, auth: &Vehicle| (saved.angle - auth.angle).abs() > 1.0,
+            |_: &Vehicle, _: &Vehicle| None,
+        )
+        .unwrap();
+    assert_eq!(report.start, sync::ReplayStart::Cached { cmd_number: 2 });
+    assert_eq!(report.replayed, 1);
+    assert_eq!(vehicle_buffer.predicted().unwrap().angle, 6.0);
+    player_buffer.reset();
+    assert_eq!(player_buffer.predicted(), None);
+    assert_eq!(vehicle_buffer.predicted().unwrap().angle, 6.0);
 }
 
 // ---- Events across server and client ----
 
 #[test]
-#[ignore = "fill: PredictableEventRing"]
 fn predicted_and_authoritative_events_fire_once() {
-    // Server ring pushes [jump, land]; the game codes sequence and the
-    // two newest into P_EVENT_SEQ/P_EVENTS. Client predicted ring
-    // pushes the same two in its step. Client: from_latest on decoded
-    // words; drain the predicted ring for effects; mispredicted
-    // yields nothing; a differing authoritative event yields exactly
-    // that one correction.
-    todo!()
+    // Server: jump (11), land (12) coded into the player words.
+    let mut server = PredictableEventRing::<u32, 2>::new();
+    server.push(11);
+    server.push(12);
+    let mut words = encode_player(&player(1000, 0.0), 0);
+    encode_events(&mut words, &server);
+    let view = SnapshotView {
+        number: 1,
+        server_time_ms: 1000,
+        snap_flags: 0,
+        ping: 0,
+        player: words.words(),
+        entities: &[],
+        areamask: &[],
+        server_command_sequence: 0,
+    };
+    // Client predicted the same two events in its step.
+    let mut predicted = PredictableEventRing::<u32, 2>::new();
+    predicted.push(11);
+    predicted.push(12);
+    let mut cursor = 0;
+    assert_eq!(
+        predicted.drain_since(&mut cursor).collect::<Vec<_>>(),
+        vec![(0, 11), (1, 12)]
+    );
+    assert_eq!(predicted.drain_since(&mut cursor).count(), 0);
+    let authoritative = decode_events(&view);
+    assert_eq!(sync::mispredicted(&predicted, &authoritative).count(), 0);
+    // The server actually landed differently: exactly one correction.
+    let mut server = PredictableEventRing::<u32, 2>::new();
+    server.push(11);
+    server.push(99);
+    let mut words = encode_player(&player(1000, 0.0), 0);
+    encode_events(&mut words, &server);
+    let view = SnapshotView {
+        player: words.words(),
+        ..view
+    };
+    let authoritative = decode_events(&view);
+    assert_eq!(
+        sync::mispredicted(&predicted, &authoritative).collect::<Vec<_>>(),
+        vec![(1, 99)]
+    );
 }
 
 // ---- End to end and determinism ----
 
-#[test]
-#[ignore = "fill: SnapshotTimeline, PredictionBuffer"]
-fn session_plays_snapshots_and_prediction_end_to_end() {
-    // 20 frames at 16 ms over snapshots every 50 ms with two remotes
-    // (one teleports once, one leaves and re-enters) and a cmd every
-    // frame: every frame's window is ordered prev <= render, events
-    // match a hand-built expected list, remote positions are the
-    // linear interpolation, predicted origin equals the authoritative
-    // origin plus unacknowledged forward motion.
-    todo!()
+struct FrameRecord {
+    prev_number: i32,
+    next_number: Option<i32>,
+    fraction_bits: u32,
+    events: Vec<SnapEvent>,
+    predicted_origin_bits: [u32; 3],
+    predicted_cmd_time_ms: i32,
+    decayed_error_bits: [u32; 3],
+    remote_bits: [u32; 3],
+    replayed: u32,
+}
+
+/// Twenty client frames at 16 ms, snapshots every 50 ms, render time
+/// 25 ms behind client time. Entity 3 moves linearly and teleports in
+/// snapshot 4; entity 7 leaves for snapshots 4-5 and re-enters in 6.
+fn run_session() -> Vec<FrameRecord> {
+    let mut host = FakeHost::default();
+    let snap_times = [1000, 1050, 1100, 1150, 1200, 1250, 1300];
+    let auth_times = [1000, 1048, 1096, 1144, 1192, 1240, 1288];
+    for (i, (&time, &auth)) in snap_times.iter().zip(&auth_times).enumerate() {
+        let mover = if i < 3 {
+            remote(3, 0, [0.0, 0.0, 0.0], [10.0, 0.0, 0.0], 1000)
+        } else {
+            remote(3, 1, [100.0, 0.0, 0.0], [10.0, 0.0, 0.0], 1150)
+        };
+        let mut remotes = vec![mover];
+        if !(3..5).contains(&i) {
+            remotes.push(remote(7, 0, [0.0, 50.0, 0.0], [0.0; 3], time));
+        }
+        host.push_snapshot(time, &player(auth, (auth - 1000) as f32), &remotes);
+    }
+    let mut session = Session::new();
+    let mut stepper = Stepper {
+        steps: 0,
+        fail_at: None,
+    };
+    let mut records = Vec::new();
+    for frame in 0..20 {
+        let client_ms = 1000 + 16 * frame;
+        let render_ms = client_ms - 25;
+        host.push_cmd(client_ms, 127);
+        let arrived = snap_times.iter().filter(|&&t| t <= client_ms).count();
+        host.visible = arrived;
+        let events_before = session.events.len();
+        let out = session
+            .frame(&mut host, &mut stepper, render_ms, client_ms - 16)
+            .unwrap();
+        let window = out.window.expect("first snapshot arrives in frame 0");
+        // Interpolate entity 3 as the game would, from decoded words.
+        let decode_mover = |host: &mut FakeHost, number: i32| {
+            host.get(number)
+                .unwrap()
+                .entities
+                .iter()
+                .map(decode_remote)
+                .find(|r| r.num == num(3))
+                .unwrap()
+                .tr
+        };
+        let prev_tr = decode_mover(&mut host, window.prev.number);
+        let next_tr = window
+            .next
+            .map(|next| decode_mover(&mut host, next.number))
+            .unwrap_or(prev_tr);
+        let remote_pos = window.interpolate(&prev_tr, &next_tr);
+        let predicted = *session.prediction.predicted().unwrap();
+        let decayed = session
+            .prediction
+            .decayed_error(client_ms, ErrorDecay::Linear { decay_ms: 100 });
+        records.push(FrameRecord {
+            prev_number: window.prev.number,
+            next_number: window.next.map(|next| next.number),
+            fraction_bits: window.fraction.to_bits(),
+            events: session.events[events_before..].to_vec(),
+            predicted_origin_bits: predicted.origin.map(f32::to_bits),
+            predicted_cmd_time_ms: predicted.cmd_time_ms,
+            decayed_error_bits: decayed.map(f32::to_bits),
+            remote_bits: remote_pos.map(f32::to_bits),
+            replayed: out.report.unwrap().replayed,
+        });
+    }
+    records
 }
 
 #[test]
-#[ignore = "fill: SnapshotTimeline, PredictionBuffer, Trajectory"]
+fn session_plays_snapshots_and_prediction_end_to_end() {
+    let records = run_session();
+    assert_eq!(records.len(), 20);
+    for (frame, record) in records.iter().enumerate() {
+        let client_ms = 1000 + 16 * frame as i32;
+        // Prediction tracks the newest command exactly: authoritative
+        // origin plus the unacknowledged forward motion.
+        assert_eq!(record.predicted_cmd_time_ms, client_ms, "frame {frame}");
+        assert_eq!(
+            f32::from_bits(record.predicted_origin_bits[0]),
+            (client_ms - 1000) as f32,
+            "frame {frame}"
+        );
+        assert_eq!(
+            record.decayed_error_bits,
+            [0.0f32.to_bits(); 3],
+            "frame {frame}"
+        );
+        let fraction = f32::from_bits(record.fraction_bits);
+        assert!((0.0..=1.0).contains(&fraction), "frame {frame}");
+        if frame > 0 {
+            assert_eq!(
+                record.replayed, 1,
+                "frame {frame}: cache should absorb the rest"
+            );
+        }
+    }
+    // Frame 4 (client 1064, render 1039) interpolates between
+    // snapshots 1 and 2 at 39/50; entity 3 goes 0 -> 0.5 across them.
+    let record = &records[4];
+    assert_eq!(record.prev_number, 1);
+    assert_eq!(record.next_number, Some(2));
+    assert_eq!(f32::from_bits(record.fraction_bits), 39.0 / 50.0);
+    assert!((f32::from_bits(record.remote_bits[0]) - 0.39).abs() < 1e-6);
+    let events: Vec<SnapEvent> = records
+        .iter()
+        .flat_map(|r| r.events.iter().copied())
+        .collect();
+    assert_eq!(
+        events,
+        vec![
+            SnapEvent::Reset { number: 1 },
+            SnapEvent::EnterPvs(num(3)),
+            SnapEvent::EnterPvs(num(7)),
+            SnapEvent::Transition(num(3)),
+            SnapEvent::Transition(num(7)),
+            SnapEvent::Transition(num(3)),
+            SnapEvent::Transition(num(7)),
+            SnapEvent::Teleport(num(3)),
+            SnapEvent::LeavePvs(num(7)),
+            SnapEvent::Transition(num(3)),
+            SnapEvent::Transition(num(3)),
+            SnapEvent::Transition(num(3)),
+            SnapEvent::EnterPvs(num(7)),
+        ]
+    );
+}
+
+#[test]
 fn same_inputs_give_bit_identical_outputs() {
-    // Run the end-to-end session twice from fresh state: every
-    // window fraction, interpolated position, event, predicted state
-    // and decayed error compares equal by to_bits.
-    todo!()
+    let first = run_session();
+    let second = run_session();
+    assert_eq!(first.len(), second.len());
+    for (a, b) in first.iter().zip(&second) {
+        assert_eq!(a.prev_number, b.prev_number);
+        assert_eq!(a.next_number, b.next_number);
+        assert_eq!(a.fraction_bits, b.fraction_bits);
+        assert_eq!(a.events, b.events);
+        assert_eq!(a.predicted_origin_bits, b.predicted_origin_bits);
+        assert_eq!(a.predicted_cmd_time_ms, b.predicted_cmd_time_ms);
+        assert_eq!(a.decayed_error_bits, b.decayed_error_bits);
+        assert_eq!(a.remote_bits, b.remote_bits);
+        assert_eq!(a.replayed, b.replayed);
+    }
 }

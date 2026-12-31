@@ -51,15 +51,23 @@ impl<E: Copy, const N: usize> PredictableEventRing<E, N> {
     /// kept when `latest` is longer; fewer than `N` leaves the older
     /// slots empty (`get` answers `None` for them).
     pub fn from_latest(sequence: u32, latest: &[E]) -> Self {
-        let _ = (sequence, latest);
-        todo!("fill: place latest[i] at sequence - latest.len() + i, newest N only")
+        let mut ring = Self::starting_at(sequence);
+        let keep = latest.len().min(N);
+        let first = sequence.wrapping_sub(keep as u32);
+        for (i, event) in latest[latest.len() - keep..].iter().enumerate() {
+            let seq = first.wrapping_add(i as u32);
+            ring.slots[(seq as usize) % N] = Some(*event);
+        }
+        ring
     }
 
     /// Appends `event` and returns the sequence number it got,
     /// overwriting the event `N` sequences older.
     pub fn push(&mut self, event: E) -> u32 {
-        let _ = event;
-        todo!("fill: slot sequence % N, then sequence wrapping_add 1")
+        let seq = self.sequence;
+        self.slots[(seq as usize) % N] = Some(event);
+        self.sequence = seq.wrapping_add(1);
+        seq
     }
 
     /// The sequence number the next push gets.
@@ -69,8 +77,11 @@ impl<E: Copy, const N: usize> PredictableEventRing<E, N> {
 
     /// The event with sequence `seq` if the ring still holds it.
     pub fn get(&self, seq: u32) -> Option<E> {
-        let _ = seq;
-        todo!("fill: held iff sequence - seq in 1..=N (wrapping) and slot filled")
+        let age = self.sequence.wrapping_sub(seq);
+        if age == 0 || age > N as u32 {
+            return None;
+        }
+        self.slots[(seq as usize) % N]
     }
 
     /// Events after `*cursor`, oldest first, each with its sequence;
@@ -78,8 +89,24 @@ impl<E: Copy, const N: usize> PredictableEventRing<E, N> {
     /// again yields nothing until the next push. Events the ring no
     /// longer holds are skipped and counted in [`Drain::missed`].
     pub fn drain_since(&self, cursor: &mut u32) -> Drain<'_, E, N> {
-        let _ = cursor;
-        todo!("fill: clamp start to sequence - N, count missed, cursor ahead => empty")
+        let end = self.sequence;
+        let behind = end.wrapping_sub(*cursor);
+        let (next, missed) = if behind == 0 || behind > i32::MAX as u32 {
+            // Caught up, or the cursor is ahead of the ring (a server
+            // reset): nothing to drain and nothing counted missed.
+            (end, 0)
+        } else if behind > N as u32 {
+            (end.wrapping_sub(N as u32), behind - N as u32)
+        } else {
+            (*cursor, 0)
+        };
+        *cursor = end;
+        Drain {
+            ring: self,
+            next,
+            end,
+            missed,
+        }
     }
 }
 
@@ -110,8 +137,14 @@ impl<E: Copy, const N: usize> Iterator for Drain<'_, E, N> {
     type Item = (u32, E);
 
     fn next(&mut self) -> Option<(u32, E)> {
-        let _ = (self.ring, self.next, self.end);
-        todo!("fill: yield held events next..end, skipping empty slots")
+        while self.next != self.end {
+            let seq = self.next;
+            self.next = seq.wrapping_add(1);
+            if let Some(event) = self.ring.get(seq) {
+                return Some((seq, event));
+            }
+        }
+        None
     }
 }
 
@@ -127,8 +160,12 @@ pub fn mispredicted<'a, E: Copy + PartialEq, const P: usize, const A: usize>(
     predicted: &'a PredictableEventRing<E, P>,
     authoritative: &'a PredictableEventRing<E, A>,
 ) -> Mispredicted<'a, E, P, A> {
-    let _ = (predicted, authoritative);
-    todo!("fill: walk authoritative's held sequences below predicted.sequence()")
+    Mispredicted {
+        predicted,
+        authoritative,
+        next: authoritative.sequence().wrapping_sub(A as u32),
+        end: authoritative.sequence(),
+    }
 }
 
 /// Iterator returned by [`mispredicted`].
@@ -144,76 +181,150 @@ impl<E: Copy + PartialEq, const P: usize, const A: usize> Iterator for Mispredic
     type Item = (u32, E);
 
     fn next(&mut self) -> Option<(u32, E)> {
-        let _ = (self.predicted, self.authoritative, self.next, self.end);
-        todo!("fill: next sequence held by both with differing events")
+        // A sequence both rings hold is below the predicted sequence
+        // by construction of `get`; sequences the client has not
+        // predicted yet, or has overwritten, answer `None` there.
+        while self.next != self.end {
+            let seq = self.next;
+            self.next = seq.wrapping_add(1);
+            if let (Some(mine), Some(theirs)) =
+                (self.predicted.get(seq), self.authoritative.get(seq))
+                && mine != theirs
+            {
+                return Some((seq, theirs));
+            }
+        }
+        None
     }
 }
 
 #[cfg(test)]
 mod tests {
+    extern crate alloc;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    use super::{PredictableEventRing, mispredicted};
+
     #[test]
-    #[ignore = "fill: PredictableEventRing"]
     fn push_assigns_consecutive_sequences_and_get_reads_back() {
-        // Ring<u8, 4>: pushes 10, 11, 12 get sequences 0, 1, 2; get(0..3)
-        // returns them; get(3) (not pushed yet) is None.
-        todo!()
+        let mut ring = PredictableEventRing::<u8, 4>::new();
+        assert_eq!(ring.push(10), 0);
+        assert_eq!(ring.push(11), 1);
+        assert_eq!(ring.push(12), 2);
+        assert_eq!(ring.sequence(), 3);
+        assert_eq!(ring.get(0), Some(10));
+        assert_eq!(ring.get(1), Some(11));
+        assert_eq!(ring.get(2), Some(12));
+        assert_eq!(ring.get(3), None);
     }
 
     #[test]
-    #[ignore = "fill: PredictableEventRing"]
     fn wrap_overwrites_oldest_and_get_forgets_it() {
-        // Ring<u8, 4>: push 6 events; get(0) and get(1) are None,
-        // get(2..6) are held.
-        todo!()
+        let mut ring = PredictableEventRing::<u8, 4>::new();
+        for i in 0..6u8 {
+            ring.push(i);
+        }
+        assert_eq!(ring.get(0), None);
+        assert_eq!(ring.get(1), None);
+        for seq in 2..6u32 {
+            assert_eq!(ring.get(seq), Some(seq as u8));
+        }
     }
 
     #[test]
-    #[ignore = "fill: PredictableEventRing"]
     fn sequence_wraps_past_u32_max() {
-        // starting_at(u32::MAX - 1): three pushes get MAX-1, MAX, 0;
-        // all three readable; drain from MAX-1 yields them in order.
-        todo!()
+        let mut ring = PredictableEventRing::<u8, 4>::starting_at(u32::MAX - 1);
+        assert_eq!(ring.push(1), u32::MAX - 1);
+        assert_eq!(ring.push(2), u32::MAX);
+        assert_eq!(ring.push(3), 0);
+        assert_eq!(ring.sequence(), 1);
+        assert_eq!(ring.get(u32::MAX - 1), Some(1));
+        assert_eq!(ring.get(u32::MAX), Some(2));
+        assert_eq!(ring.get(0), Some(3));
+        let mut cursor = u32::MAX - 1;
+        let drained: Vec<_> = ring.drain_since(&mut cursor).collect();
+        assert_eq!(drained, vec![(u32::MAX - 1, 1), (u32::MAX, 2), (0, 3)]);
+        assert_eq!(cursor, 1);
     }
 
     #[test]
-    #[ignore = "fill: drain_since"]
     fn drain_dedups_with_a_cursor() {
-        // Push 2, drain (2 events), drain again (0), push 1, drain
-        // (1 event, the new one). Each event comes out exactly once.
-        todo!()
+        let mut ring = PredictableEventRing::<u8, 4>::new();
+        let mut cursor = 0;
+        ring.push(10);
+        ring.push(11);
+        assert_eq!(
+            ring.drain_since(&mut cursor).collect::<Vec<_>>(),
+            vec![(0, 10), (1, 11)]
+        );
+        assert_eq!(ring.drain_since(&mut cursor).count(), 0);
+        ring.push(12);
+        let drain = ring.drain_since(&mut cursor);
+        assert_eq!(drain.missed(), 0);
+        assert_eq!(drain.collect::<Vec<_>>(), vec![(2, 12)]);
     }
 
     #[test]
-    #[ignore = "fill: drain_since"]
     fn drain_reports_sequence_gap_when_reader_falls_behind() {
-        // Ring<u8, 4>, cursor 0, push 7: drain yields sequences 3..7
-        // and missed() == 3; cursor == 7.
-        todo!()
+        let mut ring = PredictableEventRing::<u8, 4>::new();
+        for i in 0..7u8 {
+            ring.push(i);
+        }
+        let mut cursor = 0;
+        let drain = ring.drain_since(&mut cursor);
+        assert_eq!(drain.missed(), 3);
+        assert_eq!(
+            drain.collect::<Vec<_>>(),
+            vec![(3, 3), (4, 4), (5, 5), (6, 6)]
+        );
+        assert_eq!(cursor, 7);
     }
 
     #[test]
-    #[ignore = "fill: drain_since"]
     fn cursor_ahead_of_ring_is_caught_up() {
-        // Ring at sequence 2, cursor 10 (server reset): drain yields
-        // nothing, missed() == 0, cursor == 2.
-        todo!()
+        let mut ring = PredictableEventRing::<u8, 4>::new();
+        ring.push(1);
+        ring.push(2);
+        let mut cursor = 10;
+        let drain = ring.drain_since(&mut cursor);
+        assert_eq!(drain.missed(), 0);
+        assert_eq!(drain.count(), 0);
+        assert_eq!(cursor, 2);
     }
 
     #[test]
-    #[ignore = "fill: from_latest"]
     fn from_latest_rebuilds_authoritative_ring() {
-        // from_latest(5, [a, b]) holds a at 3 and b at 4, nothing at
-        // 2; from_latest with more than N events keeps the newest N.
-        todo!()
+        let ring = PredictableEventRing::<u8, 4>::from_latest(5, &[30, 40]);
+        assert_eq!(ring.sequence(), 5);
+        assert_eq!(ring.get(2), None);
+        assert_eq!(ring.get(3), Some(30));
+        assert_eq!(ring.get(4), Some(40));
+        assert_eq!(ring.get(5), None);
+        let ring = PredictableEventRing::<u8, 2>::from_latest(6, &[1, 2, 3, 4]);
+        assert_eq!(ring.get(3), None);
+        assert_eq!(ring.get(4), Some(3));
+        assert_eq!(ring.get(5), Some(4));
+        // Wrapping sequence: latest events straddle u32::MAX.
+        let ring = PredictableEventRing::<u8, 4>::from_latest(1, &[7, 8]);
+        assert_eq!(ring.get(u32::MAX), Some(7));
+        assert_eq!(ring.get(0), Some(8));
     }
 
     #[test]
-    #[ignore = "fill: mispredicted"]
     fn mispredicted_reports_only_differing_shared_sequences() {
-        // Predicted ring<_, 16> at sequence 5 with events 0..5;
-        // authoritative ring<_, 2> from_latest(6, [x4, e5]) where x4
-        // differs from the predicted 4: yields only (4, x4); 5 is not
-        // predicted yet and is not reported.
-        todo!()
+        let mut predicted = PredictableEventRing::<u8, 16>::new();
+        for i in 0..5u8 {
+            predicted.push(i);
+        }
+        // Authoritative holds 4 (different) and 5 (not predicted yet).
+        let authoritative = PredictableEventRing::<u8, 2>::from_latest(6, &[99, 5]);
+        assert_eq!(
+            mispredicted(&predicted, &authoritative).collect::<Vec<_>>(),
+            vec![(4, 99)]
+        );
+        // Agreement yields nothing.
+        let authoritative = PredictableEventRing::<u8, 2>::from_latest(5, &[3, 4]);
+        assert_eq!(mispredicted(&predicted, &authoritative).count(), 0);
     }
 }

@@ -15,6 +15,7 @@
 //! started less than 2^31 ms apart.
 
 use crate::Vec3;
+use crate::math::{ma, scale};
 
 /// How a trajectory moves between its start time and its stop.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,96 +88,326 @@ impl Trajectory {
     /// behavior, gravity parameterized; each kind's formula and its
     /// before-start and after-stop behavior is on [`TrajectoryKind`]).
     pub fn position_at(&self, at_ms: i32) -> Vec3 {
-        let _ = at_ms;
-        todo!("fill: per-kind position, elapsed via wrapping_sub and * 0.001")
+        let elapsed_ms = at_ms.wrapping_sub(self.time_ms);
+        let t = (elapsed_ms as f32) * 0.001;
+        match self.kind {
+            TrajectoryKind::Stationary | TrajectoryKind::Interpolate => self.base,
+            TrajectoryKind::Linear => ma(self.base, t, self.delta),
+            TrajectoryKind::LinearStop => {
+                if self.duration_ms <= 0 || elapsed_ms <= 0 {
+                    self.base
+                } else if elapsed_ms >= self.duration_ms {
+                    ma(self.base, (self.duration_ms as f32) * 0.001, self.delta)
+                } else {
+                    ma(self.base, t, self.delta)
+                }
+            }
+            TrajectoryKind::Sine => {
+                if self.duration_ms <= 0 {
+                    self.base
+                } else {
+                    let phase =
+                        core::f32::consts::TAU * (elapsed_ms as f32) / (self.duration_ms as f32);
+                    ma(self.base, crate::math::sin(phase), self.delta)
+                }
+            }
+            TrajectoryKind::Gravity { accel } => {
+                ma(ma(self.base, t, self.delta), 0.5 * t * t, accel)
+            }
+            TrajectoryKind::NonlinearStop => {
+                if self.duration_ms <= 0 || elapsed_ms <= 0 {
+                    self.base
+                } else if elapsed_ms >= self.duration_ms {
+                    ma(self.base, (self.duration_ms as f32) * 0.001, self.delta)
+                } else {
+                    let f = (elapsed_ms as f32) / (self.duration_ms as f32);
+                    let eased = ((self.duration_ms as f32) * 0.001)
+                        * crate::math::sin(core::f32::consts::FRAC_PI_2 * f);
+                    ma(self.base, eased, self.delta)
+                }
+            }
+        }
     }
 
     /// Velocity, units per second, at server time `at_ms` (stock
     /// `BG_EvaluateTrajectoryDelta` behavior, with the true sine
     /// derivative; see [`TrajectoryKind::Sine`]).
     pub fn velocity_at(&self, at_ms: i32) -> Vec3 {
-        let _ = at_ms;
-        todo!("fill: per-kind derivative matching position_at")
+        let elapsed_ms = at_ms.wrapping_sub(self.time_ms);
+        let t = (elapsed_ms as f32) * 0.001;
+        match self.kind {
+            TrajectoryKind::Stationary | TrajectoryKind::Interpolate => [0.0; 3],
+            TrajectoryKind::Linear => self.delta,
+            TrajectoryKind::LinearStop => {
+                if self.duration_ms > 0 && elapsed_ms >= 0 && elapsed_ms <= self.duration_ms {
+                    self.delta
+                } else {
+                    [0.0; 3]
+                }
+            }
+            TrajectoryKind::Sine => {
+                if self.duration_ms <= 0 {
+                    [0.0; 3]
+                } else {
+                    let phase =
+                        core::f32::consts::TAU * (elapsed_ms as f32) / (self.duration_ms as f32);
+                    let omega = core::f32::consts::TAU / ((self.duration_ms as f32) * 0.001);
+                    scale(self.delta, omega * crate::math::cos(phase))
+                }
+            }
+            TrajectoryKind::Gravity { accel } => ma(self.delta, t, accel),
+            TrajectoryKind::NonlinearStop => {
+                if self.duration_ms > 0 && elapsed_ms >= 0 && elapsed_ms < self.duration_ms {
+                    let f = (elapsed_ms as f32) / (self.duration_ms as f32);
+                    scale(
+                        self.delta,
+                        core::f32::consts::FRAC_PI_2
+                            * crate::math::cos(core::f32::consts::FRAC_PI_2 * f),
+                    )
+                } else {
+                    [0.0; 3]
+                }
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    // Each kind at its boundaries: before start (t < 0), at start
-    // (t == 0), inside, exactly at stop (t == duration), after stop.
-    // Position and velocity both; exact values where the formula gives
-    // exact floats (choose deltas and times that are dyadic).
+    use super::{Trajectory, TrajectoryKind};
+    use crate::Vec3;
+
+    fn tr(
+        kind: TrajectoryKind,
+        time_ms: i32,
+        duration_ms: i32,
+        base: Vec3,
+        delta: Vec3,
+    ) -> Trajectory {
+        Trajectory {
+            kind,
+            time_ms,
+            duration_ms,
+            base,
+            delta,
+        }
+    }
+
+    fn close(a: Vec3, b: Vec3, eps: f32) {
+        for i in 0..3 {
+            assert!((a[i] - b[i]).abs() <= eps, "{a:?} vs {b:?}");
+        }
+    }
 
     #[test]
-    #[ignore = "fill: Trajectory::position_at/velocity_at"]
     fn stationary_and_interpolate_hold_base_with_zero_velocity() {
-        // at -1000, 0, 1000 and i32::MAX: position == base, velocity
-        // == [0; 3], for both kinds.
-        todo!()
+        for kind in [TrajectoryKind::Stationary, TrajectoryKind::Interpolate] {
+            let t = tr(kind, 1000, 500, [1.0, 2.0, 3.0], [9.0, 9.0, 9.0]);
+            for at in [-1000, 0, 1000, 1500, i32::MAX] {
+                assert_eq!(t.position_at(at), [1.0, 2.0, 3.0]);
+                assert_eq!(t.velocity_at(at), [0.0; 3]);
+            }
+        }
     }
 
     #[test]
-    #[ignore = "fill: Trajectory::position_at/velocity_at"]
     fn linear_extrapolates_both_ways() {
-        // base [0,0,0], delta [100,0,0], time 1000: at 500 -> -50, at
-        // 1000 -> 0, at 3000 -> 200; velocity == delta at every time.
-        todo!()
+        let t = tr(
+            TrajectoryKind::Linear,
+            1000,
+            0,
+            [0.0; 3],
+            [100.0, -50.0, 25.0],
+        );
+        assert_eq!(t.position_at(500), [-50.0, 25.0, -12.5]);
+        assert_eq!(t.position_at(1000), [0.0; 3]);
+        assert_eq!(t.position_at(3000), [200.0, -100.0, 50.0]);
+        for at in [0, 1000, 9999] {
+            assert_eq!(t.velocity_at(at), [100.0, -50.0, 25.0]);
+        }
     }
 
     #[test]
-    #[ignore = "fill: Trajectory::position_at/velocity_at"]
     fn linear_stop_holds_before_start_and_after_stop() {
-        // duration 2000: before start -> base, velocity 0; at start
-        // -> base, velocity delta; at stop -> base + 2 * delta,
-        // velocity delta (stop is inclusive); after stop -> base + 2 *
-        // delta, velocity 0. duration 0 and negative never move.
-        todo!()
+        let t = tr(
+            TrajectoryKind::LinearStop,
+            1000,
+            2000,
+            [10.0, 0.0, 0.0],
+            [100.0, 0.0, 0.0],
+        );
+        assert_eq!(t.position_at(500), [10.0, 0.0, 0.0]);
+        assert_eq!(t.velocity_at(500), [0.0; 3]);
+        assert_eq!(t.position_at(1000), [10.0, 0.0, 0.0]);
+        assert_eq!(t.velocity_at(1000), [100.0, 0.0, 0.0]);
+        assert_eq!(t.position_at(2000), [110.0, 0.0, 0.0]);
+        assert_eq!(t.position_at(3000), [210.0, 0.0, 0.0]);
+        assert_eq!(t.velocity_at(3000), [100.0, 0.0, 0.0]);
+        assert_eq!(t.position_at(9000), [210.0, 0.0, 0.0]);
+        assert_eq!(t.velocity_at(3001), [0.0; 3]);
+        for duration_ms in [0, -5] {
+            let t = tr(
+                TrajectoryKind::LinearStop,
+                1000,
+                duration_ms,
+                [10.0, 0.0, 0.0],
+                [100.0, 0.0, 0.0],
+            );
+            assert_eq!(t.position_at(5000), [10.0, 0.0, 0.0]);
+            assert_eq!(t.velocity_at(5000), [0.0; 3]);
+        }
     }
 
     #[test]
-    #[ignore = "fill: Trajectory::position_at/velocity_at"]
     fn sine_oscillates_with_true_derivative() {
-        // duration 4000: at start -> base, velocity delta * 2pi/4;
-        // quarter period -> base + delta (within math::sin bound),
-        // velocity ~0; half -> base; before start mirrors (odd); a
-        // whole period later repeats. duration 0 -> stationary.
-        todo!()
+        let t = tr(
+            TrajectoryKind::Sine,
+            0,
+            4000,
+            [0.0, 10.0, 0.0],
+            [8.0, 0.0, 0.0],
+        );
+        close(t.position_at(0), [0.0, 10.0, 0.0], 1e-6);
+        close(
+            t.velocity_at(0),
+            [8.0 * core::f32::consts::TAU / 4.0, 0.0, 0.0],
+            1e-5,
+        );
+        close(t.position_at(1000), [8.0, 10.0, 0.0], 1e-5);
+        close(t.velocity_at(1000), [0.0; 3], 1e-5);
+        close(t.position_at(2000), [0.0, 10.0, 0.0], 1e-5);
+        close(t.position_at(3000), [-8.0, 10.0, 0.0], 1e-5);
+        close(t.position_at(-1000), [-8.0, 10.0, 0.0], 1e-5);
+        close(t.position_at(5000), t.position_at(1000), 1e-5);
+        let still = tr(TrajectoryKind::Sine, 0, 0, [1.0, 2.0, 3.0], [8.0, 0.0, 0.0]);
+        assert_eq!(still.position_at(1000), [1.0, 2.0, 3.0]);
+        assert_eq!(still.velocity_at(1000), [0.0; 3]);
     }
 
     #[test]
-    #[ignore = "fill: Trajectory::position_at/velocity_at"]
     fn gravity_uses_caller_accel_along_any_axis() {
-        // accel [0,0,-800], delta [0,0,400], time 0: apex at t=500 ms
-        // (velocity z == 0, position z == 100); before start
-        // extrapolates the parabola; accel [0,-800,0] moves along y
-        // and leaves z alone; accel [0,0,0] equals Linear bit for bit.
-        todo!()
+        let t = tr(
+            TrajectoryKind::Gravity {
+                accel: [0.0, 0.0, -800.0],
+            },
+            0,
+            0,
+            [0.0; 3],
+            [0.0, 0.0, 400.0],
+        );
+        assert_eq!(t.velocity_at(500), [0.0; 3]);
+        assert_eq!(t.position_at(500), [0.0, 0.0, 100.0]);
+        assert_eq!(t.position_at(1000), [0.0; 3]);
+        assert_eq!(t.position_at(-500), [0.0, 0.0, -300.0]);
+        let sideways = tr(
+            TrajectoryKind::Gravity {
+                accel: [0.0, -800.0, 0.0],
+            },
+            0,
+            0,
+            [1.0, 2.0, 3.0],
+            [0.0, 400.0, 0.0],
+        );
+        assert_eq!(sideways.position_at(500), [1.0, 102.0, 3.0]);
+        let free = tr(
+            TrajectoryKind::Gravity { accel: [0.0; 3] },
+            100,
+            0,
+            [1.0, 2.0, 3.0],
+            [10.0, 20.0, 30.0],
+        );
+        let linear = tr(
+            TrajectoryKind::Linear,
+            100,
+            0,
+            [1.0, 2.0, 3.0],
+            [10.0, 20.0, 30.0],
+        );
+        for at in [0, 100, 1100] {
+            assert_eq!(
+                free.position_at(at).map(f32::to_bits),
+                linear.position_at(at).map(f32::to_bits)
+            );
+            assert_eq!(free.velocity_at(at), linear.velocity_at(at));
+        }
     }
 
     #[test]
-    #[ignore = "fill: Trajectory::position_at/velocity_at"]
     fn nonlinear_stop_eases_to_rest() {
-        // duration 1000, delta [100,0,0]: before start -> base,
-        // velocity 0; at start velocity == delta * pi/2; at stop ->
-        // base + delta * 1.0 and velocity ~0; after stop holds and
-        // velocity is exactly 0; position is monotonic over the
-        // window. duration 0 never moves.
-        todo!()
+        let t = tr(
+            TrajectoryKind::NonlinearStop,
+            1000,
+            1000,
+            [0.0; 3],
+            [100.0, 0.0, 0.0],
+        );
+        assert_eq!(t.position_at(500), [0.0; 3]);
+        assert_eq!(t.velocity_at(500), [0.0; 3]);
+        assert_eq!(t.position_at(1000), [0.0; 3]);
+        close(
+            t.velocity_at(1000),
+            [100.0 * core::f32::consts::FRAC_PI_2, 0.0, 0.0],
+            1e-4,
+        );
+        assert_eq!(t.position_at(2000), [100.0, 0.0, 0.0]);
+        assert_eq!(t.velocity_at(2000), [0.0; 3]);
+        assert_eq!(t.position_at(5000), [100.0, 0.0, 0.0]);
+        assert_eq!(t.velocity_at(5000), [0.0; 3]);
+        let mut last = f32::NEG_INFINITY;
+        for at in (1000..=2000).step_by(50) {
+            let x = t.position_at(at)[0];
+            assert!(x >= last, "not monotonic at {at}");
+            last = x;
+        }
+        let still = tr(
+            TrajectoryKind::NonlinearStop,
+            0,
+            0,
+            [1.0, 0.0, 0.0],
+            [100.0, 0.0, 0.0],
+        );
+        assert_eq!(still.position_at(1000), [1.0, 0.0, 0.0]);
+        assert_eq!(still.velocity_at(1000), [0.0; 3]);
     }
 
     #[test]
-    #[ignore = "fill: Trajectory::position_at/velocity_at"]
     fn velocity_matches_finite_difference_of_position() {
-        // For every kind with a smooth window, (p(t+1) - p(t-1)) / 0.002
-        // is within tolerance of velocity_at(t) at interior times.
-        todo!()
+        let kinds = [
+            TrajectoryKind::Linear,
+            TrajectoryKind::LinearStop,
+            TrajectoryKind::Sine,
+            TrajectoryKind::Gravity {
+                accel: [0.0, 0.0, -800.0],
+            },
+            TrajectoryKind::NonlinearStop,
+        ];
+        for kind in kinds {
+            let t = tr(kind, 0, 4000, [1.0, 2.0, 3.0], [30.0, -20.0, 400.0]);
+            for at in [250, 1000, 2000, 3500] {
+                let ahead = t.position_at(at + 1);
+                let behind = t.position_at(at - 1);
+                let fd = [
+                    (ahead[0] - behind[0]) / 0.002,
+                    (ahead[1] - behind[1]) / 0.002,
+                    (ahead[2] - behind[2]) / 0.002,
+                ];
+                // Tolerance is the f32 position quantization over the 2 ms
+                // difference window, not derivative error.
+                close(fd, t.velocity_at(at), 0.5);
+            }
+        }
     }
 
     #[test]
-    #[ignore = "fill: Trajectory::position_at"]
     fn elapsed_time_wraps_across_i32_max() {
-        // A Linear trajectory starting at i32::MAX - 500 evaluated at
-        // i32::MIN + 499 (1000 ms later, wrapped) gives base + delta.
-        todo!()
+        let t = tr(
+            TrajectoryKind::Linear,
+            i32::MAX - 500,
+            0,
+            [0.0; 3],
+            [100.0, 0.0, 0.0],
+        );
+        assert_eq!(t.position_at(i32::MIN + 499), [100.0, 0.0, 0.0]);
+        assert_eq!(t.position_at(i32::MAX - 500), [0.0; 3]);
     }
 }

@@ -27,10 +27,11 @@
 //! 64, stock `CMD_BACKUP`; at most the host's usercmd history is
 //! useful). When a new authoritative state arrives and a saved state
 //! has its command time, the game's predicate compares the two; if
-//! acceptable, replay resumes from the saved state after that command
-//! instead of from the authoritative one, so a frame costs only the
-//! commands built since the last frame. If unacceptable, replay starts
-//! from the authoritative state and every saved state is dropped.
+//! acceptable, the prediction chain that produced that saved state is
+//! trusted, so replay resumes from the newest saved state and a frame
+//! costs only the commands built since the last frame. If
+//! unacceptable, replay starts from the authoritative state and every
+//! saved state is dropped.
 //!
 //! Known gap: a step that collides with the world needs a client
 //! trace capability `contracts::SessionCtx` does not have. The step is
@@ -76,7 +77,8 @@ pub enum ReplayStart {
     /// From the authoritative state: no saved state had its command
     /// time, or the game judged the saved one unacceptable.
     Authoritative,
-    /// From the saved state after command `cmd_number`.
+    /// From the newest saved state, after command `cmd_number`; the
+    /// authoritative state matched an older saved state acceptably.
     Cached { cmd_number: i32 },
 }
 
@@ -119,6 +121,7 @@ pub struct PredictionBuffer<S, const N: usize = 64> {
 impl<S: Clone, const N: usize> PredictionBuffer<S, N> {
     /// A buffer that has predicted nothing.
     pub fn new() -> Self {
+        const { assert!(N > 0, "prediction buffer capacity must be positive") };
         PredictionBuffer {
             saved: core::array::from_fn(|_| None),
             predicted: None,
@@ -143,28 +146,164 @@ impl<S: Clone, const N: usize> PredictionBuffer<S, N> {
         authoritative: &S,
         frame: PredictFrame,
         snaps: &mut dyn Snapshots,
-        step: Step,
-        is_unacceptable_error: Bad,
-        visible_error: Vis,
+        mut step: Step,
+        mut is_unacceptable_error: Bad,
+        mut visible_error: Vis,
     ) -> Result<PredictionReport, E>
     where
         Step: FnMut(&mut S, &UserCmd) -> Result<(), E>,
         Bad: FnMut(&S, &S) -> bool,
         Vis: FnMut(&S, &S) -> Option<Vec3>,
     {
-        let _ = (
-            authoritative,
-            frame,
-            snaps,
-            step,
-            is_unacceptable_error,
-            visible_error,
-            &self.saved,
-        );
-        todo!(
-            "fill: find saved by auth time, judge, replay unacknowledged cmds on a staged \
-             copy, stage saves, fold visible error with decay, commit on Ok"
-        )
+        let newest = snaps.current_cmd_number();
+        let lo = if newest > N as i32 {
+            newest - N as i32 + 1
+        } else {
+            1
+        };
+        // Held commands in the scan window, oldest first. The window
+        // is the newest N commands; anything older cannot be replayed
+        // into the saved ring anyway.
+        let mut held: [Option<(i32, UserCmd)>; N] = [None; N];
+        let mut held_len = 0usize;
+        if newest >= 1 {
+            for number in lo..=newest {
+                if let Some(cmd) = snaps.usercmd(number) {
+                    held[held_len] = Some((number, cmd));
+                    held_len += 1;
+                }
+            }
+        }
+        let held = &held[..held_len];
+
+        // Judge the cache against the authoritative state.
+        let matched = self
+            .saved
+            .iter()
+            .flatten()
+            .filter(|saved| saved.cmd_time_ms == frame.auth_cmd_time_ms)
+            .max_by_key(|saved| saved.cmd_number);
+        let mut unacceptable = false;
+        let mut start = ReplayStart::Authoritative;
+        let mut state = authoritative.clone();
+        let mut start_time_ms = frame.auth_cmd_time_ms;
+        let mut start_cmd_number: Option<i32> = None;
+        if let Some(matched) = matched {
+            if is_unacceptable_error(&matched.state, authoritative) {
+                unacceptable = true;
+            } else if let Some(latest) = self
+                .saved
+                .iter()
+                .flatten()
+                .max_by_key(|saved| saved.cmd_number)
+            {
+                start = ReplayStart::Cached {
+                    cmd_number: latest.cmd_number,
+                };
+                state = latest.state.clone();
+                start_time_ms = latest.cmd_time_ms;
+                start_cmd_number = Some(latest.cmd_number);
+            }
+        }
+
+        // History is exhausted when commands after the start are no
+        // longer all held: a gap between the start and the oldest
+        // held command would silently skip steps.
+        let after_start = |cmd: &UserCmd| cmd.server_time.wrapping_sub(start_time_ms) > 0;
+        let history_exhausted = if newest < 1 {
+            false
+        } else if held.is_empty() {
+            // Commands exist but none are held; only harmless when
+            // the start is already at the newest command.
+            start_cmd_number != Some(newest)
+        } else if !held.iter().flatten().any(|(_, cmd)| after_start(cmd)) {
+            false
+        } else if let Some(cmd_number) = start_cmd_number {
+            held[0].expect("held is non-empty").0 > cmd_number + 1
+        } else if held
+            .iter()
+            .flatten()
+            .any(|(_, cmd)| cmd.server_time == start_time_ms)
+        {
+            false
+        } else {
+            // No held command is the authoritative one. Complete only
+            // if the host holds from the first command, so nothing
+            // between the authoritative time and the oldest held
+            // command can be missing.
+            held[0].expect("held is non-empty").0 > 1
+        };
+
+        let mut staged_saved: [Option<Saved<S>>; N] = if unacceptable || history_exhausted {
+            core::array::from_fn(|_| None)
+        } else {
+            self.saved.clone()
+        };
+        let mut replayed = 0u32;
+        if !history_exhausted && start == ReplayStart::Authoritative {
+            // Record the authoritative state against its command, so
+            // a later frame whose authoritative time has not moved
+            // still matches the cache instead of replaying from it.
+            if let Some((number, _)) = held
+                .iter()
+                .flatten()
+                .find(|(_, cmd)| cmd.server_time == frame.auth_cmd_time_ms)
+            {
+                let slot = number.rem_euclid(N as i32) as usize;
+                staged_saved[slot] = Some(Saved {
+                    cmd_number: *number,
+                    cmd_time_ms: frame.auth_cmd_time_ms,
+                    state: authoritative.clone(),
+                });
+            }
+        }
+        if history_exhausted {
+            start = ReplayStart::Authoritative;
+            state = authoritative.clone();
+        } else {
+            for (number, cmd) in held.iter().flatten() {
+                if !after_start(cmd) {
+                    continue;
+                }
+                step(&mut state, cmd)?;
+                replayed += 1;
+                let slot = number.rem_euclid(N as i32) as usize;
+                staged_saved[slot] = Some(Saved {
+                    cmd_number: *number,
+                    cmd_time_ms: cmd.server_time,
+                    state: state.clone(),
+                });
+            }
+        }
+
+        // Fold the visible correction into the decayed residual. All
+        // staging above is dropped on a step error, so the buffer is
+        // unchanged then; this point is only reached on success.
+        let new_error = match &self.predicted {
+            Some(previous) => visible_error(previous, &state),
+            None => None,
+        };
+        let (mut error_offset, mut error_time_ms) = (self.error_offset, self.error_time_ms);
+        if let Some(error) = new_error {
+            let residual = self.decayed_error(frame.error_time_ms, frame.decay);
+            error_offset = [
+                residual[0] + error[0],
+                residual[1] + error[1],
+                residual[2] + error[2],
+            ];
+            error_time_ms = frame.error_time_ms;
+        }
+        self.saved = staged_saved;
+        self.predicted = Some(state);
+        self.error_offset = error_offset;
+        self.error_time_ms = error_time_ms;
+        Ok(PredictionReport {
+            start,
+            replayed,
+            unacceptable,
+            history_exhausted,
+            new_error,
+        })
     }
 
     /// The latest prediction, `None` before the first `predict`.
@@ -175,8 +314,31 @@ impl<S: Clone, const N: usize> PredictionBuffer<S, N> {
     /// The recorded error decayed to `now_ms` by `decay` (add it to the
     /// rendered origin; it fades to zero).
     pub fn decayed_error(&self, now_ms: i32, decay: ErrorDecay) -> Vec3 {
-        let _ = (now_ms, decay);
-        todo!("fill: factor from decay and now - error_time, scale error_offset")
+        let t = now_ms.wrapping_sub(self.error_time_ms);
+        let factor = match decay {
+            ErrorDecay::None => 0.0,
+            ErrorDecay::Linear { decay_ms } => {
+                if decay_ms <= 0 {
+                    0.0
+                } else if t <= 0 {
+                    1.0
+                } else if t >= decay_ms {
+                    0.0
+                } else {
+                    ((decay_ms - t) as f32) / (decay_ms as f32)
+                }
+            }
+            ErrorDecay::Exponential { half_life_ms } => {
+                if half_life_ms <= 0 {
+                    0.0
+                } else if t <= 0 {
+                    1.0
+                } else {
+                    crate::math::exp2_nonpositive(-((t as f32) / (half_life_ms as f32)))
+                }
+            }
+        };
+        crate::math::scale(self.error_offset, factor)
     }
 
     /// The error as last recorded, undecayed, and its time.
@@ -199,30 +361,56 @@ impl<S: Clone, const N: usize> Default for PredictionBuffer<S, N> {
 
 #[cfg(test)]
 mod tests {
-    // Decay arithmetic needs no snapshots; replay cases are in
-    // tests/game_consumer.rs over a fake `Snapshots`.
+    use super::{ErrorDecay, PredictionBuffer};
+
+    fn buffer(error: [f32; 3], at_ms: i32) -> PredictionBuffer<i32> {
+        let mut buffer = PredictionBuffer::new();
+        buffer.error_offset = error;
+        buffer.error_time_ms = at_ms;
+        buffer
+    }
 
     #[test]
-    #[ignore = "fill: decayed_error"]
     fn linear_decay_reaches_zero_at_decay_time() {
-        // error [10, 0, 0] at 1000, Linear 100: at 1000 -> 10, at 1050
-        // -> 5, at 1100 and later -> 0, at 900 (before) -> 10.
-        todo!()
+        let buffer = buffer([10.0, -4.0, 0.0], 1000);
+        let decay = ErrorDecay::Linear { decay_ms: 100 };
+        assert_eq!(buffer.decayed_error(1000, decay), [10.0, -4.0, 0.0]);
+        assert_eq!(buffer.decayed_error(1050, decay), [5.0, -2.0, 0.0]);
+        assert_eq!(buffer.decayed_error(1100, decay), [0.0; 3]);
+        assert_eq!(buffer.decayed_error(5000, decay), [0.0; 3]);
+        assert_eq!(buffer.decayed_error(900, decay), [10.0, -4.0, 0.0]);
     }
 
     #[test]
-    #[ignore = "fill: decayed_error"]
     fn exponential_decay_halves_each_half_life_and_converges() {
-        // error [8, 0, 0], half life 50: at +50 -> 4, +100 -> 2; is
-        // monotonic non-increasing and below 1e-6 by +2000.
-        todo!()
+        let buffer = buffer([8.0, 0.0, 0.0], 1000);
+        let decay = ErrorDecay::Exponential { half_life_ms: 50 };
+        assert_eq!(buffer.decayed_error(1000, decay), [8.0, 0.0, 0.0]);
+        assert!((buffer.decayed_error(1050, decay)[0] - 4.0).abs() < 1e-6);
+        assert!((buffer.decayed_error(1100, decay)[0] - 2.0).abs() < 1e-6);
+        let mut last = f32::INFINITY;
+        for t in (1000..=3000).step_by(25) {
+            let value = buffer.decayed_error(t, decay)[0];
+            assert!(value <= last, "not monotonic at {t}");
+            assert!(value >= 0.0);
+            last = value;
+        }
+        assert!(buffer.decayed_error(3000, decay)[0] < 1e-6);
+        assert_eq!(buffer.decayed_error(900, decay), [8.0, 0.0, 0.0]);
     }
 
     #[test]
-    #[ignore = "fill: decayed_error"]
     fn no_decay_and_nonpositive_parameters_drop_error() {
-        // ErrorDecay::None, Linear { 0 }, Exponential { -5 } give [0; 3]
-        // at any time.
-        todo!()
+        let buffer = buffer([10.0, 0.0, 0.0], 1000);
+        for decay in [
+            ErrorDecay::None,
+            ErrorDecay::Linear { decay_ms: 0 },
+            ErrorDecay::Linear { decay_ms: -1 },
+            ErrorDecay::Exponential { half_life_ms: 0 },
+            ErrorDecay::Exponential { half_life_ms: -5 },
+        ] {
+            assert_eq!(buffer.decayed_error(1000, decay), [0.0; 3]);
+            assert_eq!(buffer.decayed_error(1010, decay), [0.0; 3]);
+        }
     }
 }

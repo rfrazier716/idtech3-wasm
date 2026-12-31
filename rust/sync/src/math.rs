@@ -21,8 +21,9 @@ use crate::Vec3;
 /// Sine of `x` radians. Fill target: absolute error at most `2e-7`
 /// for `|x| <= 2^16` (trajectory phases stay far inside that), NaN for
 /// NaN and infinities, `sin(-0.0)` is `-0.0`. Reduction is by
-/// `pi / 2` in two parts (Cody-Waite) so large server times reduce
-/// exactly enough; the polynomial is odd, evaluated by Horner.
+/// `pi / 2` in an `f64` intermediate (exact remainder first for large
+/// phases, so large server times reduce without drift); the
+/// polynomial is odd, evaluated by Horner.
 pub fn sin(x: f32) -> f32 {
     sin_cos(x).0
 }
@@ -34,8 +35,48 @@ pub fn cos(x: f32) -> f32 {
 
 /// `(sin(x), cos(x))` from one argument reduction.
 pub fn sin_cos(x: f32) -> (f32, f32) {
-    let _ = x;
-    todo!("fill: Cody-Waite reduction by pi/2, quadrant select, sin/cos minimax polynomials")
+    if !x.is_finite() {
+        return (f32::NAN, f32::NAN);
+    }
+    if x == 0.0 {
+        return (x, 1.0);
+    }
+    // Reduce and evaluate in f64: every step is a single IEEE 754
+    // operation in a fixed order, so the bits are pinned on every
+    // target, and the wider intermediate makes the promised f32 bound
+    // hold with margin. The remainder is exact, so phases from large
+    // server times reduce without drift.
+    const HALF_PI: f64 = core::f64::consts::FRAC_PI_2;
+    const TWO_PI: f64 = core::f64::consts::TAU;
+    let mut xf = x as f64;
+    if xf > 65536.0 || xf < -65536.0 {
+        xf %= TWO_PI;
+    }
+    // Nearest quadrant: k = round(x / (pi/2)), ties away from zero via
+    // the sign-aware half added before truncating cast.
+    let y = xf / HALF_PI;
+    let k = (y + if y >= 0.0 { 0.5 } else { -0.5 }) as i64;
+    let r = xf - (k as f64) * HALF_PI;
+    let r2 = r * r;
+    // Taylor polynomials on |r| <= pi/4; the first dropped terms are
+    // below 2e-9, far inside the bound after the f32 cast.
+    let sin_r = r
+        * (1.0
+            + r2 * (-1.0 / 6.0
+                + r2 * (1.0 / 120.0
+                    + r2 * (-1.0 / 5040.0 + r2 * (1.0 / 362880.0 + r2 * (-1.0 / 39916800.0))))));
+    let cos_r = 1.0
+        + r2 * (-0.5
+            + r2 * (1.0 / 24.0
+                + r2 * (-1.0 / 720.0
+                    + r2 * (1.0 / 40320.0 + r2 * (-1.0 / 3628800.0 + r2 * (1.0 / 479001600.0))))));
+    let (sin, cos) = match k.rem_euclid(4) {
+        0 => (sin_r, cos_r),
+        1 => (cos_r, -sin_r),
+        2 => (-sin_r, -cos_r),
+        _ => (-cos_r, sin_r),
+    };
+    (sin as f32, cos as f32)
 }
 
 /// `2^x` for `x <= 0`, the shape exponential decay needs. Fill target:
@@ -44,8 +85,37 @@ pub fn sin_cos(x: f32) -> (f32, f32) {
 /// positive `x` is clamped to `0.0`. Integer part goes into the
 /// exponent bits, fractional part through a fixed polynomial.
 pub fn exp2_nonpositive(x: f32) -> f32 {
-    let _ = x;
-    todo!("fill: split integer/fraction, polynomial for 2^frac, scale by exponent bits")
+    if x.is_nan() {
+        return f32::NAN;
+    }
+    if x >= 0.0 {
+        return 1.0;
+    }
+    if x < -126.0 {
+        return 0.0;
+    }
+    // Split into integer and fraction in f64 (see sin_cos for why the
+    // wider intermediate still pins the bits), evaluate 2^frac as the
+    // Taylor series of exp(frac * ln 2), and scale by an exact power
+    // of two built from exponent bits, so integer inputs are exact.
+    let mut n = x as i32;
+    if (n as f32) > x {
+        n -= 1;
+    }
+    let frac = (x as f64) - (n as f64);
+    let t = frac * core::f64::consts::LN_2;
+    let poly = 1.0
+        + t * (1.0
+            + t * (0.5
+                + t * (1.0 / 6.0
+                    + t * (1.0 / 24.0
+                        + t * (1.0 / 120.0
+                            + t * (1.0 / 720.0
+                                + t * (1.0 / 5040.0
+                                    + t * (1.0 / 40320.0
+                                        + t * (1.0 / 362880.0 + t * (1.0 / 3628800.0))))))))));
+    let scale = f32::from_bits(((n + 127) as u32) << 23);
+    (poly * (scale as f64)) as f32
 }
 
 /// `a + s * b`.
@@ -70,20 +140,36 @@ pub fn lerp(a: Vec3, b: Vec3, f: f32) -> Vec3 {
 #[cfg(test)]
 mod tests {
     #[test]
-    #[ignore = "fill: sin_cos"]
     fn sin_cos_edge_cases() {
-        // sin(0) == 0 and cos(0) == 1 exactly; sin(-0.0) keeps the
-        // sign bit; NaN and +-inf give NaN for both; sin(pi/2) and
-        // cos(pi) within the bound of +1 and -1.
-        todo!()
+        assert_eq!(super::sin(0.0).to_bits(), 0.0f32.to_bits());
+        assert_eq!(super::cos(0.0), 1.0);
+        assert_eq!(super::sin(-0.0).to_bits(), (-0.0f32).to_bits());
+        assert_eq!(super::cos(-0.0), 1.0);
+        for x in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(super::sin(x).is_nan());
+            assert!(super::cos(x).is_nan());
+        }
+        assert!((super::sin(core::f32::consts::FRAC_PI_2) - 1.0).abs() <= 2e-7);
+        assert!((super::cos(core::f32::consts::PI) + 1.0).abs() <= 2e-7);
+        assert!(super::sin(core::f32::consts::PI).abs() <= 2e-7);
+        assert!((super::cos(core::f32::consts::TAU) - 1.0).abs() <= 2e-7);
     }
 
     #[test]
-    #[ignore = "fill: exp2_nonpositive"]
     fn exp2_edge_cases() {
-        // 2^0 == 1 exactly, 2^-1 == 0.5 exactly, 2^-10 exact, every
-        // integer down to -126 exact; below -126 is 0.0; positive
-        // input clamps to 1.0; NaN stays NaN.
-        todo!()
+        assert_eq!(super::exp2_nonpositive(0.0), 1.0);
+        assert_eq!(super::exp2_nonpositive(-0.0), 1.0);
+        assert_eq!(super::exp2_nonpositive(-1.0), 0.5);
+        assert_eq!(super::exp2_nonpositive(-10.0), 1.0 / 1024.0);
+        for n in -126..=0 {
+            let expected = f32::from_bits(((n + 127) as u32) << 23);
+            assert_eq!(super::exp2_nonpositive(n as f32), expected, "n={n}");
+        }
+        assert_eq!(super::exp2_nonpositive(-126.5), 0.0);
+        assert_eq!(super::exp2_nonpositive(-1000.0), 0.0);
+        assert_eq!(super::exp2_nonpositive(f32::NEG_INFINITY), 0.0);
+        assert_eq!(super::exp2_nonpositive(3.0), 1.0);
+        assert_eq!(super::exp2_nonpositive(f32::INFINITY), 1.0);
+        assert!(super::exp2_nonpositive(f32::NAN).is_nan());
     }
 }
