@@ -61,6 +61,8 @@ export function mergeFrame(into, input) {
 ///                                 the worker's animation frame
 ///   persistenceFact: false        keep the storage persistence
 ///                                 fact out of the console
+///   onReadRange(handle, offset, len, got)
+///                                 each synchronous pack read
 ///   takeExtra()                   a value to carry on the
 ///                                 next frame message
 export function startEngineWorker(extension = null) {
@@ -123,7 +125,9 @@ export function startEngineWorker(extension = null) {
         // its memory for this call (growth detaches old ones).
         read_range(handle, offset, ptr, len) {
           const dst = new Uint8Array(host.memory.buffer, ptr, len);
-          return storage.readRange(handle, offset, dst);
+          const got = storage.readRange(handle, offset, dst);
+          extension?.onReadRange?.(handle, offset, len, got);
+          return got;
         },
       },
     });

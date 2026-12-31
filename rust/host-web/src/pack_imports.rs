@@ -70,6 +70,12 @@ impl<R: ReadRange> RangeStore<R> {
         PackHandle(handle)
     }
 
+    /// The sizes of the packs the host has open, added up: what
+    /// the archives weigh at rest, none of it in this module.
+    pub fn open_bytes(&self) -> u64 {
+        self.sizes.borrow().values().sum()
+    }
+
     /// Forgets a handle the host was told to release; later reads
     /// are `BadHandle` without a call.
     pub fn release(&self, pack: PackHandle) {

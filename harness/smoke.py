@@ -70,8 +70,8 @@ PORT = int(os.environ.get("HARNESS_PORT", "0"))
 # later names are searched first, so pak6-patch088 wins
 # over pak0.
 BASEOA_PAKS = [
-    "pak0.pk3", "pak1-maps.pk3", "pak2-players.pk3",
-    "pak4-textures.pk3", "pak5-TA.pk3", "pak6-misc.pk3",
+    "pak0.pk3", "pak1-maps.pk3", "pak2-players-mature.pk3",
+    "pak2-players.pk3", "pak4-textures.pk3", "pak5-TA.pk3", "pak6-misc.pk3",
     "pak6-patch085.pk3", "pak6-patch088.pk3",
 ]
 

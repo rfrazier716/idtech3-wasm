@@ -92,8 +92,8 @@ struct Fault {
     error: PackReadError,
 }
 
-/// Packs held in memory. What tests mount, and what the browser's
-/// bytes-returning fetch fills until range reads replace it.
+/// Packs held in memory. What tests mount; no product path holds a pack
+/// this way.
 #[derive(Default)]
 pub struct MemoryPackStore {
     packs: RefCell<Vec<Option<Rc<Vec<u8>>>>>,

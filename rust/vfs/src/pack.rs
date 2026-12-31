@@ -165,6 +165,16 @@ impl Pack {
         (0..self.entries.len() as u32).map(|entry| self.name(entry))
     }
 
+    /// Bytes this directory holds in memory: entries, names, the
+    /// sorted index and the content checksums. Nothing of the
+    /// archive's file data is among them.
+    pub fn resident_bytes(&self) -> usize {
+        self.entries.len() * core::mem::size_of::<Entry>()
+            + self.names.len()
+            + self.index.len() * core::mem::size_of::<u32>()
+            + self.contents.len() * core::mem::size_of::<u32>()
+    }
+
     /// The number of files the pack claims to have.
     pub fn files(&self) -> u32 {
         self.files

@@ -635,6 +635,69 @@ class Journey:
         self.record(f"heap under {step['max_mb']} MB", heap <= limit,
                     f"heap {heap / 1048576:.0f} MB")
 
+    def check_resources(self, step):
+        """Repeatable tier: what the page keeps resident, and what
+        the engine reads of the packs. Pack archives rest in
+        storage and are read by range, so at the menu and in a
+        map: the module heap is far below the archives' weight,
+        no archive bytes crossed the shell as a value, the only
+        pack-derived state in the module is the central
+        directories, and no read came near a whole pack.
+        Bounds are in the step; `report` prints the numbers.
+        """
+        if self.manual is None:
+            return
+        probe = self.manual.probe()
+        io = probe.get("io") or {}
+        mb = 1 << 20
+        name = step.get("name", "resources")
+        archives = probe.get("pack_open_bytes", 0)
+        heap = probe["heap_bytes"]
+        directories = probe.get("pack_dir_bytes", 0)
+        by_pack = io.get("byPack", {})
+        whole = {n: p for n, p in by_pack.items()
+                 if p.get("size") and (p["longest"] >= p["size"]
+                                       or p["bytes"] >= p["size"] * step["max_pack_fraction"])}
+        boot = io.get("bootReads") or {}
+        numbers = (f"heap {heap / mb:.1f} MB, archives open {archives / mb:.0f} MB "
+                   f"({probe.get('packs')} mounted), directories {directories / mb:.2f} MB, "
+                   f"reads {io.get('reads')} / {io.get('bytes', 0) / mb:.2f} MB, "
+                   f"longest {io.get('longest', 0) / mb:.2f} MB, "
+                   f"boot {boot.get('reads')} reads / {boot.get('bytes', 0) / mb:.2f} MB")
+        if step.get("report"):
+            print(f"[resources:{name}] {numbers}", flush=True)
+            for n, p in sorted(by_pack.items()):
+                print(f"[resources:{name}]   {n}: size {p['size']}, "
+                      f"{p['reads']} reads, {p['bytes']} bytes, longest {p['longest']}",
+                      flush=True)
+        self.record(f"{name}: heap under {step['max_heap_mb']} MB",
+                    heap <= step["max_heap_mb"] * mb, numbers)
+        self.record(f"{name}: packs are open, and the heap is not their weight",
+                    archives > 0 and heap * step["min_archive_ratio"] <= archives,
+                    f"heap {heap / mb:.1f} MB, archives {archives / mb:.0f} MB")
+        self.record(f"{name}: no archive bytes crossed the shell as a value",
+                    io.get("packBytesResident") == 0
+                    and io.get("packCompletions", 0) >= probe.get("packs", 1),
+                    f"{io.get('packBytesResident')} bytes, "
+                    f"{io.get('packCompletions')} handle answers")
+        self.record(f"{name}: central directories are the pack-derived state",
+                    0 < directories <= step["max_dir_mb"] * mb,
+                    f"{directories / mb:.2f} MB of {step['max_dir_mb']} MB")
+        self.record(f"{name}: no read failed", io.get("failed") == 0,
+                    f"{io.get('failed')} of {io.get('reads')}")
+        self.record(f"{name}: reads are ranges, no pack read whole",
+                    not whole and io.get("longest", 0) <= step["max_read_mb"] * mb,
+                    f"longest {io.get('longest', 0) / mb:.2f} MB of {step['max_read_mb']} MB"
+                    + (f"; whole: {sorted(whole)}" if whole else ""))
+        if step.get("max_total_read_mb") is not None:
+            self.record(f"{name}: total read under {step['max_total_read_mb']} MB",
+                        io.get("bytes", 0) <= step["max_total_read_mb"] * mb,
+                        f"{io.get('bytes', 0) / mb:.2f} MB")
+        if step.get("max_boot_read_mb") is not None:
+            self.record(f"{name}: boot read under {step['max_boot_read_mb']} MB",
+                        boot.get("bytes", 1 << 60) <= step["max_boot_read_mb"] * mb,
+                        f"{boot.get('bytes', 0) / mb:.2f} MB")
+
     # ----- run -----
 
     def run(self):

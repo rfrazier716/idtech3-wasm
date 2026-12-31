@@ -20,6 +20,39 @@ let booted = false;
 // What the next frame message carries to the page.
 let extra = { logs: [], files: [], bootedAt: null };
 
+// Pack reads the module made, from the page's side of the
+// import: what the engine asked the shell to serve. Packs are
+// named by their Fetch request, sized by its Pack completion.
+// `packBytesResident` counts archive bytes that crossed the
+// storage path as a Bytes value instead of a handle: zero.
+const io = {
+  reads: 0, bytes: 0, longest: 0, failed: 0,
+  packBytesResident: 0, packCompletions: 0, bootReads: null,
+  packDownloads: 0, packDownloadBytes: 0,
+  byPack: {},
+};
+// Network requests for packs, counted where the executor makes
+// them (it takes globalThis.fetch when it is created, after
+// this runs): a warm start from storage makes none.
+const realFetch = self.fetch.bind(self);
+self.fetch = (...args) => {
+  const url = String(args[0]?.url ?? args[0]);
+  const started = realFetch(...args);
+  if (/\.pk3(\?|$)/.test(url)) {
+    io.packDownloads++;
+    started.then((response) => {
+      io.packDownloadBytes += Number(response.headers.get("content-length") ?? 0);
+    }, () => {});
+  }
+  return started;
+};
+const fetchPath = new Map();
+const handlePath = new Map();
+function ioPack(handle) {
+  const name = handlePath.get(handle) ?? `handle-${handle}`;
+  return (io.byPack[name] ??= { reads: 0, bytes: 0, longest: 0, size: null });
+}
+
 function capture(request) {
   if (request.kind === "Write") {
     extra.files.push({ op: "write", path: request.path, bytes: Uint8Array.from(request.bytes ?? []) });
@@ -30,6 +63,11 @@ function capture(request) {
   }
 }
 
+function probeWithIo(engine) {
+  const probe = engine.host.probe();
+  return probe && { ...probe, io: structuredClone(io) };
+}
+
 startEngineWorker({
   persistenceFact: false,
   // Free-running harness frames are paced by a timer: in Firefox
@@ -38,6 +76,16 @@ startEngineWorker({
   // which the main-thread loop never did. Timer pacing renders
   // the 56 scenes identically, three runs in a row.
   timerPacing: true,
+  onReadRange(handle, offset, len, got) {
+    io.reads++;
+    const pack = ioPack(handle);
+    pack.reads++;
+    if (got < 0) { io.failed++; return; }
+    io.bytes += got;
+    pack.bytes += got;
+    io.longest = Math.max(io.longest, got);
+    pack.longest = Math.max(pack.longest, got);
+  },
   onInit(init, engine) {
     manual = init.manual === true;
     stepMs = init.stepMs ?? 16;
@@ -53,6 +101,19 @@ startEngineWorker({
     return manual ? (engine.frames() + 1) * stepMs : undefined;
   },
   hold(held) {
+    for (const done of held.storage) {
+      const path = fetchPath.get(done.id);
+      if (path === undefined) continue;
+      const value = done.result?.value;
+      if (value?.type === "Pack") {
+        handlePath.set(value.handle, path);
+        ioPack(value.handle).size = value.sizeBytes;
+        io.packCompletions++;
+      } else if (value?.type === "Bytes") {
+        io.packBytesResident += value.bytes?.length ?? 0;
+      }
+      fetchPath.delete(done.id);
+    }
     if (!gateReleased && stepped && pendingFetches.size > 0) {
       const settled = new Set(held.storage.map((c) => c.id));
       if ([...pendingFetches].some((id) => !settled.has(id))) return true;
@@ -68,6 +129,9 @@ startEngineWorker({
         if (!gateReleased && request.request?.kind === "Fetch") {
           pendingFetches.add(request.request.id);
         }
+        if (request.request?.kind === "Fetch" && request.request?.class === "PackCache") {
+          fetchPath.set(request.request.id, request.request.path);
+        }
         capture(request.request);
       }
       if (request.type === "Log") extra.logs.push(request.text);
@@ -79,6 +143,7 @@ startEngineWorker({
   settled(engine) {
     if (gateReleased && !booted && engine.frames() >= 2) {
       booted = true;
+      io.bootReads = { reads: io.reads, bytes: io.bytes, longest: io.longest };
       extra.bootedAt = engine.frames();
     }
   },
@@ -97,7 +162,7 @@ startEngineWorker({
         engine.host.queueCommand(message.line);
         return true;
       case "probe":
-        scope.postMessage({ type: "reply", seq: message.seq, probe: engine.host.probe() });
+        scope.postMessage({ type: "reply", seq: message.seq, probe: probeWithIo(engine) });
         return true;
       case "step": {
         // n frames on the synthetic clock; the page's input for
@@ -105,7 +170,7 @@ startEngineWorker({
         for (let i = 0; i < message.n; i++) {
           await engine.runFrame((engine.frames() + 1) * stepMs);
         }
-        scope.postMessage({ type: "reply", seq: message.seq, probe: engine.host.probe() });
+        scope.postMessage({ type: "reply", seq: message.seq, probe: probeWithIo(engine) });
         return true;
       }
       default:
