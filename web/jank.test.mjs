@@ -87,14 +87,18 @@ test("synthetic long frame emits exactly one event naming the read", () => {
   assert.match(line, /inputQueue=3/);
 });
 
-test("recurring long frames are rate-limited by the cooldown", () => {
-  const { events, frame, steady } = rig({ cooldownFrames: 300 });
+test("recurring long frames rate-limit the console, not the ring", () => {
+  const { monitor, events, frame, steady } =
+    rig({ cooldownFrames: 300 });
   steady(90);
   for (let i = 0; i < 40; i++) {
     frame(50);
     steady(3);
   }
+  // One console notification inside the cooldown window, but
+  // every hitch episode is recorded for the capture bundle.
   assert.equal(events.length, 1);
+  assert.equal(monitor.events().length, 40);
 });
 
 test("consecutive long frames are one episode, one event", () => {

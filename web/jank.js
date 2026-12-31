@@ -63,10 +63,12 @@ const PHASE_SLOTS = 8;
 const PREVIOUS_INTERVALS = 5;
 const BASELINE_RECOMPUTE_FRAMES = 60;
 const BASELINE_MIN_SAMPLES = 20;
-/// Default minimum frames between events. One hitch episode
-/// emits one event; a sustained or recurring hitch re-reports
-/// at most this often (about five seconds at 60 fps), so
-/// loading and software rendering cannot spam the console.
+/// Default minimum frames between console notifications.
+/// One hitch episode records one event in the ring, so the
+/// session-capture bundle keeps the full jank history; the
+/// console is notified at most this often (about five
+/// seconds at 60 fps), so loading and software rendering
+/// cannot spam it.
 const DEFAULT_COOLDOWN_FRAMES = 300;
 /// An interval longer than this whose frame did almost no
 /// work is a hidden tab, sleep, or debugger pause, not
@@ -116,8 +118,9 @@ function phaseBuffer() {
 ///   minIntervalMs: absolute floor under the budget, so a
 ///     high-refresh display does not report noise.
 ///     Default 24.
-///   cooldownFrames: minimum frames between events.
-///     Default 300.
+///   cooldownFrames: minimum frames between onEvent
+///     notifications. Ring recording is per hitch episode
+///     and is not rate-limited. Default 300.
 ///   spikeFactor: interval over baseline that counts as a
 ///     spike even under two missed vsync intervals.
 ///     Default 1.75, so at a 16.7 ms baseline the budget is
@@ -162,6 +165,7 @@ export function createJankMonitor(options = {}) {
   let baselineMs = 0;
   let framesSinceBaseline = BASELINE_RECOMPUTE_FRAMES;
   let framesSinceEvent = cooldownFrames;
+  let previousFrameJank = false;
 
   function recomputeBaseline() {
     framesSinceBaseline = 0;
@@ -174,7 +178,7 @@ export function createJankMonitor(options = {}) {
       : (sorted[mid - 1] + sorted[mid]) / 2;
   }
 
-  function emit(intervalMs, budgetMs) {
+  function emit(intervalMs, budgetMs, notify) {
     const previousIntervalsMs = [];
     const back = Math.min(PREVIOUS_INTERVALS, ringCount);
     for (let i = back; i >= 1; i--) {
@@ -205,8 +209,10 @@ export function createJankMonitor(options = {}) {
     eventRing[eventHead] = event;
     eventHead = (eventHead + 1) % JANK_EVENT_RING;
     if (eventCount < JANK_EVENT_RING) eventCount++;
-    framesSinceEvent = 0;
-    onEvent(event);
+    if (notify) {
+      framesSinceEvent = 0;
+      onEvent(event);
+    }
   }
 
   return {
@@ -223,6 +229,7 @@ export function createJankMonitor(options = {}) {
           }
           const hiddenGap = intervalMs > HIDDEN_GAP_MS &&
             workMs < intervalMs / 4;
+          if (hiddenGap) previousFrameJank = false;
           if (!hiddenGap) {
             if (framesSinceBaseline >= BASELINE_RECOMPUTE_FRAMES) {
               recomputeBaseline();
@@ -232,9 +239,11 @@ export function createJankMonitor(options = {}) {
             const jank = baselineMs > 0 &&
               completed.frame > warmupFrames &&
               intervalMs > budgetMs;
-            if (jank && framesSinceEvent >= cooldownFrames) {
-              emit(intervalMs, budgetMs);
+            if (jank && !previousFrameJank) {
+              emit(intervalMs, budgetMs,
+                framesSinceEvent >= cooldownFrames);
             }
+            previousFrameJank = jank;
             intervals[ringHead] = intervalMs;
             intervalAtMs[ringHead] = completed.atMs;
             intervalFrame[ringHead] = completed.frame;
