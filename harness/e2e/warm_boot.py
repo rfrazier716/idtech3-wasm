@@ -17,6 +17,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -52,6 +55,13 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=600)
     ap.add_argument("--browser", choices=["firefox", "chromium"], default="firefox")
     args = ap.parse_args()
+    if (args.browser == "firefox" and not os.environ.get("DISPLAY")
+            and not os.environ.get("HARNESS_XVFB") and shutil.which("xvfb-run")):
+        # Firefox needs a display for software WebGL.
+        return subprocess.call(
+            ["xvfb-run", "-a", "-s", "-screen 0 1024x768x24",
+             sys.executable, *sys.argv],
+            env={**os.environ, "HARNESS_XVFB": "1"})
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     results: list[dict] = []
