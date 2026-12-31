@@ -108,6 +108,79 @@ job fails if a game-tier crate exists, because removing one is not
 written yet. The first game-tier crate lands with its removal step in
 that job, in the same diff. No job builds the engine without legacy.
 
+## Engine and SDK
+
+The engine promise is: bring a game, and the engine gives you a
+running, networked, rendered world. The engine is effectively a
+hardware abstraction layer plus coordination. The abstraction half
+owns the platform: devices, input, audio output, the filesystem,
+and the embedding surface. The coordination half owns the frame
+loop and lifecycle, the loaded map and collision world, entity-state
+replication, and the client shell and session phases. Engine
+capabilities reach game code only through the contracts tier's
+traits, and those traits are permanent surface: games build on
+them, and the legacy adapter must satisfy them, so an engine
+mistake is a one-way door.
+
+The SDK promise is: bring your own game design, and the SDK gives
+you proven mechanism you would otherwise rewrite. An SDK crate is
+reusable mechanism over game-owned state, for example movement
+primitives such as capsule sweeps, ground detection, and
+parameterized friction and acceleration, or animation clip sampling
+and blending. It owns nothing, runs only when the game calls it,
+and a game may delete or replace it without the engine noticing.
+SDK code has no contract status and can change or fork per game.
+The `sdk` tier is currently reserved and empty, and no SDK crate
+is created speculatively: an extraction is pulled into existence
+by a second consumer that needs the same mechanism, because a
+mechanism abstracted from one game is that game's design with the
+names filed off. Game rules are never SDK content. Whether a
+character may double jump or jump while crouched is policy the
+game decides before calling any primitive; the SDK applies
+impulses and integrates state the game hands it, and it never sees
+input devices.
+
+The litmus for engine versus SDK is not world awareness. It is
+four questions. Authority: does this need one canonical version
+that multiple consumers must agree on? Lifecycle: must it be
+loaded, stepped, or shut down in coordination with the frame, the
+map, or the connection? Optionality: can a game delete it
+entirely and still be a complete game on this engine? State
+ownership: whose memory does it live in, and whose bug is it if
+that state is stale? Engine answers are canonical, coordinated,
+non-optional, and engine-owned. SDK answers are per-game,
+game-scheduled, deletable, and game-owned. Some things are also
+simply so concretely fundamental regardless of the game that they
+are baked in, and that is a legitimate engine argument on its
+own, stated as such rather than dressed as a derivation.
+
+Collision is the edge case that shows why the litmus is ownership
+rather than subject matter. The trace math could be library code,
+but the engine owns the loaded world, the broadphase, and which
+entities are solid, and the server, client prediction, and bots
+must all trace against the same world instance, so collision is
+an engine capability exposed through the contracts. Movement
+looks similar because client and server both need it, but they
+need the same code, not the same state instance: each side runs
+the primitives over its own character state, so movement stays
+SDK-shaped. The same computation can change homes when its
+ownership changes; a pathfinding query over game-owned data is
+SDK-shaped until multiple consumers must agree on its results.
+
+A game's internal architecture is its own business. The engine
+knows entity states, the common replicated wire shape it snapshots
+and sends, and it knows nothing about game entities, their
+composition, or their logic. A game may organize itself as an
+ECS internally, with its own component storage and systems; a
+system is game-tier scheduling and iteration over the game's own
+data, while an SDK is a mechanism library those systems call, and
+the two are different concepts. When the game calls down into an
+SDK it passes the sub-fields the mechanism needs, such as an
+animator struct composed into an entity, and no trait is required,
+because the game knows its own types. Traits are needed only where
+the engine holds things of unknown type and calls back into them,
+which is what the contracts tier is for.
+
 ## Dependency direction
 
 ```
