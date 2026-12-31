@@ -155,6 +155,15 @@ path = "rust/movement"
 tier = "sdk"
 deps = ["contracts"]
 
+# SDK sync (#206): trajectories, predictable event rings, snapshot
+# interpolation timeline and prediction replay over game-owned state.
+# Contracts only, for the Snapshots view, UserCmd, EntityNum and Vec3;
+# no movement edge (the game's step closure calls movement itself).
+[crate.sync]
+path = "rust/sync"
+tier = "sdk"
+deps = ["contracts"]
+
 # Native proof game (S4, #203): push-cube server and client in
 # the game tier, separate crates so the server side cannot name
 # the client side (game-sides rule). Each depends on contracts

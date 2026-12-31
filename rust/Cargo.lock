@@ -223,3 +223,10 @@ checksum = "bafbcaf2ed381cdf68ced4ed8d16517de90ffd7424e36f0b9e45d67fbe30b1f9"
 dependencies = [
  "libm",
 ]
+
+[[package]]
+name = "sync"
+version = "0.0.0"
+dependencies = [
+ "idt3-contracts",
+]
