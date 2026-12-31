@@ -340,7 +340,7 @@ pub trait World {
 
     /// `CONTENTS_*` at a point, world and linked entities, skipping
     /// `pass_entity` (the stock number word, as [`TraceRequest`]).
-    /// Caller: `G_POINT_CONTENTS` (adapter); proof.
+    /// Caller: `G_POINT_CONTENTS` (adapter).
     fn point_contents(&mut self, point: Vec3, pass_entity: i32) -> Result<i32, GameFault>;
 
     /// Whether the box touches entity `num`'s shape (box, capsule or
@@ -498,9 +498,9 @@ pub trait Commands {
 /// The content packs, read only and synchronous.
 pub trait Vfs {
     /// The whole file, `None` when no pack or directory has it.
-    /// Caller: `G_FS_FOPEN_FILE` read mode and the reads, seeks and
-    /// close on its handle (adapter, served from these bytes); the
-    /// module image load (adapter).
+    /// Caller: the module image loads (adapters: `vm/qagame.qvm`,
+    /// `vm/cgame.qvm` and `vm/ui.qvm` through `vfs`). File-handle
+    /// traps stay in the legacy set and do not reach this.
     fn read(&mut self, path: &[u8]) -> Option<Vec<u8>>;
 
     /// Names under `dir` ending in `extension`, in search order.

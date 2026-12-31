@@ -14,11 +14,14 @@ name = "engine"
 # runtime's harness feature. Never a default feature.
 harness = []
 # The client legacy capability set's core half (#127 review 1,
-# B2): guest memory and trap words (`guest`), the trap-shaped
-# `RetainedServices` methods and transcript hooks, the client
-# `legacy` mechanism, and the adapter-only state counters.
-# Forwarded by runtime's `legacy-qvm`; off, core carries none of
-# it and no host can implement it. Never a default feature here.
+# B2): the trap-shaped `RetainedServices` methods and transcript
+# hooks, the client `legacy` mechanism, the adapter-only state
+# counters, and the `legacy()` slot on both typed-host states
+# (off, it lends `None`, as the contracts document). The
+# `guest` memory views are not gated: the server's bot raw
+# dispatch reads guest memory through them. Forwarded by
+# runtime's `legacy-qvm`; off, no host can implement the client
+# legacy set. Never a default feature here.
 legacy-qvm = []
 
 [dependencies]

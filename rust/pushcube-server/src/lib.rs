@@ -11,8 +11,8 @@
 //!   (`map_entities`, `set_brush_model`), publish entities and
 //!   player states (`set_entity_count`, `set_entity`,
 //!   `set_player`), `link`/`unlink` as the cube and players move,
-//!   and `trace` / `point_contents` for player movement, the
-//!   push slide and probing the cube's bounds.
+//!   and `trace` for player movement and the push slide
+//!   (`set_brush_model` returns the cube's bounds).
 //! - `net`: `set_configstring` for the world message and model,
 //!   `usercmd` for authoritative movement in `client_think`.
 //! - `cvars`: `integer` for the seat count the host configured.

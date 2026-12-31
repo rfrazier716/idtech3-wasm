@@ -165,6 +165,41 @@ name engine types. Gating the `Engine` bot methods is the server-side
 cutover that removes it. The `vm/cgame.qvm` and `vm/ui.qvm` names also
 stay: the sv_pure protocol checksums the packs holding them.
 
+## Dependency direction
+
+```
+host-web, host-native -> runtime -> every system
+audio, server -> abi, formats
+collision, render -> formats
+client, netcode, qvm -> abi
+bots, runtime -> script (depends on nothing)
+cbot -> nothing (runtime names cbot; no cbot -> collision edge)
+contracts -> abi
+engine -> contracts, server (runtime -> engine)
+pushcube-server, pushcube-client -> contracts, pushcube-shared (game tier; server cannot name client)
+pushcube-shared -> contracts (game tier, side shared)
+pushcube-app -> engine, pushcube-server, pushcube-client (composition only)
+host-web -> pushcube-app (optional, feature push-cube only; default product does not link the game)
+runtime -> qvm (optional, feature legacy-qvm only, default on; hosts forward it)
+```
+
+- `abi` depends on nothing; `contracts` only on `abi`.
+- `engine` is the typed host, not a system: it may name systems as its
+  capability implementations need them. Games never name it.
+- A system may depend on `abi` and `formats`. Only three edges go from one
+  system to another: `server -> collision`, `server -> netcode`, and
+  `client -> netcode`. A fourth is an architecture change, not a detail of
+  a slice.
+- Everything else goes through `runtime`. For example, `vfs` reads a file
+  and `runtime` passes the bytes to `collision`, which never learns what a
+  filesystem is.
+- Every crate is `#![no_std]` plus `alloc`, except `host-native`.
+  Clocks, files, and threads are then unavailable rather
+  than merely discouraged.
+- Every crate is `#![forbid(unsafe_code)]` except the exemptions
+  declared in `guardrails.toml` (`unsafe = true`: host-web,
+  guest crates, and check shims).
+
 ## Interfaces
 
 Checked in review of each slice.

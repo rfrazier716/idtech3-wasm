@@ -11,7 +11,7 @@ use contracts::{
 };
 use engine::Composition;
 use engine::output::Fault;
-use engine::server::{NoServices, ServerHost};
+use engine::server::{NoServices, ServerHost, ServerState};
 use server::SeatState;
 
 /// Records nothing outside itself: everything observable goes through
@@ -734,4 +734,14 @@ fn frame_sends_begin_only_while_bot_enable_is_set() {
             FrameStep::Tick { time: 5_100 },
         ]
     );
+}
+
+#[test]
+fn legacy_slot_is_some_only_with_legacy_qvm() {
+    // The contracts document `None` from hosts without legacy
+    // support; the typed host lends its state only when the
+    // `legacy-qvm` feature compiles the legacy set in.
+    let mut state = ServerState::new();
+    let mut ctx = ServerCtx::new(&mut state);
+    assert_eq!(ctx.legacy().is_some(), cfg!(feature = "legacy-qvm"));
 }

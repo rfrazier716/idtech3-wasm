@@ -75,8 +75,10 @@ pub trait ClientGame {
     /// set, loading progress between the host's loading steps.
     /// Returns whether the shell covers the screen, which the host
     /// needs to order the console and route keys. Caller:
-    /// `UI_REFRESH`, `UI_DRAW_CONNECT_SCREEN` while loading, and
-    /// `UI_IS_FULLSCREEN` folded into the return (adapter); proof.
+    /// `UI_REFRESH` (adapter; while loading the UI draws its
+    /// connect screen from its own state, and the fullscreen
+    /// answer is a host fact the legacy leg never asked the guest
+    /// for); proof.
     fn shell_frame(
         &mut self,
         ctx: &mut ShellCtx<'_>,
@@ -85,8 +87,9 @@ pub trait ClientGame {
 
     /// A session begins (connected, gamestate received): build
     /// session state; shell state is preserved. Caller: `CG_INIT`
-    /// and `UI_INIT` with `inGameLoad` true (adapter, which loads
-    /// `vm/cgame.qvm` through `vfs`); proof (shell-to-session).
+    /// (adapter, which loads `vm/cgame.qvm` through `vfs` and does
+    /// not re-init the UI: shell state persists in the ui module);
+    /// proof (shell-to-session).
     fn session_begin(
         &mut self,
         ctx: &mut SessionCtx<'_>,

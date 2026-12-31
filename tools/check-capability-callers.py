@@ -89,15 +89,25 @@ def capabilities(root):
             for t in accessors if t in traits}
 
 
+TEST_MOD = re.compile(
+    r"#\[cfg\((?:test|all\(\s*test\b[^)]*\))\)\]"
+    r"(?:\s*#\[[^\]]*\])*\s*mod \w+\s*\{")
+
+
 def cut_tests(text):
-    """Source without `#[cfg(test)]` modules (tests are not callers)."""
+    """Source without test modules (tests are not callers).
+
+    Attributes may intervene between `#[cfg(test)]` and the `mod`
+    (cgame.rs carries an `#[allow(...)]` there), and the cfg may
+    be `all(test, ...)`.
+    """
     out, i = [], 0
-    for m in re.finditer(r"#\[cfg\(test\)\]\s*mod \w+\s*\{", text):
+    for m in TEST_MOD.finditer(text):
         if m.start() < i:
             continue
         out.append(text[i:m.start()])
         body = trait_body(text, m.end() - 1)
-        i = text.index("{", m.start()) + len(body) + 2
+        i = m.end() - 1 + len(body) + 2
     out.append(text[i:])
     return "".join(out)
 
@@ -109,8 +119,11 @@ def caller_sources(root):
             continue
         for path in sorted(base.rglob("*.rs")):
             text = cut_tests(strip_comments(path.read_text()))
-            # Join rustfmt chains: `)\n    .method(` -> `).method(`.
-            text = re.sub(r"\)\s*\.\s*(\w)", r").\1", text)
+            # Join rustfmt chains: `)\n    .method(` and a local
+            # receiver broken the same way (`cvars\n    .read(` in
+            # guestio.rs) both become one line.
+            text = re.sub(r"([\w)])\s*\.\s*([A-Za-z_])",
+                          r"\1.\2", text)
             yield label, path.relative_to(root), side, text, scope
 
 

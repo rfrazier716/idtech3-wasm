@@ -314,8 +314,13 @@ impl ClientCapabilities for ClientState {
     fn log(&mut self) -> &mut dyn Log {
         self
     }
+    #[cfg(feature = "legacy-qvm")]
     fn legacy(&mut self) -> Option<&mut dyn Any> {
         Some(self)
+    }
+    #[cfg(not(feature = "legacy-qvm"))]
+    fn legacy(&mut self) -> Option<&mut dyn Any> {
+        None
     }
 }
 

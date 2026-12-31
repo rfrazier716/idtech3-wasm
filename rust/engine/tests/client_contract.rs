@@ -16,7 +16,7 @@ use contracts::{
 };
 use engine::Composition;
 use engine::client::services::{NoInput, NoServices, NoTransport};
-use engine::client::{ClientHost, ClientPhase, ConsoleOutcome, SnapshotRecord};
+use engine::client::{ClientHost, ClientPhase, ClientState, ConsoleOutcome, SnapshotRecord};
 
 /// Shell visits and session visits the probe has seen. The probe
 /// itself is rebuilt per host, so counts that must survive across
@@ -519,4 +519,19 @@ fn renderer_restart_keeps_the_one_instance_and_its_state() {
     assert_eq!(RESTART_BUILDS.load(Ordering::SeqCst), 1);
     assert_eq!(RESTART_NOTICES.load(Ordering::SeqCst), 2);
     host.shutdown().unwrap();
+}
+
+#[test]
+fn legacy_slot_is_some_only_with_legacy_qvm() {
+    // The contracts document `None` from hosts without legacy
+    // support; the typed host lends its state only when the
+    // `legacy-qvm` feature compiles the legacy set in.
+    let mut state = ClientState::new(
+        client::ClientCore::new(client::ClientSettings::default()),
+        Box::new(NoTransport),
+        Box::new(NoServices),
+        Box::new(NoInput),
+    );
+    let mut ctx = ClientCtx::new(&mut state);
+    assert_eq!(ctx.legacy().is_some(), cfg!(feature = "legacy-qvm"));
 }

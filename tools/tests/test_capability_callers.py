@@ -124,6 +124,41 @@ mod tests {
         self.assertEqual(code, 1, out)
         self.assertIn("Scene::clear", out)
 
+    def test_test_module_with_intervening_attribute_is_cut(self):
+        # cgame.rs shape: #[allow(...)] between #[cfg(test)] and mod.
+        self.write("rust/runtime/src/client_game/cgame.rs",
+                   CGAME.replace("d.ctx().scene().clear();", "") + """
+#[cfg(test)]
+#[allow(clippy::field_reassign_with_default)]
+mod tests {
+    fn t() { ctx.scene().clear(); }
+}
+""")
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("Scene::clear", out)
+
+    def test_cfg_all_test_module_is_cut(self):
+        self.write("rust/runtime/src/client_game/cgame.rs",
+                   CGAME.replace("d.ctx().scene().clear();", "") + """
+#[cfg(all(test, feature = "x"))]
+mod tests {
+    fn t() { ctx.scene().clear(); }
+}
+""")
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("Scene::clear", out)
+
+    def test_line_broken_local_receiver_counts(self):
+        # guestio.rs shape: `cvars\n    .read(`.
+        self.write("rust/runtime/src/client_game/cgame.rs",
+                   CGAME.replace("d.ctx().scene().clear();",
+                                 "let scene = d.ctx().scene();\n"
+                                 "    scene\n        .clear();"))
+        code, out = self.run_check()
+        self.assertEqual(code, 0, out)
+
     def test_calls_in_comments_do_not_count(self):
         self.write("rust/pushcube-server/src/lib.rs",
                    "// ctx.world().link(1);\n")
