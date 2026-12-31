@@ -131,3 +131,50 @@ jobs:
             dist/host.js
             dist/host_web.wasm
           if-no-files-found: error
+  deletability-game-tier-removed:
+    # Deletability leg (a), rust/README.md "Tiers": with every
+    # game-tier crate removed, core plus legacy build into the
+    # product, and QVM OpenArena passes the boot and start-match
+    # journeys on that shipped build. Its own job because the build
+    # under test is a different tree from the wasm job's once a game
+    # crate exists.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust (rust/rust-toolchain.toml)
+        working-directory: rust
+        run: rustup toolchain install
+      # The game tier has no crate yet, so removing it leaves the
+      # tree as it is. Removal of a real game crate is not written:
+      # the step fails rather than build a tree that still has one.
+      - name: Remove the game tier
+        run: |
+          python3 - <<'EOF'
+          import sys, tomllib
+          crates = tomllib.load(open("rust/guardrails.toml", "rb"))["crate"]
+          game = sorted(n for n, c in crates.items() if c.get("tier") == "game")
+          if game:
+              sys.exit("game-tier crates exist but leg (a) cannot remove "
+                       "them yet: " + ", ".join(game))
+          print("game tier is empty; nothing to remove")
+          EOF
+      - name: Build product (core plus legacy)
+        run: ./tools/build.sh
+      - name: Fetch OpenArena assets
+        run: ./tools/fetch-assets.sh
+      - name: Install the end-to-end runner
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -q playwright pillow
+          .venv/bin/pip install -q -e harness/e2e
+          .venv/bin/playwright install --with-deps firefox
+          sudo apt-get install -y -q xvfb libgl1-mesa-dri
+      - name: QVM OpenArena boot and start-match journeys (shipped build)
+        run: .venv/bin/idt3-e2e harness/e2e/games/openarena boot start-match
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: deletability-game-tier-removed-e2e
+          retention-days: 7
+          path: harness/out/e2e-framework/
+          if-no-files-found: ignore
