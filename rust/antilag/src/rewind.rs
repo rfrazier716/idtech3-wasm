@@ -37,9 +37,13 @@
 //! sample [`Cull`] rejects is skipped. A slot not skipped is touched:
 //! if this scope has not touched it, `present` saves its backup; if it
 //! is already at this target time, nothing more happens (idempotent);
-//! otherwise `apply` puts it there. Skipped slots are untouched by that
-//! request, so a slot an earlier request of the scope rewound stays
-//! where that request put it.
+//! otherwise `apply` puts it there. A slot named in `exclude` that an
+//! earlier request of the scope already rewound is put back at its
+//! present state through `apply`, so exclusion holds for the whole
+//! scope and a rewound target cannot be clipped through the shooter;
+//! it stays touched, so scope exit still restores it, and a later
+//! request may rewind it again. Other skipped slots are untouched by
+//! that request.
 //!
 //! Nesting: the query calls [`Rewound::rewind`] for further requests in
 //! the same scope: a second target time, extra candidates for a
@@ -169,6 +173,22 @@ impl<S: Interpolate + Bounded, C, P, A> Rewound<'_, S, C, P, A> {
     {
         for &slot in request.candidates.iter().chain(request.exclude.iter()) {
             self.table.check_slot(slot).map_err(RewindError::Table)?;
+        }
+        // Exclusion holds for the whole scope: a slot an earlier
+        // request rewound goes back to present now (through `apply`,
+        // which writes a whole state), rather than staying rewound
+        // where it could clip through the shooter.
+        for &slot in request.exclude {
+            if let Some(index) = self
+                .table
+                .saved
+                .iter()
+                .position(|saved| saved.slot == slot && saved.applied_ms.is_some())
+            {
+                let present = self.table.saved[index].present.clone();
+                (self.apply)(self.ctx, slot, &present).map_err(RewindError::Caller)?;
+                self.table.saved[index].applied_ms = None;
+            }
         }
         for &slot in request.candidates {
             if request.exclude.contains(&slot) {
@@ -578,6 +598,36 @@ mod tests {
         .unwrap();
         assert_eq!(ctx.present_calls, alloc::vec![0, 2]);
         assert_eq!(ctx.restore_calls, alloc::vec![0, 2]);
+    }
+
+    #[test]
+    fn later_exclude_restores_an_already_rewound_slot_to_present() {
+        // First request rewinds slot 1; a later request in the same
+        // scope excludes it, so it goes back to present immediately
+        // instead of staying rewound where it could clip through
+        // the shooter. It stays touched: scope exit restores it
+        // again, and present was still taken only once.
+        let (mut table, mut ctx) = setup(3);
+        run(&mut table, &mut ctx, &request(&[0, 1, 2]), |scope| {
+            assert_eq!(scope.ctx().ents, alloc::vec![25.0, 125.0, 225.0]);
+            scope.rewind(&RewindRequest {
+                target_time_ms: 50,
+                candidates: &[0, 1, 2],
+                exclude: &[1],
+                cull: Cull::None,
+            })?;
+            assert_eq!(scope.ctx().ents, alloc::vec![25.0, 1100.0, 225.0]);
+            assert_eq!(scope.rewound_to(1), None);
+            // A still later request may rewind it again.
+            scope.rewind(&request(&[1]))?;
+            assert_eq!(scope.ctx().ents[1], 125.0);
+            assert_eq!(scope.rewound_to(1), Some(50));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(ctx.ents, alloc::vec![1000.0, 1100.0, 1200.0]);
+        assert_eq!(ctx.present_calls, alloc::vec![0, 1, 2]);
+        assert_eq!(ctx.restore_calls, alloc::vec![0, 1, 2]);
     }
 
     #[test]

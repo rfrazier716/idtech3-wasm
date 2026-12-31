@@ -209,14 +209,17 @@ impl<S: Clone> HistoryTable<S> {
                 });
             }
         }
+        // Pop before pushing when full: pushing first would grow
+        // the ring past the capacity allocated in `new`, and the
+        // crate promises no allocation after construction.
+        while ring.len() >= history_len {
+            ring.pop_front();
+        }
         ring.push_back(Sample {
             time_ms,
             epoch,
             state,
         });
-        while ring.len() > history_len {
-            ring.pop_front();
-        }
         Ok(())
     }
 
@@ -391,6 +394,24 @@ mod tests {
         let sampled = t.sample_at(0, 0).unwrap().unwrap();
         assert_eq!(sampled.kind, SampleKind::ClampedOldest);
         assert_eq!(sampled.state, P(3.0));
+    }
+
+    #[test]
+    fn record_never_grows_ring_capacity() {
+        // The crate promises allocation only in `new`: overflowing
+        // a full ring must reuse its capacity, not reallocate.
+        let mut t = table(2, 3);
+        let capacities: alloc::vec::Vec<usize> =
+            t.rings.iter().map(|ring| ring.samples.capacity()).collect();
+        for slot in 0..2 {
+            for i in 0..10 {
+                t.record(slot, i * 50, 0, P(i as f32)).unwrap();
+            }
+        }
+        for (ring, capacity) in t.rings.iter().zip(capacities) {
+            assert_eq!(ring.samples.capacity(), capacity);
+            assert_eq!(ring.samples.len(), 3);
+        }
     }
 
     #[test]
