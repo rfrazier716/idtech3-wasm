@@ -22,15 +22,19 @@
 //! | [`sqrt`] | correctly rounded, bit-identical to IEEE `sqrtf` / wasm `f32.sqrt` | `±0` keep sign, `+inf` to `+inf`, negative, `-inf` and NaN to NaN, subnormals exact |
 //! | [`sin`], [`cos`], [`sin_cos`] | absolute error at most `2e-7` for `abs(x) <= 2^16`; deterministic but no bound promised beyond | `sin(±0) = ±0`, `cos(±0) = 1`, NaN and infinities to NaN |
 //! | [`exp2_nonpositive`] | relative error at most `2e-7` on `[-126, 0]`, exact at integers | `0` and positive to `1`, below `-126` (and `-inf`) to `+0`, never subnormal, NaN to NaN |
-//! | [`lerp`], [`lerp_vec3`] | the one expression `a + f * (b - a)`, not correctly rounded | exactly `a` at `frac == 0` when `b - a` is finite; `b` at `frac == 1` only to rounding |
+//! | [`lerp`], [`lerp_vec3`] | the one expression `a + f * (b - a)`, not correctly rounded | exactly `a` at `frac == 0` when `b - a` is finite, except an `a` of `-0.0` comes back `+0.0` when `b - a` is positive; `b` at `frac == 1` only to rounding |
 //! | [`add`], [`sub`], [`scale`], [`ma`], [`dot`], [`cross`], [`reject`] | single operations in the documented order | IEEE 754 propagation |
 //! | [`length`], [`normalize`] | through [`sqrt`] | zero vector normalizes to `([0.0; 3], 0.0)`; non-finite lanes propagate |
 //!
-//! NaN: a function that produces NaN from a non-NaN argument returns
-//! the canonical `f32::NAN`. A NaN that only propagates through
-//! arithmetic (a NaN component through [`dot`], say) is NaN, but its
-//! payload bits are not promised: wasm leaves NaN payloads
-//! nondeterministic. Compare NaN results with `is_nan`, never by bits.
+//! NaN: only the explicit early returns give the canonical `f32::NAN`:
+//! [`sqrt`] of a negative or NaN argument, [`sin_cos`] (and so [`sin`]
+//! and [`cos`]) of a non-finite argument, and [`exp2_nonpositive`] of
+//! NaN. Every other NaN is NaN with its bits not promised, whether it
+//! propagates from a NaN argument (a NaN lane through [`dot`]) or
+//! arithmetic produces it from non-NaN arguments ([`normalize`] of
+//! `[inf, 0, 0]` computes `inf * 0`; an overflowed [`lerp`] difference
+//! computes `0 * inf`): x86 and wasm give different payload and sign
+//! bits there. Compare NaN results with `is_nan`, never by bits.
 //!
 //! Not here, deliberately: fast or approximate inverse square roots.
 //! The engine keeps its legacy approximations (collision's
