@@ -96,3 +96,4 @@ bytes=$(wc -c < dist-host/host_web.wasm)
 echo "host_web.wasm: $bytes bytes (report-only)"
 
 IDT3_HOST_WASM="$PWD/dist-host/host_web.wasm" node --test web/host.test.mjs
+node --test web/jank.test.mjs web/capture.test.mjs

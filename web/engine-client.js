@@ -18,6 +18,7 @@
 // Nothing here is reachable by the engine except through
 // FrameInput events and HostRequests.
 import { attachBrowserHost } from "./host.js";
+import { attachEnterTrigger } from "./capture.js";
 
 /// Start the engine worker on `canvas`. Options:
 ///   workerUrl, wasmUrl   worker script and engine module
@@ -84,6 +85,50 @@ export function startEngine(canvas, options = {}) {
     worker.postMessage(buildInput(Math.floor(now)));
   }
 
+  // Rage-shake (#220): rings and bundle assembly live in the
+  // worker; this side owns the Enter trigger, the note prompt
+  // and the download, and caches the last bundle for automation.
+  let lastBundle = null;
+  let prompting = false;
+  function downloadBundle(filename, bytes) {
+    const url = URL.createObjectURL(
+      new Blob([bytes], { type: "application/zip" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+  const rageShake = {
+    async trigger(reason = "api", note) {
+      const reply = await call(
+        { type: "rageShake", action: "trigger", reason, note });
+      if (reply.error) throw new Error(reply.error);
+      lastBundle = reply.bundle ?? lastBundle;
+      return lastBundle;
+    },
+    setAutoJank: (config) =>
+      call({ type: "rageShake", action: "setAutoJank", config })
+        .then((reply) => reply.autoJank),
+    stats: () => call({ type: "rageShake", action: "stats" })
+      .then((reply) => reply.stats),
+    lastBundle: () => lastBundle,
+  };
+  if (options.rageShake !== false && globalThis.addEventListener) {
+    attachEnterTrigger(globalThis, () => {
+      // The note is asked on the page at trigger time; the
+      // rings freeze in the worker when the message lands, so
+      // the bundle includes the seconds spent typing it.
+      let note;
+      if (options.promptNote) {
+        prompting = true;
+        try { note = options.promptNote() ?? undefined; }
+        finally { prompting = false; }
+      }
+      rageShake.trigger("enter-x5", note);
+    }, { isPrompting: () => prompting });
+  }
+
   let sequence = 0;
   const waiting = new Map();
   /// Post a message and resolve with the worker's reply (the
@@ -103,6 +148,12 @@ export function startEngine(canvas, options = {}) {
   worker.onmessage = (event) => {
     const message = event.data;
     chain = chain.then(async () => {
+      if (message.type === "rageShakeBundle") {
+        lastBundle = { filename: message.filename,
+          bytes: message.bytes };
+        downloadBundle(message.filename, message.bytes);
+        return;
+      }
       if (message.requests?.length) {
         await browserHost.executeRequests(message.requests);
       }
@@ -141,6 +192,7 @@ export function startEngine(canvas, options = {}) {
   return {
     worker,
     browserHost,
+    rageShake,
     flush,
     buildInput,
     call,

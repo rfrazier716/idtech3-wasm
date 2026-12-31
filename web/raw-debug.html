@@ -169,6 +169,7 @@ window.__rawHost = { logs,
       Object.entries(fileBytes).map(([k, v]) => [k, bytesToB64(concatChunks(v))]));
   },
   frames: () => frames,
+  rageShake: engine.rageShake,
   exec: (line) => engine.post({ type: "exec", line }),
   probe: () => pageProbe(),
   manual,

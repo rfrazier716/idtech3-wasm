@@ -1046,7 +1046,8 @@ PAGE_HOOKS = (("URLSearchParams", "reads URL parameters"),
               ("harness", "names the harness"))
 
 
-PAGE_COMPANIONS = ("engine-worker.js", "engine-worker-core.js", "engine-client.js")
+PAGE_COMPANIONS = ("engine-worker.js", "engine-worker-core.js", "engine-client.js",
+                   "jank.js", "capture.js")
 
 
 def check_product_page(repo: Repo, page: Path):

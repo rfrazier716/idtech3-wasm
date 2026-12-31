@@ -259,7 +259,7 @@ def _build_serve_dir(dist: Path, full: bool, extra_files,
     """
     serve.mkdir(parents=True, exist_ok=True)
     (serve / "baseoa").mkdir(exist_ok=True)
-    for name in ("raw.html", "host.js", "host_web.wasm", "engine-client.js", "engine-worker-core.js", "engine-worker.js"):
+    for name in ("raw.html", "host.js", "host_web.wasm", "engine-client.js", "engine-worker-core.js", "engine-worker.js", "jank.js", "capture.js"):
         (serve / name).symlink_to((dist / name).resolve())
     occupied = {}
     if full:

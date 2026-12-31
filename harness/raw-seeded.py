@@ -60,7 +60,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     serve = OUT / "serve"
     (serve / "baseoa").mkdir(parents=True, exist_ok=True)
-    for name in ("raw.html", "host.js", "host_web.wasm", "engine-client.js", "engine-worker-core.js", "engine-worker.js"):
+    for name in ("raw.html", "host.js", "host_web.wasm", "engine-client.js", "engine-worker-core.js", "engine-worker.js", "jank.js", "capture.js"):
         link = serve / name
         link.unlink(missing_ok=True)
         link.symlink_to(ROOT / "dist-debug" / name)
