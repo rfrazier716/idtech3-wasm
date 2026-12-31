@@ -25,6 +25,6 @@
     "frames": 60
   },
   {
-    "check": "pointer_locked"
+    "check": "pointer_free"
   }
 ]

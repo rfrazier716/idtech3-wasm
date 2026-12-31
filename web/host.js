@@ -1956,8 +1956,8 @@ export function attachBrowserHost(canvas, options = {}) {
   // the physical code; Text carries the layout character.
   // Ctrl/Meta/Alt chords produce no layout text. Ctrl-letter
   // chords belong to the engine (binds and console editing,
-  // as SDL delivered them); Meta chords and F12 stay with
-  // the browser and devtools. Composition keydowns (isComposing, keyCode
+  // as SDL delivered them) while it holds the mouse; Meta
+  // chords and F12 always stay with the browser and devtools. Composition keydowns (isComposing, keyCode
   // 229) belong to the IME and queue nothing here.
   let composing = false;
   let pendingKeyText = null;
@@ -1987,10 +1987,14 @@ export function attachBrowserHost(canvas, options = {}) {
         });
         const ctrlLetter =
           event.ctrlKey && key >= 97 && key <= 122;
+        // Without the mouse the player is not playing, so
+        // reload, fullscreen and the other Ctrl chords work.
         const browserShortcut =
-          (event.ctrlKey && !ctrlLetter) ||
+          (event.ctrlKey && (!ctrlLetter || !pointerLockHeld)) ||
           event.metaKey ||
-          event.code === "F12";
+          event.code === "F12" ||
+          (!pointerLockHeld &&
+            (event.code === "F5" || event.code === "F11"));
         if (!browserShortcut) event.preventDefault?.();
       }
       if (down && key === 127) {
@@ -2036,6 +2040,9 @@ export function attachBrowserHost(canvas, options = {}) {
   // a release outside still lands.
   let lastClient = null;
   listen(win, "mousemove", (event) => {
+    // A free mouse in a match turns nothing: it would stop at
+    // the window's edge.
+    if (mouseFree()) return;
     const overCanvas = !event.target || event.target === canvas;
     if (!pointerLockHeld && !overCanvas && heldButtons.size === 0) {
       if (typeof event.clientX === "number") {
@@ -2191,6 +2198,16 @@ export function attachBrowserHost(canvas, options = {}) {
   let pointerLockWanted = false;
   let pointerLockExpectExit = false;
   let pointerLockRefusalQueued = false;
+  // The engine wants the lock (in a match, not a menu) and
+  // does not have it. The system cursor then shows, over the
+  // engine's SetCursor, so the player can see the mouse is free.
+  let engineCursor = null;
+  const mouseFree = () => pointerLockWanted && !pointerLockHeld &&
+    typeof canvas.requestPointerLock === "function";
+  function applyCursor() {
+    if (!canvas.style || engineCursor === null) return;
+    canvas.style.cursor = cursorCssFor(mouseFree() ? "Default" : engineCursor);
+  }
   listen(doc, "pointerlockchange", () => {
     const locked = doc.pointerLockElement === canvas;
     const outcome = locked
@@ -2200,7 +2217,17 @@ export function attachBrowserHost(canvas, options = {}) {
         : "RevokedByUser";
     pointerLockHeld = locked;
     pointerLockExpectExit = false;
+    applyCursor();
     enqueue({ type: "PointerLockChanged", locked, outcome });
+    // Lost in a match (the engine still wants it): the
+    // browser's Escape, which the page never sees, or a focus
+    // change. Send the Escape, so one press opens the menu.
+    if (outcome === "RevokedByUser" && pointerLockWanted) {
+      const timeMs = nowMs() >>> 0;
+      for (const down of [true, false]) {
+        enqueue({ type: "Key", key: 27, down, repeat: false, timeMs });
+      }
+    }
   });
   listen(doc, "pointerlockerror", () => {
     if (pointerLockRefusalQueued) return;
@@ -2584,7 +2611,8 @@ export function attachBrowserHost(canvas, options = {}) {
         return true;
       case "SetCursor":
         if (!canvas.style) return false;
-        canvas.style.cursor = cursorCssFor(request.cursor);
+        engineCursor = request.cursor;
+        applyCursor();
         return true;
       case "SetTextInput": {
         if (!textElement) return false;
@@ -2608,6 +2636,7 @@ export function attachBrowserHost(canvas, options = {}) {
       }
       case "SetPointerLock": {
         pointerLockWanted = request.locked;
+        applyCursor();
         if (!request.locked) {
           if (!pointerLockHeld) return true;
           pointerLockExpectExit = true;

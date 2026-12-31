@@ -72,7 +72,7 @@ class Ui:
             lambda: self.point(player, self.at("rest")))
 
     def boot(self, player, timeout_s: int = 180):
-        """To the main menu, mouse taken."""
+        """To the main menu, the canvas focused."""
         player.wait_log(self.data["boot_log"], timeout_s)
         player.wait(300)
         menu = player.screenshot("boot-menu")
