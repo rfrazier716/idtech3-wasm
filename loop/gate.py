@@ -30,7 +30,8 @@ from pathlib import Path
 
 from .gitutil import git
 
-ARTIFACTS = ("host_web.wasm", "host.js", "raw.html", "index.html")
+ARTIFACTS = ("host_web.wasm", "host.js", "raw.html", "index.html",
+             "engine-client.js", "engine-worker-core.js", "engine-worker.js")
 # The frozen all-C reference predates the raw entry flip; its dist
 # carries the Emscripten page. Only the corpus S1 bootstrap and the
 # reference compare boot it, until an operator corpus bump.

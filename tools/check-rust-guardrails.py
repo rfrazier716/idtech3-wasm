@@ -1046,13 +1046,25 @@ PAGE_HOOKS = (("URLSearchParams", "reads URL parameters"),
               ("harness", "names the harness"))
 
 
+PAGE_COMPANIONS = ("engine-worker.js", "engine-worker-core.js", "engine-client.js")
+
+
 def check_product_page(repo: Repo, page: Path):
     """The product page takes no URL parameters and exposes no test hooks."""
     if not page.is_file():
         return [f"{page} missing (build first)"], ""
-    text = page.read_text()
-    errors = [f"{page.name} {why} ({needle!r})"
-              for needle, why in PAGE_HOOKS if needle in text]
+    # The page, and the worker and client scripts beside it: the
+    # engine runs in the worker, so a hook there is a hook in the
+    # product. The debug build installs its own worker under the
+    # product worker's name and fails here the same way.
+    errors = []
+    for name in (page.name, *PAGE_COMPANIONS):
+        path = page.parent / name
+        if not path.is_file():
+            continue
+        text = path.read_text()
+        errors += [f"{name} {why} ({needle!r})"
+                   for needle, why in PAGE_HOOKS if needle in text]
     return errors, "no test hooks"
 
 

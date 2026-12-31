@@ -14,14 +14,17 @@
 <div id="status">loading raw host module</div>
 <script type="module">
 // Product entry: raw wasm32-unknown-unknown module plus the
-// hand-written shell in host.js. Input, GL context, audio
-// device, and OPFS storage settle through attachBrowserHost;
-// the composition requests the baseoa packs through storage
+// hand-written shell. The engine runs in a dedicated worker
+// (engine-worker.js) on this canvas's OffscreenCanvas, with the
+// pack archives at rest in OPFS; this page keeps input, pointer
+// lock, fullscreen, gamepads, IME, clipboard, resize and the
+// audio device, and posts them to the worker (engine-client.js).
+// The composition requests the baseoa packs through storage
 // fetch on its first step and loads the UI guest when they
 // land. This page takes no URL parameters and exposes no
 // globals: test hooks live only in the debug build page
 // (web/raw-debug.html, tools/build.sh --debug).
-import { loadHost, attachBrowserHost } from "./host.js";
+import { startEngine } from "./engine-client.js";
 
 const status = document.getElementById("status");
 const canvas = document.getElementById("game");
@@ -29,40 +32,38 @@ const canvas = document.getElementById("game");
 // not evicted under quota pressure; denial is a capability
 // fact the composition surfaces, not a boot failure.
 navigator.storage?.persist?.().catch(() => {});
-const browserHost = attachBrowserHost(canvas, {});
-const host = await loadHost("./host_web.wasm");
-host.setGlImports(browserHost.glImports(host.memory));
-canvas.focus();
-status.textContent = "raw host running, fetching packs";
-
-let frames = 0;
-let lastLog = "";
-
-async function frame(now) {
-  host.queueFrame(browserHost.drainFrame(Math.floor(now)));
-  frames++;
-  const requests = host.takeRequests();
-  for (const request of requests) {
-    if (request.type === "Log") {
-      // Kept for the status line; executeRequests prints it.
-      lastLog = request.text;
+let lastFrames = 0;
+try {
+  startEngine(canvas, {
+    onMessage(message) {
+      if (message.type === "ready") {
+        canvas.focus();
+        status.textContent = "raw host running, fetching packs";
+      }
+      if (message.type === "error") {
+        status.textContent = message.message;
+        status.hidden = false;
+      }
+      if (message.type !== "frame") return;
+      if (message.fatal) {
+        status.textContent = message.fatal.message;
+        status.hidden = false;
+      }
       // The status line is for loading; in the game it would
       // cover the HUD.
-      if (request.text.includes("main menu active")) status.hidden = true;
-    }
-    if (request.type === "Fatal") {
-      status.textContent = request.fault.message;
+      if (message.lastLog.includes("main menu active")) status.hidden = true;
+      if (message.frames % 30 === 0 && message.frames !== lastFrames) {
+        status.textContent =
+          `raw host frame ${message.frames} presents ${message.presents} ${message.lastLog}`;
+      }
+      lastFrames = message.frames;
+    },
+    onError(error) {
+      status.textContent = String(error?.message ?? error);
       status.hidden = false;
-    }
-  }
-  await browserHost.executeRequests(requests);
-  const audio = browserHost.audioOutput?.();
-  if (audio?.dmaPosition) host.noteDma(audio.dmaPosition(16384).dmaPos);
-  if (frames % 30 === 0) {
-    status.textContent =
-      `raw host frame ${frames} presents ${browserHost.presentCount()} ${lastLog}`;
-  }
-  requestAnimationFrame(frame);
+    },
+  });
+} catch (error) {
+  status.textContent = String(error?.message ?? error);
 }
-requestAnimationFrame(frame);
 </script>

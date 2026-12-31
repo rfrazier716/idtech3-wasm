@@ -246,7 +246,7 @@ def _build_serve_dir(dist: Path, full: bool, extra_files,
                      serve: Path) -> None:
     """Temp tree the raw page boots from.
 
-    raw.html/host.js/host_web.wasm symlink from dist. The
+    raw.html, host.js, the engine worker scripts and host_web.wasm symlink from dist. The
     harness pack serves as baseoa/pak0.pk3 unless full,
     when the dist pack set serves under its own names.
     Extra .pk3 files take free pak slots and loose extra
@@ -259,7 +259,7 @@ def _build_serve_dir(dist: Path, full: bool, extra_files,
     """
     serve.mkdir(parents=True, exist_ok=True)
     (serve / "baseoa").mkdir(exist_ok=True)
-    for name in ("raw.html", "host.js", "host_web.wasm"):
+    for name in ("raw.html", "host.js", "host_web.wasm", "engine-client.js", "engine-worker-core.js", "engine-worker.js"):
         (serve / name).symlink_to((dist / name).resolve())
     occupied = {}
     if full:
@@ -341,7 +341,8 @@ def _launch_browser(p, args):
                 "webgl.force-enabled": True,
                 "webgl.disabled": False,
                 "gfx.webrender.software": True,
-                "layers.acceleration.disabled": True})
+                "layers.acceleration.disabled": True,
+                "dom.quotaManager.temporaryStorage.fixedLimit": 4194304})
     return p.chromium.launch(
         executable_path=os.environ.get("CHROME_HEADLESS_SHELL"),
         args=["--use-gl=angle", "--use-angle=swiftshader",

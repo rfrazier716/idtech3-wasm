@@ -565,7 +565,9 @@ pub enum StorageKind {
     /// Close the runtime handle a [`StorageValue::Pack`] gave
     /// out, keeping the pack in storage: a later `Fetch` of the
     /// same checksum opens it again without a download.
-    /// `Delete` is the request that removes the file.
+    /// `Delete` is the request that removes the file. The pack
+    /// is named as the `Fetch` named it: `path` and
+    /// `expected_checksum` of the request that answered `Pack`.
     ReleasePack,
 }
 

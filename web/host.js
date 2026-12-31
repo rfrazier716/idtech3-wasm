@@ -8,8 +8,11 @@
 //   log:    write(ptr, len)        UTF-8 bytes in module memory
 //   clock:  now_ms() -> u32        monotonic milliseconds
 //   random: fill(ptr, len)         fill module memory with entropy
-// The E1 module imports nothing yet; defaults below are the
-// real browser behaviors later milestones will call, and an
+//   storage: read_range(handle, offset, dst_ptr, len) -> i32
+//            the one synchronous storage call: bytes of an
+//            open pack into module memory (see executor
+//            readRange below). The default knows no pack.
+// Defaults below are the real browser behaviors, and an
 // embedder overrides any group member by passing its own.
 //
 // Buffer ownership is explicit: alloc returns a pointer the
@@ -63,6 +66,11 @@ export async function loadHost(source, imports = {}) {
       fill(ptr, len) {
         crypto.getRandomValues(memoryBytes(ptr, len));
       },
+    },
+    storage: {
+      // No pack is open until an embedder serves handles
+      // (the engine worker does): -1, bad handle.
+      read_range() { return -1; },
     },
   };
 
@@ -591,8 +599,17 @@ export function createGlImportModule({ gl, getGl, memory } = {}) {
 //   { ok:false, error, ... } } with value one of
 // { type:"Bytes", bytes } { type:"Names", names }
 // { type:"Written", persisted } { type:"Quota", ... }
-// { type:"Done" } { type:"Pack", handle, sizeBytes, persisted }
-// (wire tag only until the engine worker serves it). Progress: { id, receivedBytes, totalBytes }.
+// { type:"Done" } { type:"Pack", handle, sizeBytes, persisted }.
+// Progress: { id, receivedBytes, totalBytes }.
+//
+// Packs rest whole in storage and are never returned as bytes:
+// Fetch of a PackCache file answers Pack, a handle the engine
+// reads by range through executor.readRange (the module's
+// storage.read_range import) until ReleasePack, which names
+// the pack as the Fetch did. A download streams chunk by chunk
+// into a temp file that is renamed over the target, so a pack
+// in storage is whole or absent. Only a worker can open the
+// OPFS sync access handles that make the reads synchronous.
 
 export function packCacheKey(name, checksum) {
   const base = String(name).split("/").pop();
@@ -632,6 +649,8 @@ function mapStorageException(err, neededBytes = 0) {
     });
   }
   if (err?.name === "AbortError") return storageError("Cancelled");
+  // A body that ended before content-length said it would.
+  if (err?.name === "IncompleteDownload") return storageError("Network");
   return storageError("Failed", { message: String(err?.message ?? err) });
 }
 
@@ -649,6 +668,63 @@ function createStorageExecutor(backend, options = {}) {
   // were made: the page starts them without waiting, and two
   // appends at once would overwrite each other.
   const tails = new Map();
+
+  // Open packs. A handle is a small number the engine passes to
+  // readRange; the key (packs/[checksum/]base) names the file
+  // so a repeat Fetch answers the same handle and ReleasePack
+  // finds it from the request alone.
+  // Bytes a pack download needs, by key, for quota refusals.
+  const packNeed = new Map();
+  const packsByHandle = new Map();
+  const handleByKey = new Map();
+  let nextPackHandle = 1;
+  function adoptPack(key, file) {
+    const known = handleByKey.get(key);
+    if (known !== undefined) {
+      file.close();
+      return known;
+    }
+    const handle = nextPackHandle++;
+    packsByHandle.set(handle, { key, file, size: file.size });
+    handleByKey.set(key, handle);
+    return handle;
+  }
+  function packValue(key, handle) {
+    return {
+      type: "Pack",
+      handle,
+      sizeBytes: packsByHandle.get(handle).size,
+      persisted: Boolean(backend.isPersistent?.()),
+    };
+  }
+
+  /// storage.read_range: fill `dst` (a view of module memory,
+  /// taken fresh for this call) from pack `handle` at `offset`.
+  /// Returns the bytes read, or -1 bad handle, -2 out of
+  /// range, -3 I/O. A range inside the pack is read whole.
+  function readRange(handle, offset, dst) {
+    const pack = packsByHandle.get(handle);
+    if (!pack) return -1;
+    const at = Number(offset);
+    if (!Number.isSafeInteger(at) || at < 0 || at > pack.size) return -2;
+    const want = Math.min(dst.length, pack.size - at);
+    if (want === 0) return 0;
+    try {
+      const view = want === dst.length ? dst : dst.subarray(0, want);
+      return pack.file.read(view, at);
+    } catch {
+      return -3;
+    }
+  }
+
+  function closeAll() {
+    for (const pack of packsByHandle.values()) {
+      try { pack.file.close(); } catch { /* already closed */ }
+    }
+    packsByHandle.clear();
+    handleByKey.clear();
+  }
+
   function execute(request, onProgress) {
     const key = `${request?.class}/${request?.path}`;
     const run = () => perform(request, onProgress);
@@ -659,6 +735,94 @@ function createStorageExecutor(backend, options = {}) {
     const forget = () => { if (tails.get(key) === result) tails.delete(key); };
     result.then(forget, forget);
     return result;
+  }
+
+  /// HTTP GET with progress. Settles { bytes } (whole body) or
+  /// { result } for a refusal. Whole bodies are for small
+  /// non-pack files; packs stream through fetchPack.
+  async function openResponse(request, controller) {
+    if (!fetchImpl) return { result: storageError("Unavailable") };
+    if (controller.signal.aborted) return { result: storageError("Cancelled") };
+    let response;
+    try {
+      response = await fetchImpl(resolveUrl(request), { signal: controller.signal });
+    } catch (err) {
+      if (err?.name === "AbortError") return { result: storageError("Cancelled") };
+      return { result: storageError("Network") };
+    }
+    if (!response.ok) {
+      return { result: storageError("HttpStatus", { status: response.status }) };
+    }
+    const totalHeader = response.headers?.get?.("content-length");
+    return { response, totalBytes: totalHeader ? Number(totalHeader) : null };
+  }
+
+  async function* bodyChunks(response) {
+    if (response.body?.getReader) {
+      const reader = response.body.getReader();
+      for (;;) {
+        const { done, value: chunk } = await reader.read();
+        if (done) return;
+        yield chunk;
+      }
+    } else {
+      yield new Uint8Array(await response.arrayBuffer());
+    }
+  }
+
+  async function download(request, controller, onProgress) {
+    const opened = await openResponse(request, controller);
+    if (opened.result) return opened;
+    const chunks = [];
+    let received = 0;
+    for await (const chunk of bodyChunks(opened.response)) {
+      chunks.push(chunk);
+      received += chunk.length;
+      onProgress?.({ id: request.id, receivedBytes: received, totalBytes: opened.totalBytes });
+    }
+    const bytes = new Uint8Array(received);
+    let at = 0;
+    for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.length; }
+    return { bytes };
+  }
+
+  /// Fetch of a pack: an open handle, the stored file, or a
+  /// download streamed into storage, answered as Pack. The
+  /// archive is never held here: one network chunk at a time
+  /// is the most that is in memory.
+  async function fetchPack(request, key, controller, onProgress) {
+    const known = handleByKey.get(key);
+    if (known !== undefined) {
+      const size = packsByHandle.get(known).size;
+      onProgress?.({ id: request.id, receivedBytes: size, totalBytes: size });
+      return packValue(key, known);
+    }
+    // A lock conflict or I/O error opening a stored pack
+    // throws: a miss would download over a file another tab
+    // holds. Only absence is a miss.
+    let file = await backend.openPack(key);
+    if (file) {
+      onProgress?.({ id: request.id, receivedBytes: file.size, totalBytes: file.size });
+      return packValue(key, adoptPack(key, file));
+    }
+    const opened = await openResponse(request, controller);
+    if (opened.result) return opened;
+    let received = 0;
+    packNeed.set(key, opened.totalBytes ?? 0);
+    const counted = (async function* () {
+      for await (const chunk of bodyChunks(opened.response)) {
+        received += chunk.length;
+        yield chunk;
+        onProgress?.({ id: request.id, receivedBytes: received, totalBytes: opened.totalBytes });
+      }
+      if (opened.totalBytes !== null && received !== opened.totalBytes) {
+        const err = new Error(`${key}: body ended at ${received} of ${opened.totalBytes} bytes`);
+        err.name = "IncompleteDownload";
+        throw err;
+      }
+    })();
+    file = await backend.installPack(key, counted, opened.totalBytes);
+    return packValue(key, adoptPack(key, file));
   }
 
   async function perform(request, onProgress) {
@@ -722,101 +886,62 @@ function createStorageExecutor(backend, options = {}) {
           break;
         }
         case "Fetch": {
-          let cached = null;
           if (request.class === "PackCache") {
-            // A cache read failure (quota, OPFS actor) is a
-            // miss, not a fetch failure.
-            try { cached = await backend.read(key); } catch { cached = null; }
-          }
-          if (cached) {
-            onProgress?.({ id: request.id, receivedBytes: cached.length, totalBytes: cached.length });
-            value = { type: "Bytes", bytes: cached };
+            value = await fetchPack(request, key, controller, onProgress);
+            if (value.result) return { id: request.id, result: value.result };
             break;
           }
-          if (!fetchImpl) {
-            return { id: request.id, result: storageError("Unavailable") };
-          }
-          if (controller.signal.aborted) {
-            return { id: request.id, result: storageError("Cancelled") };
-          }
-          let response;
-          try {
-            response = await fetchImpl(resolveUrl(request), {
-              signal: controller.signal,
-            });
-          } catch (err) {
-            if (err?.name === "AbortError") {
-              return { id: request.id, result: storageError("Cancelled") };
-            }
-            return { id: request.id, result: storageError("Network") };
-          }
-          if (!response.ok) {
-            return {
-              id: request.id,
-              result: storageError("HttpStatus", { status: response.status }),
-            };
-          }
-          const totalHeader = response.headers?.get?.("content-length");
-          const totalBytes = totalHeader ? Number(totalHeader) : null;
-          const chunks = [];
-          let received = 0;
-          if (response.body?.getReader) {
-            const reader = response.body.getReader();
-            for (;;) {
-              const { done, value: chunk } = await reader.read();
-              if (done) break;
-              chunks.push(chunk);
-              received += chunk.length;
-              onProgress?.({ id: request.id, receivedBytes: received, totalBytes });
-            }
-          } else {
-            const bytes = new Uint8Array(await response.arrayBuffer());
-            chunks.push(bytes);
-            received = bytes.length;
-            onProgress?.({ id: request.id, receivedBytes: received, totalBytes });
-          }
-          const bytes = new Uint8Array(received);
-          let at = 0;
-          for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.length; }
-          if (request.class === "PackCache") {
-            // Cache is eviction-acceptable (Ryan storage
-            // verdict): a quota refusal on the cache write
-            // must not fail the fetch itself. The bytes
-            // still settle; the next boot refetches.
-            try { await backend.writeAtomic(key, bytes); }
-            catch { /* cache write is best effort */ }
-          }
-          value = { type: "Bytes", bytes };
+          const fetched = await download(request, controller, onProgress);
+          if (fetched.result) return { id: request.id, result: fetched.result };
+          value = { type: "Bytes", bytes: fetched.bytes };
           break;
         }
-        case "ReleasePack":
-          // Slice 3 replaces this. A pack handle exists only
-          // once the engine worker owns OPFS sync access
-          // handles and Fetch answers `Pack`; until then
-          // Fetch still returns Bytes, no handle was ever
-          // given out, and there is nothing to release.
-          return {
-            id: request.id,
-            result: storageError("Failed", {
-              message: "ReleasePack: pack handles are not served yet (engine worker slice)",
-            }),
-          };
+        case "ReleasePack": {
+          const handle = request.class === "PackCache" ? handleByKey.get(key) : undefined;
+          if (handle === undefined) {
+            return {
+              id: request.id,
+              result: storageError("Failed", {
+                message: `ReleasePack: no open pack for ${key}`,
+              }),
+            };
+          }
+          packsByHandle.get(handle).file.close();
+          packsByHandle.delete(handle);
+          handleByKey.delete(key);
+          value = { type: "Done" };
+          break;
+        }
         default:
           return { id: request.id, result: storageError("Failed", { message: `unknown storage kind ${request.kind}` }) };
       }
       return { id: request.id, result: { ok: true, value } };
     } catch (err) {
-      return {
-        id: request.id,
-        result: mapStorageException(err, request.bytes?.length ?? 0),
-      };
+      const result = mapStorageException(err, request.bytes?.length ?? 0);
+      if (request.class === "PackCache" && request.kind === "Fetch") {
+        // A pack that cannot rest in storage is not served from
+        // memory: the failure is said here with its numbers, and
+        // the engine logs the same completion.
+        if (result.error === "QuotaExceeded") {
+          const quota = await backend.quota().catch(() => null);
+          result.neededBytes = packNeed.get(key) ?? 0;
+          result.availableBytes = quota?.quotaBytes == null
+            ? null
+            : Math.max(0, quota.quotaBytes - quota.usageBytes);
+        }
+        console.error(`pack ${key} cannot be stored: ${JSON.stringify(result)}`);
+      }
+      return { id: request.id, result };
     } finally {
+      packNeed.delete(key);
       inFlight.delete(request.id);
     }
   }
 
   return {
     execute,
+    readRange,
+    closeAll,
     cancel(id) {
       const controller = inFlight.get(id);
       if (!controller) return false;
@@ -859,6 +984,38 @@ export function createMemoryStorageHost(options = {}) {
       return options.persisted ?? false;
     },
     async flush() { return options.persisted ?? false; },
+    isPersistent() { return options.persisted ?? false; },
+    // Packs in the fake: same open/install contract as OPFS,
+    // over the blob map, so seeding and tests go through the
+    // requests the product host executes.
+    async openPack(key) {
+      const bytes = blobs.get(key);
+      if (!bytes) return null;
+      return {
+        size: bytes.length,
+        read(dst, at) {
+          const n = Math.min(dst.length, bytes.length - at);
+          dst.set(bytes.subarray(at, at + n));
+          return n;
+        },
+        close() {},
+      };
+    },
+    async installPack(key, chunks, totalBytes) {
+      if (totalBytes) checkQuota(key, totalBytes);
+      const parts = [];
+      let length = 0;
+      for await (const chunk of chunks) {
+        parts.push(chunk);
+        length += chunk.length;
+      }
+      checkQuota(key, length);
+      const bytes = new Uint8Array(length);
+      let at = 0;
+      for (const part of parts) { bytes.set(part, at); at += part.length; }
+      blobs.set(key, bytes);
+      return backend.openPack(key);
+    },
     async remove(key) { blobs.delete(key); },
     async list(prefix) {
       return [...blobs.keys()].filter((key) => key.startsWith(prefix));
@@ -888,6 +1045,15 @@ export function createMemoryStorageHost(options = {}) {
 /// mid-write leaves old bytes or new bytes. Append opens the
 /// existing file and seeks to its end. Flush closes the
 /// writable, which is the OPFS commit point.
+///
+/// Packs are different: they stream into a temp file through a
+/// sync access handle, are renamed over the target, and are
+/// then opened for synchronous range reads. Sync access
+/// handles exist only in dedicated workers, so openPack and
+/// installPack refuse anywhere else. Opening is read-only
+/// where the browser has modes, so several tabs can play from
+/// one cache; elsewhere the handle is exclusive and a second
+/// tab retries a bounded time, then fails with a named cause.
 export function createOpfsStorageHost(options = {}) {
   const nav = options.navigator ?? globalThis.navigator;
   let rootPromise = null;
@@ -923,6 +1089,72 @@ export function createOpfsStorageHost(options = {}) {
     } catch (err) {
       await writable.abort?.().catch(() => {});
       throw err;
+    }
+  }
+  // createSyncAccessHandle in a worker. `mode` undefined is
+  // the browser default (exclusive read-write).
+  async function createSync(handle, mode) {
+    if (typeof handle.createSyncAccessHandle !== "function") {
+      const err = new Error("sync access handles exist only in a dedicated worker");
+      err.name = "NotSupportedError";
+      throw err;
+    }
+    return mode ? handle.createSyncAccessHandle({ mode }) : handle.createSyncAccessHandle();
+  }
+  // Read-only first (many tabs, one cache); a lock held by
+  // another tab is retried a bounded time because it is often
+  // that tab's own handle closing, then reported with the file.
+  const LOCK_RETRIES = options.lockRetries ?? 6;
+  const LOCK_RETRY_MS = options.lockRetryMs ?? 250;
+  async function openSyncPack(handle, key) {
+    let access = null;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        access = await createSync(handle, "read-only");
+        break;
+      } catch (err) {
+        if (err?.name === "NoModificationAllowedError" && attempt < LOCK_RETRIES) {
+          await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
+          continue;
+        }
+        if (err?.name === "NoModificationAllowedError") {
+          const failure = new Error(
+            `${key} is locked by another tab and this browser cannot open it read-only; ` +
+            `waited ${LOCK_RETRIES * LOCK_RETRY_MS} ms. Close the other tab and reload.`,
+          );
+          failure.name = "NoModificationAllowedError";
+          throw failure;
+        }
+        throw err;
+      }
+    }
+    return {
+      size: access.getSize(),
+      read: (dst, at) => access.read(dst, { at }),
+      close: () => access.close(),
+    };
+  }
+  // The rename fallback: copy temp over target in 1 MiB steps.
+  async function copyOver(dir, temp, name) {
+    const target = await dir.getFileHandle(name, { create: true });
+    const from = await createSync(temp, undefined);
+    try {
+      const to = await createSync(target, undefined);
+      try {
+        const buffer = new Uint8Array(1 << 20);
+        to.truncate(0);
+        for (let at = 0; ; ) {
+          const n = from.read(buffer, { at });
+          if (n === 0) break;
+          to.write(n === buffer.length ? buffer : buffer.subarray(0, n), { at });
+          at += n;
+        }
+        to.flush();
+      } finally {
+        to.close();
+      }
+    } finally {
+      from.close();
     }
   }
   const backend = {
@@ -964,6 +1196,70 @@ export function createOpfsStorageHost(options = {}) {
       return persistent;
     },
     async flush() { return persistent; },
+    isPersistent() { return persistent; },
+    async openPack(key) {
+      let handle;
+      try {
+        handle = await fileHandle(key);
+      } catch (err) {
+        if (err?.name === "NotFoundError" || err?.name === "TypeMismatchError") return null;
+        throw err;
+      }
+      return openSyncPack(handle, key);
+    },
+    async installPack(key, chunks, totalBytes) {
+      const segments = key.split("/");
+      const dir = await directory(segments.slice(0, -1), true);
+      const name = segments.at(-1);
+      const tempName = `.${name}.tmp-${Math.random().toString(36).slice(2)}`;
+      const temp = await dir.getFileHandle(tempName, { create: true });
+      try {
+        const sync = await createSync(temp, undefined);
+        try {
+          let at = 0;
+          for await (const chunk of chunks) {
+            const wrote = sync.write(chunk, { at });
+            if (wrote !== chunk.length) {
+              const err = new Error(`${key}: short write ${wrote} of ${chunk.length} bytes at ${at}`);
+              err.name = "QuotaExceededError";
+              throw err;
+            }
+            at += wrote;
+          }
+          sync.flush();
+        } finally {
+          sync.close();
+        }
+        if (typeof temp.move === "function") {
+          try {
+            await temp.move(dir, name);
+          } catch (err) {
+            // Another tab installed the same pack and holds
+            // it open: its file is the one to use.
+            if (err?.name !== "NoModificationAllowedError") throw err;
+            await dir.removeEntry(tempName).catch(() => {});
+          }
+        } else {
+          // No rename in this browser: copy the temp over the
+          // target, then remove it. Atomicity degrades to the
+          // copy; named, not hidden.
+          await copyOver(dir, temp, name);
+          await dir.removeEntry(tempName);
+        }
+      } catch (err) {
+        await dir.removeEntry(tempName).catch(() => {});
+        throw err;
+      }
+      const file = await backend.openPack(key);
+      if (!file) throw new Error(`${key}: missing after install`);
+      if (totalBytes && file.size !== totalBytes) {
+        file.close();
+        const err = new Error(`${key}: stored ${file.size} of ${totalBytes} bytes`);
+        err.name = "IncompleteDownload";
+        throw err;
+      }
+      return file;
+    },
     async remove(key) {
       const segments = key.split("/");
       try {
@@ -1384,6 +1680,16 @@ export function glCapabilitiesFromContext(gl) {
   };
 }
 
+/// The requests only the page can run: they touch the document,
+/// the window, the gamepads, the clipboard, or an AudioContext,
+/// none of which a worker has. The worker's host forwards these
+/// to the page's host and runs every other request itself.
+export const DOM_REQUEST_TYPES = new Set([
+  "SetWindowTitle", "SetCursor", "SetTextInput", "SetPointerLock",
+  "SetFullscreen", "Rumble", "WriteClipboard", "ReadClipboard",
+  "OpenAudioOutput", "SubmitAudio", "CloseAudioOutput", "SetAudioCapture",
+]);
+
 /// Attach the browser host legs to a canvas. Options inject
 /// the platform for tests and embedders: window, document,
 /// navigator, now (monotonic ms), capacity (event queue
@@ -1399,6 +1705,18 @@ export function glCapabilitiesFromContext(gl) {
 /// detach removes every listener, the IME element, and any
 /// pointer lock or fullscreen this host holds; it is
 /// idempotent, and arrivals after detach are ignored.
+///
+/// The engine runs in a worker, so two hosts attach, one on each
+/// side of the thread boundary, and these options say which
+/// legs each owns:
+///   main thread (the DOM side): storage: null (no storage
+///   leg), applySize(size) (the canvas was transferred, its
+///   backing store belongs to the worker), onQueued() (an
+///   event arrived, so the page can post it at once).
+///   worker (the device side): sizeSource() (the size the main
+///   thread measured; this host never queues Resize itself),
+///   forward { types, send } (requests the DOM owns are sent
+///   to the main thread instead of run here).
 export function attachBrowserHost(canvas, options = {}) {
   const win = options.window ?? globalThis.window ?? globalThis;
   const doc = options.document ?? win.document ?? globalThis.document;
@@ -1430,7 +1748,9 @@ export function attachBrowserHost(canvas, options = {}) {
   // drained as FrameInput legs. The storage host is the
   // OPFS executor unless the embedder injects one (harness
   // seeding uses the memory host through the same requests).
-  const storageHost = options.storage ?? createOpfsStorageHost({ navigator: nav });
+  const storageHost = options.storage === null
+    ? null
+    : options.storage ?? createOpfsStorageHost({ navigator: nav });
   const mumbleOffer = options.mumble ?? createMumbleOffer();
   let presentCount = 0;
   let gammaValues = null;
@@ -1440,7 +1760,7 @@ export function attachBrowserHost(canvas, options = {}) {
   let audioOut = null;
   let audioCapture = null;
   let lastUnderruns = 0;
-  if (options.storage || typeof nav?.storage?.getDirectory === "function") {
+  if (storageHost && (options.storage || typeof nav?.storage?.getDirectory === "function")) {
     storageHost.persistence?.()
       .then((fact) => enqueue(fact))
       .catch(() => {});
@@ -1449,6 +1769,7 @@ export function attachBrowserHost(canvas, options = {}) {
   function enqueue(event) {
     if (detached) return false;
     queue.push(event);
+    options.onQueued?.();
     while (queue.length > capacity) {
       const evicted = queue.shift();
       droppedCount++;
@@ -1484,14 +1805,23 @@ export function attachBrowserHost(canvas, options = {}) {
     const cssHeight = canvas.clientHeight || canvas.height || 0;
     return canvasSizeFor(cssWidth, cssHeight, win.devicePixelRatio);
   }
+  // The size comes from the page's measure, or from the main
+  // thread when this host runs in the worker (sizeSource); the
+  // backing store is set here, or by the page's applySize when
+  // the canvas belongs to the worker. Only the measuring host
+  // queues Resize.
   function checkSize(force = false) {
     if (detached) return lastSize;
-    const size = currentSize();
-    if (size.width > 0 && canvas.width !== size.width) {
-      canvas.width = size.width;
-    }
-    if (size.height > 0 && canvas.height !== size.height) {
-      canvas.height = size.height;
+    const size = options.sizeSource ? options.sizeSource() : currentSize();
+    if (options.applySize) {
+      options.applySize(size);
+    } else {
+      if (size.width > 0 && canvas.width !== size.width) {
+        canvas.width = size.width;
+      }
+      if (size.height > 0 && canvas.height !== size.height) {
+        canvas.height = size.height;
+      }
     }
     const changed =
       !lastSize ||
@@ -1499,7 +1829,7 @@ export function attachBrowserHost(canvas, options = {}) {
       size.height !== lastSize.height ||
       size.scaleMilli !== lastSize.scaleMilli;
     lastSize = size;
-    if (changed || force) enqueue({ type: "Resize", size });
+    if ((changed || force) && !options.sizeSource) enqueue({ type: "Resize", size });
     return size;
   }
   checkSize(true);
@@ -1679,8 +2009,8 @@ export function attachBrowserHost(canvas, options = {}) {
     ) {
       enqueue({
         type: "PointerAt",
-        x: Math.round((event.clientX - rect.left) * canvas.width / rect.width),
-        y: Math.round((event.clientY - rect.top) * canvas.height / rect.height),
+        x: Math.round((event.clientX - rect.left) * (lastSize?.width ?? canvas.width) / rect.width),
+        y: Math.round((event.clientY - rect.top) * (lastSize?.height ?? canvas.height) / rect.height),
         timeMs: eventTime(event),
       });
     }
@@ -2131,6 +2461,10 @@ export function attachBrowserHost(canvas, options = {}) {
   // Fatal is { type: "Fatal", fault: { code, message } }.
   async function execute(request) {
     if (detached) return false;
+    if (options.forward?.types.has(request?.type)) {
+      options.forward.send(request);
+      return true;
+    }
     switch (request?.type) {
       case "Log":
         (options.onLog ?? ((text) => console.log(text)))(request.text);
@@ -2365,6 +2699,7 @@ export function attachBrowserHost(canvas, options = {}) {
         return true;
       }
       case "Storage": {
+        if (!storageHost) return false;
         // Accepted up front; the completion queues for the
         // next drain, progress keeps latest per id.
         void storageHost
@@ -2375,7 +2710,7 @@ export function attachBrowserHost(canvas, options = {}) {
         return true;
       }
       case "CancelStorage":
-        return storageHost.cancel(request.id);
+        return storageHost?.cancel(request.id) ?? false;
       case "Random": {
         const bytes = new Uint8Array(request.len ?? 0);
         if (options.randomFill) options.randomFill(bytes);
@@ -2550,6 +2885,7 @@ export function attachBrowserHost(canvas, options = {}) {
     pending: () => queue.length,
     size: () => lastSize,
     gl: () => gl,
+    storage: storageHost,
     glImports: (memory) => createGlImportModule({ getGl: () => gl, memory }),
     presentCount: () => presentCount,
     gammaValues: () => gammaValues,

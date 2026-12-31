@@ -142,12 +142,39 @@ mod import {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-pub use import::HostRead;
+/// The host's end of the import, boxed so a native test can put a
+/// fake behind the same store the product reaches through the
+/// shell.
+impl ReadRange for alloc::boxed::Box<dyn ReadRange> {
+    fn read_range(&self, handle: u32, offset: u64, dst: &mut [u8]) -> i32 {
+        (**self).read_range(handle, offset, dst)
+    }
+}
 
-/// The pack store the product uses: the shell's import.
-#[cfg(target_arch = "wasm32")]
-pub type HostPackStore = RangeStore<HostRead>;
+/// The pack store the composition reads through: every pack the
+/// host opened, by handle.
+pub type HostPackStore = RangeStore<alloc::boxed::Box<dyn ReadRange>>;
+
+/// The product store: reads go to the shell's import. Natively
+/// there is no shell, so every handle is unknown until a test
+/// puts a fake behind [`RangeStore::new`].
+pub fn host_pack_store() -> HostPackStore {
+    #[cfg(target_arch = "wasm32")]
+    let read: alloc::boxed::Box<dyn ReadRange> = alloc::boxed::Box::new(import::HostRead);
+    #[cfg(not(target_arch = "wasm32"))]
+    let read: alloc::boxed::Box<dyn ReadRange> = alloc::boxed::Box::new(NoShell);
+    RangeStore::new(read)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct NoShell;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ReadRange for NoShell {
+    fn read_range(&self, _handle: u32, _offset: u64, _dst: &mut [u8]) -> i32 {
+        READ_BAD_HANDLE
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -35,7 +35,7 @@ def main():
     if harness_pack.exists():
         serve = OUT / "raw-serve"
         (serve / "baseoa").mkdir(parents=True, exist_ok=True)
-        for name in ("raw.html", "host.js", "host_web.wasm"):
+        for name in ("raw.html", "host.js", "host_web.wasm", "engine-client.js", "engine-worker-core.js", "engine-worker.js"):
             link = serve / name
             link.unlink(missing_ok=True)
             link.symlink_to(ROOT / "dist-debug" / name)
