@@ -20,7 +20,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 SHELL = ("raw.html", "host.js", "host_web.wasm", "engine-client.js",
-         "engine-worker-core.js", "engine-worker.js")
+         "engine-worker-core.js", "engine-worker.js", "jank.js", "capture.js")
 FINAL_JS = """() => ({logs: window.__rawHost?.logs ?? [],
                       shots: window.__rawHost?.shots ?? {}})"""
 
