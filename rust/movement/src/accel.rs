@@ -52,8 +52,34 @@ pub fn apply_friction(
     friction: &Friction,
     ignore_axis: Option<Vec3>,
 ) -> Vec3 {
-    let _ = (velocity, dt, friction, ignore_axis);
-    todo!("fill: measured speed, summed drop, scale, sub-1 snap")
+    let measured = match ignore_axis {
+        Some(axis) => crate::math::reject(velocity, axis),
+        None => velocity,
+    };
+    let speed = crate::math::length(measured);
+    if speed < 1.0 {
+        return match ignore_axis {
+            Some(axis) => crate::math::scale(axis, crate::math::dot(velocity, axis)),
+            None => [0.0; 3],
+        };
+    }
+    let mut drop = 0.0;
+    if let Some(ground) = friction.ground {
+        let control = if speed < ground.stop_speed {
+            ground.stop_speed
+        } else {
+            speed
+        };
+        drop += control * ground.friction * dt;
+    }
+    drop += speed * friction.water * dt;
+    drop += speed * friction.flight * dt;
+    let new_speed = if speed - drop > 0.0 {
+        speed - drop
+    } else {
+        0.0
+    };
+    crate::math::scale(velocity, new_speed / speed)
 }
 
 /// `velocity` after accelerating toward unit `wish_dir` at up to
@@ -68,68 +94,180 @@ pub fn accelerate(
     dt: f32,
     mode: AccelMode,
 ) -> Vec3 {
-    let _ = (velocity, wish_dir, wish_speed, accel, dt, mode);
-    todo!("fill: StrafeJump projection, VectorClamped push")
+    if wish_speed == 0.0 || crate::math::dot(wish_dir, wish_dir) == 0.0 {
+        return velocity;
+    }
+    match mode {
+        AccelMode::StrafeJump => {
+            let current = crate::math::dot(velocity, wish_dir);
+            let add = wish_speed - current;
+            if add <= 0.0 {
+                return velocity;
+            }
+            let accel_speed = accel * dt * wish_speed;
+            let accel_speed = if accel_speed < add { accel_speed } else { add };
+            crate::math::ma(velocity, accel_speed, wish_dir)
+        }
+        AccelMode::VectorClamped => {
+            let target = crate::math::scale(wish_dir, wish_speed);
+            let delta = crate::math::sub(target, velocity);
+            let dist = crate::math::length(delta);
+            let max_delta = accel * dt * wish_speed;
+            if dist <= max_delta {
+                target
+            } else if dist == 0.0 {
+                velocity
+            } else {
+                crate::math::ma(velocity, max_delta / dist, delta)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::math::length;
+
+    fn ground_friction() -> Friction {
+        Friction {
+            ground: Some(GroundFriction {
+                friction: 6.0,
+                stop_speed: 100.0,
+            }),
+            ..Friction::default()
+        }
+    }
+
     #[test]
-    #[ignore = "fill: apply_friction"]
     fn friction_stops_without_reversing() {
-        // velocity [50, 0, 0], ground friction 6, stop_speed 100, dt
-        // 0.1: drop is 100 * 6 * 0.1 = 60 > 50, so the result is [0, 0, 0]
-        // exactly, never [-10, 0, 0]. Repeating steps from [320, 0, 0]
-        // decreases speed monotonically to zero and x never goes negative.
-        todo!()
+        let v = apply_friction([50.0, 0.0, 0.0], 0.1, &ground_friction(), None);
+        assert_eq!(v, [0.0; 3]);
+        let mut v = [320.0, 0.0, 0.0];
+        let mut prev = 320.0;
+        for _ in 0..200 {
+            v = apply_friction(v, 0.008, &ground_friction(), None);
+            assert!(v[0] >= 0.0, "never reverses: {v:?}");
+            assert!(v[0] <= prev, "monotone: {v:?} after {prev}");
+            prev = v[0];
+        }
+        assert_eq!(v, [0.0; 3]);
     }
 
     #[test]
-    #[ignore = "fill: apply_friction"]
     fn friction_ignores_axis_when_measuring() {
-        // velocity [0.5, 0, -300] with ignore_axis up: measured speed is
-        // 0.5 < 1, so x and y become 0 and z stays -300. velocity
-        // [100, 0, -300] with ignore up, ground friction 6, stop 100,
-        // dt 0.05: scale (100 - 30) / 100 applies to all three
-        // components (stock quirk), giving [70, 0, -210].
-        todo!()
+        let up = Some([0.0, 0.0, 1.0]);
+        let v = apply_friction([0.5, 0.0, -300.0], 0.05, &ground_friction(), up);
+        assert_eq!(v, [0.0, 0.0, -300.0]);
+        // Stock quirk: the scale applies to the ignored axis too.
+        let v = apply_friction([100.0, 0.0, -300.0], 0.05, &ground_friction(), up);
+        assert!((v[0] - 70.0).abs() < 1e-4, "{v:?}");
+        assert!((v[2] - -210.0).abs() < 1e-3, "{v:?}");
     }
 
     #[test]
-    #[ignore = "fill: apply_friction"]
     fn friction_terms_sum() {
-        // Ground, water and flight terms together drop the sum of each
-        // term's drop; Friction::default() leaves velocity unchanged.
-        todo!()
+        let all = Friction {
+            ground: Some(GroundFriction {
+                friction: 6.0,
+                stop_speed: 100.0,
+            }),
+            water: 1.0,
+            flight: 2.0,
+        };
+        // speed 200, dt 0.1: ground drop 200*6*0.1=120, water 20,
+        // flight 40; total 180, leaving 20.
+        let v = apply_friction([200.0, 0.0, 0.0], 0.1, &all, None);
+        assert!((v[0] - 20.0).abs() < 1e-4, "{v:?}");
+        assert_eq!(
+            apply_friction([200.0, 0.0, 0.0], 0.1, &Friction::default(), None),
+            [200.0, 0.0, 0.0]
+        );
+    }
+
+    fn wish_at_degrees(deg: f32) -> Vec3 {
+        // Test-only trig through std; the crate itself needs none.
+        let rad = deg * core::f32::consts::PI / 180.0;
+        [rad.cos(), rad.sin(), 0.0]
     }
 
     #[test]
-    #[ignore = "fill: accelerate"]
     fn strafe_jump_projection_adds_speed_past_wish_speed() {
-        // velocity [320, 0, 0], wish_dir at 80 degrees off it, wish_speed
-        // 320, accel 1, dt 0.05: the component along wish_dir is
-        // 320 * cos 80 = 55.6 < 320, so speed is added and the result's
-        // length exceeds 320. Repeating with wish_dir kept near 90
-        // degrees off velocity grows speed every step (the strafe-jump
-        // property).
-        todo!()
+        let wish = wish_at_degrees(80.0);
+        let v = accelerate(
+            [320.0, 0.0, 0.0],
+            wish,
+            320.0,
+            1.0,
+            0.05,
+            AccelMode::StrafeJump,
+        );
+        assert!(length(v) > 320.0, "speed {} past wish speed", length(v));
+        // Keeping the wish direction near 90 degrees off the velocity
+        // grows speed every step: the strafe-jump property.
+        let mut v = [320.0, 0.0, 0.0];
+        let mut prev = length(v);
+        for _ in 0..50 {
+            let (dir, _) = crate::math::normalize(v);
+            // Wish 80 degrees to the left of the current direction.
+            let wish = wish_at_degrees(80.0);
+            let wish = [
+                dir[0] * wish[0] - dir[1] * wish[1],
+                dir[0] * wish[1] + dir[1] * wish[0],
+                0.0,
+            ];
+            v = accelerate(v, wish, 320.0, 1.0, 0.05, AccelMode::StrafeJump);
+            assert!(length(v) > prev, "{} after {prev}", length(v));
+            prev = length(v);
+        }
     }
 
     #[test]
-    #[ignore = "fill: accelerate"]
     fn vector_clamped_never_exceeds_wish_speed() {
-        // Same inputs in VectorClamped: the result's length is at most
-        // 320 on every step, and from rest it converges to
-        // wish_dir * 320.
-        todo!()
+        let wish = wish_at_degrees(80.0);
+        let v = accelerate(
+            [320.0, 0.0, 0.0],
+            wish,
+            320.0,
+            1.0,
+            0.05,
+            AccelMode::VectorClamped,
+        );
+        assert!(length(v) <= 320.0 + 1e-3, "{}", length(v));
+        let mut v = [0.0; 3];
+        for _ in 0..200 {
+            v = accelerate(v, wish, 320.0, 10.0, 0.05, AccelMode::VectorClamped);
+            assert!(length(v) <= 320.0 + 1e-3);
+        }
+        let target = crate::math::scale(wish, 320.0);
+        assert!(length(crate::math::sub(v, target)) < 1e-3, "{v:?}");
     }
 
     #[test]
-    #[ignore = "fill: accelerate"]
     fn accelerate_caps_add_speed() {
-        // From rest, wish [1, 0, 0] at 320, accel 10, dt 0.05, both
-        // modes: velocity becomes [160, 0, 0] (accel * dt * wish_speed);
-        // at [300, 0, 0] StrafeJump adds only the 20 still missing.
-        todo!()
+        for mode in [AccelMode::StrafeJump, AccelMode::VectorClamped] {
+            let v = accelerate([0.0; 3], [1.0, 0.0, 0.0], 320.0, 10.0, 0.05, mode);
+            assert!((v[0] - 160.0).abs() < 1e-4, "{mode:?} {v:?}");
+        }
+        let v = accelerate(
+            [300.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            320.0,
+            10.0,
+            0.05,
+            AccelMode::StrafeJump,
+        );
+        assert!((v[0] - 320.0).abs() < 1e-4, "{v:?}");
+        // Zero wish leaves velocity unchanged in both modes.
+        for mode in [AccelMode::StrafeJump, AccelMode::VectorClamped] {
+            assert_eq!(
+                accelerate([10.0, 0.0, 0.0], [0.0; 3], 320.0, 10.0, 0.05, mode),
+                [10.0, 0.0, 0.0]
+            );
+            assert_eq!(
+                accelerate([10.0, 0.0, 0.0], [1.0, 0.0, 0.0], 0.0, 10.0, 0.05, mode),
+                [10.0, 0.0, 0.0]
+            );
+        }
     }
 }

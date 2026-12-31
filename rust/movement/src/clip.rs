@@ -11,28 +11,40 @@ use crate::Vec3;
 /// and subtracted along `normal`. `overclip` is the caller's tuning; a
 /// value of exactly 1 makes the result tangent to the plane.
 pub fn clip_velocity(velocity: Vec3, normal: Vec3, overclip: f32) -> Vec3 {
-    let _ = (velocity, normal, overclip);
-    todo!("fill: backoff along normal, overclip into the plane")
+    let mut backoff = crate::math::dot(velocity, normal);
+    if backoff < 0.0 {
+        backoff *= overclip;
+    } else {
+        backoff /= overclip;
+    }
+    crate::math::ma(velocity, -backoff, normal)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    #[ignore = "fill: clip_velocity"]
     fn clip_into_wall_keeps_tangential_and_pushes_out() {
-        // velocity [100, 50, 0] against normal [-1, 0, 0], overclip
-        // 1.001: y stays 50, x becomes -0.1 (100 - 100 * 1.001), so the
-        // result moves away from the wall by the overclip margin.
-        todo!()
+        let v = clip_velocity([100.0, 50.0, 0.0], [-1.0, 0.0, 0.0], 1.001);
+        assert_eq!(v[1], 50.0);
+        assert_eq!(v[2], 0.0);
+        assert!((v[0] - -0.1).abs() < 1e-4, "vx {}", v[0]);
+        assert!(v[0] < 0.0, "result moves away from the wall");
     }
 
     #[test]
-    #[ignore = "fill: clip_velocity"]
     fn clip_moving_away_divides_by_overclip() {
-        // velocity [-100, 0, 0] against normal [-1, 0, 0] (moving away):
-        // backoff 100 / 1.001 is subtracted, leaving a small residual
-        // away from the plane; overclip 1.0 leaves exactly [0, 0, 0] for a
-        // head-on hit and exact tangency for an oblique one.
-        todo!()
+        // Moving away from the plane: backoff 100 / 1.001 is subtracted
+        // along the normal, leaving a small residual away from it.
+        let v = clip_velocity([-100.0, 0.0, 0.0], [-1.0, 0.0, 0.0], 1.001);
+        assert!((v[0] - -0.0999).abs() < 1e-3, "vx {}", v[0]);
+        // Overclip 1.0: head-on stops exactly, oblique is exact tangent.
+        assert_eq!(
+            clip_velocity([100.0, 0.0, 0.0], [-1.0, 0.0, 0.0], 1.0),
+            [0.0; 3]
+        );
+        let t = clip_velocity([100.0, 50.0, 0.0], [-1.0, 0.0, 0.0], 1.0);
+        assert_eq!(t, [0.0, 50.0, 0.0]);
     }
 }
