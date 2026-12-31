@@ -734,8 +734,7 @@ def tier_edges(repo: Repo) -> list[tuple[str, str, str]]:
 def check_tier_direction(repo: Repo):
     """Every edge between listed crates stays inside its tier's deps.
 
-    From the [tier.*] tables: contracts depends on nothing in the
-    workspace; core cannot depend on legacy, sdk or game; sdk cannot
+    From the [tier.*] tables: contracts depends only on contracts; core cannot depend on legacy, sdk or game; sdk cannot
     depend on game or legacy. check_dependency_direction stays the
     per-crate rule; this one bounds what any per-crate deps list may
     grant, so a deps list that names a forbidden tier fails too.

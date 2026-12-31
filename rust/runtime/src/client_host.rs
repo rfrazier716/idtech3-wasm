@@ -22,8 +22,8 @@ use client::{
 
 pub(crate) mod cgame;
 pub mod ui;
+use crate::guest::{GuestAccess, Trap};
 use crate::output::Fault;
-use crate::server_host::{GuestAccess, Trap};
 pub use cgame::{
     CgameCall, CgameEvent, CgameGuest, CgameTrapSink, CgameTrapStep, QvmCgame, trap_name,
 };
@@ -287,7 +287,7 @@ pub struct ClientHost<T, G, S, I> {
     /// packets until the message completes (net_chan.c fragment
     /// buffer in netchan_t).
     pub fragment_pieces: Vec<u8>,
-    pub pending_screen: Vec<(Vec<client::ScreenCall>, Option<crate::server_host::Trap>)>,
+    pub pending_screen: Vec<(Vec<client::ScreenCall>, Option<crate::guest::Trap>)>,
     /// Pak facts given with the last packet, for cp after cgame
     /// init when the services have no fresher ones.
     pub last_paks: Option<PakFacts>,

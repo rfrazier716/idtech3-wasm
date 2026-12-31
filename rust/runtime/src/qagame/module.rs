@@ -1,9 +1,9 @@
-//! The real game module behind [`Game`]: owns the loaded QVM
+//! The real game module behind [`GameModule`]: owns the loaded QVM
 //! ([`qvm::Module`]) and drives activations, suspending on
 //! every trap into [`TrapSink`] dispatch.
 //!
 //! Activation stack: one [`Activation`] per nested game call,
-//! kept in a local stack inside [`Game::call`]. The outer
+//! kept in a local stack inside [`GameModule::call`]. The outer
 //! activation suspends at `Exit::Trap { args, stack_top }`;
 //! trap words are read from guest memory at `args` (number
 //! first, then arguments, as the C switch reads `args[0..]`).
@@ -27,7 +27,8 @@ use alloc::vec::Vec;
 
 use qvm::{Activation, Exit, GuestMemory, Module, ModuleError};
 
-use super::game::{Game, GameAnswer, GameCall, GuestAccess, Trap, TrapSink, TrapStep};
+use super::protocol::{GameAnswer, GameCall, GameModule, TrapSink, TrapStep};
+use crate::guest::{GuestAccess, Trap};
 use crate::output::Fault;
 
 /// The game QVM, owned by the host from spawn (M3.10) to
@@ -306,7 +307,7 @@ impl QvmGame {
     }
 }
 
-impl Game for QvmGame {
+impl GameModule for QvmGame {
     fn call(&mut self, sink: &mut dyn TrapSink, call: GameCall) -> Result<GameAnswer, Fault> {
         // `vm->programStack = dataMask + 1` (vm.c:683): the
         // outermost activation enters at the memory size.

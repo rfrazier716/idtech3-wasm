@@ -1,0 +1,29 @@
+//! The typed hosts and the composition API, in core: a host owns the
+//! engine state, implements the capability contexts over core
+//! mechanism, and drives games only through the contracts
+//! (`contracts::ServerGame`). It never names a game or the QVM: the
+//! qagame adapter (legacy tier) and native games (game tier) plug in
+//! through [`Composition`] alike.
+//!
+//! This crate is the composition root core lacked while `runtime`
+//! (legacy, because it routes QVM traps) held both the console and
+//! the trap routing. Core mechanism moves here from `runtime` as each
+//! typed host needs it; `runtime` keeps the QVM adapters and the
+//! legacy capability set they reach through `ServerCtx::legacy`.
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+pub mod buffer;
+pub mod commands;
+pub mod completion;
+mod composition;
+pub mod console;
+pub mod cvars;
+pub mod number;
+pub mod output;
+pub mod server;
+pub mod tokens;
+
+pub use composition::Composition;

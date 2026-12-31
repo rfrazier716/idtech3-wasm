@@ -1,50 +1,52 @@
-//! The server host composition root (M3 cutover): owns the domain
-//! state ([`server::Server`]), the game module, and the engine
-//! services, and will own frame order, trap routing, the spawn/packet
-//! state machine, and operator commands as console commands.
+//! The typed server host: owns the server state ([`ServerState`]:
+//! the server domain, the platform services, the console, the entity
+//! store), builds the server game from the [`Composition`] at spawn,
+//! and drives it only through [`ServerGame`] with a [`ServerCtx`] over
+//! the state. It also owns frame order, the spawn/packet state
+//! machine and operator commands as console commands. It never names
+//! a game or the QVM: the qagame adapter (`runtime::qagame`, legacy
+//! tier) plugs in through the composition like a native game would.
 //!
-//! This is the M3.1 skeleton: the shapes are binding, the bodies are
-//! `todo!()` naming their owning slices (M3.2-M3.10), and nothing is
-//! wired to the product. Design: `docs/architecture.md`, Server host.
+//! The call protocol: one entry point runs at a time. Work a
+//! capability call schedules for another entry point (a drop a post
+//! overflowed) waits in the state and runs after the entry point
+//! returns, in the order it was scheduled; queued console text waits
+//! for the frame or entry to hand it to the console. Nothing
+//! re-enters the game. (The qagame adapter takes its overflow drops
+//! nested instead, inside the trap, as C ran them; see its docs.)
+//!
+//! Performance is measured here: [`ServerHost::frame`] is the server
+//! frame, the unit the slice's within-noise acceptance compares.
+//! Design: `docs/architecture.md`, Server host.
 
-mod engine;
-mod game;
-mod lifecycle;
-mod qvm_game;
-mod traps;
-
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use contracts::{
+    Admission, ConnectInfo, FrameStep, GameFault, InitInfo, Seat, ServerCtx, ServerGame,
+};
 use server::lobby::{Act, Authorize, Clock, Connect, Facts as LobbyFacts, Line, Seat as LobbySeat};
 
 use server::{
     ConnectFacts, ConnectOutcome, ConnectStep, DownloadOpen, DownloadWrite, DropStep, FrameAction,
     FrameEffect, FrameFacts, GameVerdict, IntakeFacts, ItemStep, MapOrder, MessageStep, MoveStep,
     NextTransmit, OperatorEffect, OperatorFacts, OrderEffect, OrderFacts, Peer, PostStep, Reader,
-    SeatEffect, SeatOccupant, SeatState, Server, Sitter, SnapshotFacts, SnapshotFault,
-    SnapshotWorld, Standing, TransmitStep, UcmdStep, UserinfoFacts, UserinfoOutcome,
+    SeatEffect, SeatOccupant, SeatState, Sitter, SnapshotFacts, SnapshotFault, SnapshotWorld,
+    Standing, TransmitStep, UcmdStep, UserinfoFacts, UserinfoOutcome,
 };
 
+use super::lifecycle::{
+    LifecycleFacts, LifecycleOutcome, PendingSequence, ShutdownStage, SpawnKind, SpawnStage,
+};
+use super::services::{Address, AddressKind, Engine, FileHandle, FsWriteMode};
+use super::state::{LocatedData, ServerState, TrapFacts};
+use crate::Composition;
 use crate::commands::Handler;
 use crate::console::Outcome as ConsoleOutcome;
 use crate::cvars::flag;
 use crate::output::Fault;
 use crate::tokens::Tokens;
-
-pub use engine::{
-    Address, AddressKind, BotTrapAnswer, BotWorld, BspTrace, Engine, FileHandle, FsSeek,
-    FsWriteMode, HarnessEntity, HarnessNet, HarnessPlayer, HarnessTick, PakChecksums,
-};
-pub use game::{
-    BufferFill, Game, GameAnswer, GameCall, GuestAccess, GuestBytes, Trap, TrapSink, TrapStep,
-};
-pub use lifecycle::{
-    LifecycleFacts, LifecycleOutcome, PendingSequence, RestartStage, ShutdownStage, SpawnKind,
-    SpawnStage, resume_matches, spawn_request,
-};
-pub use qvm_game::QvmGame;
-pub use traps::{LocatedData, PendingTrap, TrapFacts, TrapOwner, classify};
 
 /// How a seat operation settled at the host: the seat it concerned
 /// connect comes back as `RaiseFatal`), and the console lines the
@@ -454,77 +456,34 @@ pub enum ResumeResult {
     Failed(Vec<u8>),
 }
 
-/// The composition root. Fields are separate so borrows split across
-/// a game call: the game is borrowed while [`Dispatch`] holds the
-/// server, the engine, and the trap log.
-pub struct ServerHost<E: Engine, G: Game> {
-    server: Server,
-    engine: E,
-    game: G,
-    /// Every trap dispatched since construction, in order. The dry
-    /// run asserts on this; the harness observer (M3.7) is the
-    /// product's version of the same record.
-    traps: Vec<Trap>,
-    /// Whether dispatched traps are recorded in `traps`.
-    /// Tests and dry runs read the recording; the live host
-    /// turns it off at init, as an unbounded recording OOMs
-    /// the wasm heap within a map load (M3.11 live defect).
-    record_traps: bool,
+/// The typed server host.
+pub struct ServerHost {
+    composition: Composition,
+    state: ServerState,
+    /// Built from `composition.server` at spawn, dropped at final
+    /// shutdown (stock `gvm`). `None` before the first spawn and
+    /// after shutdown.
+    game: Option<Box<dyn ServerGame>>,
     /// When the next download round may go (`dlNextRound`,
     /// sv_main.c:1638): `send_queued` paces download rounds
     /// by `sv_dlRate` against it. The queues it paces are
     /// the domain's; only this stamp is the host's, as C
     /// keeps it in a static.
     dl_next_round: i32,
-    /// The tokenized client command the game is being consulted
-    /// with (`Cmd_Argv` after `Cmd_TokenizeString`), set by
-    /// `execute_client_command` before `GAME_CLIENT_COMMAND`
-    /// and read by the argv traps from M3.7.
-    command_argv: Vec<Vec<u8>>,
-    /// The runtime console trap dispatch reads and writes
-    /// cvars through (M3.7). At the flip the binder shares
-    /// one console between the console entries and this host
-    /// (M3.11 wiring); until then the dry run's is its own.
-    console: crate::console::Console,
-    /// Where the game located its arrays, once
-    /// `G_LOCATE_GAME_DATA` fires (M3.7).
-    located: Option<traps::LocatedData>,
-    /// Entity spawn text and parse offset for the entity
-    /// token trap; spawn fills it (M3.10).
-    entity_parse: (Vec<u8>, usize),
-    /// The collision world trap probes borrow. The product's
-    /// stays owned by `cm_rust.c` and arrives through the
-    /// binder accessor at the flip (M3.11); the dry run
-    /// installs a synthetic map here.
-    space: Option<server::Space>,
-    scratch: collision::Scratch,
-    /// Plain values the next game call's traps are judged
-    /// with; entries set them before calling (M3.7 fill).
-    trap_facts: traps::TrapFacts,
-    /// Console lines traps printed during the last game
-    /// call, in order, for the entry to return.
-    trap_console: Vec<Vec<u8>>,
-    /// G_SEND_CONSOLE_COMMAND texts awaiting execution as
-    /// a RunCommand request (see Dispatch::console_commands).
-    trap_commands: Vec<Vec<u8>>,
-    /// A trap suspended on a nested game call (M3.7).
-    pending_trap: Option<traps::PendingTrap>,
     /// The lifecycle sequence in flight between
-    /// requests (M3.10 scaffold; lifecycle.rs).
+    /// requests (lifecycle.rs).
     pending_sequence: Option<PendingSequence>,
     /// Facts the running spawn settled, kept so frame
     /// and trap facts derive from spawn state instead
-    /// of arriving piecemeal (M3.10 scaffold). Also the
-    /// pending sequence's facts: `resume` takes no
-    /// facts argument, so the entry settles them here.
+    /// of arriving piecemeal. Also the pending sequence's
+    /// facts: `resume` takes no facts argument, so the
+    /// entry settles them here.
     spawn_facts: Option<LifecycleFacts>,
     /// `svs.initialized`: startup ran and shutdown has
     /// not cleared it (sv_init.c:372, :896).
     initialized: bool,
     /// `com_sv_running` as this host settled it.
     running: bool,
-    /// A game module is loaded (`gvm != NULL`).
-    game_loaded: bool,
     /// `sv.state == SS_LOADING`.
     loading: bool,
     /// `sv.restarting` during an in-place restart.
@@ -541,35 +500,23 @@ pub struct ServerHost<E: Engine, G: Game> {
     map_name: Vec<u8>,
     /// Cvar writes the running sequence made, in C's
     /// order, riding one `RunCommand` at completion
-    /// (lifecycle.rs outcome contract). The host
-    /// console already holds the values; the command
+    /// (lifecycle.rs outcome contract).
     pending_commands: Vec<u8>,
 }
 
-impl<E: Engine, G: Game> ServerHost<E, G> {
-    pub fn new(engine: E, game: G) -> Self {
+impl ServerHost {
+    /// A host over the app's platform services, with the games the
+    /// app composed. No game is built until the first spawn.
+    pub fn new(composition: Composition, engine: Box<dyn Engine>) -> Self {
         ServerHost {
-            server: Server::new(),
-            engine,
-            game,
-            traps: Vec::new(),
-            record_traps: true,
+            composition,
+            state: ServerState::with_services(engine),
+            game: None,
             dl_next_round: 0,
-            command_argv: Vec::new(),
-            console: crate::console::Console::new(),
-            located: None,
-            entity_parse: (Vec::new(), 0),
-            space: None,
-            scratch: collision::Scratch::default(),
-            trap_facts: traps::TrapFacts::default(),
-            trap_console: Vec::new(),
-            trap_commands: Vec::new(),
-            pending_trap: None,
             pending_sequence: None,
             spawn_facts: None,
             initialized: false,
             running: false,
-            game_loaded: false,
             loading: false,
             restarting: false,
             server_id: 0,
@@ -581,326 +528,102 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         }
     }
 
-    pub fn server(&self) -> &Server {
-        &self.server
+    pub fn state(&self) -> &ServerState {
+        &self.state
     }
 
-    pub fn server_mut(&mut self) -> &mut Server {
-        &mut self.server
+    pub fn state_mut(&mut self) -> &mut ServerState {
+        &mut self.state
     }
 
-    pub fn engine(&self) -> &E {
-        &self.engine
+    pub fn server(&self) -> &server::Server {
+        &self.state.core.server
     }
 
-    pub fn engine_mut(&mut self) -> &mut E {
-        &mut self.engine
+    pub fn server_mut(&mut self) -> &mut server::Server {
+        &mut self.state.core.server
     }
 
-    pub fn game(&self) -> &G {
-        &self.game
+    /// The platform services the app composed in.
+    pub fn engine(&self) -> &dyn Engine {
+        &*self.state.core.engine
     }
 
-    pub fn game_mut(&mut self) -> &mut G {
-        &mut self.game
+    pub fn engine_mut(&mut self) -> &mut dyn Engine {
+        &mut *self.state.core.engine
     }
 
-    /// Traps dispatched so far, in order.
-    pub fn traps(&self) -> &[Trap] {
-        &self.traps
+    /// Whether a server game is built (stock `gvm != NULL`).
+    pub fn game_loaded(&self) -> bool {
+        self.game.is_some()
     }
 
-    /// Turns trap recording on or off; see `record_traps`.
+    /// Traps the qagame adapter dispatched, when recording.
+    pub fn traps(&self) -> &[super::services::Trap] {
+        &self.state.core.traps
+    }
+
+    /// Whether dispatched traps are recorded. Tests and dry runs
+    /// read the recording; the live host turns it off at init, as
+    /// an unbounded recording OOMs the wasm heap within a map load.
     pub fn set_record_traps(&mut self, record: bool) {
-        self.record_traps = record;
+        self.state.core.record_traps = record;
         if !record {
-            self.traps.clear();
-            self.traps.shrink_to_fit();
+            self.state.core.traps = Vec::new();
         }
     }
 
-    /// Installs the shared console (M3.11: the binder moves
-    /// the console Engine's console in at host init, so one
-    /// `Console` serves both entry families). Returns the
-    /// console it replaced.
     pub fn set_console(&mut self, console: crate::console::Console) -> crate::console::Console {
-        core::mem::replace(&mut self.console, console)
+        core::mem::replace(&mut self.state.core.console, console)
     }
 
     pub fn console(&self) -> &crate::console::Console {
-        &self.console
+        &self.state.core.console
     }
 
     pub fn console_mut(&mut self) -> &mut crate::console::Console {
-        &mut self.console
+        &mut self.state.core.console
     }
 
-    pub fn located(&self) -> Option<traps::LocatedData> {
-        self.located
+    /// Where the game located its arrays, as the store mirrors them.
+    pub fn located(&self) -> Option<LocatedData> {
+        self.state.store.located()
     }
 
     pub fn set_space(&mut self, space: server::Space) {
-        self.space = Some(space);
+        self.state.core.space = Some(space);
     }
 
-    /// The spawn entity text `G_GET_ENTITY_TOKEN` walks
-    /// (`CM_EntityString`, set at spawn in M3.10; the dry
-    /// run sets it from the map it loaded).
+    /// The map entity text `World::map_entities` answers
+    /// (`CM_EntityString`); the game's parse point restarts at
+    /// each init.
     pub fn set_entity_parse(&mut self, text: Vec<u8>) {
-        self.entity_parse = (text, 0);
+        self.state.core.map_entities = text;
     }
 
-    pub fn set_trap_facts(&mut self, facts: traps::TrapFacts) {
-        self.trap_facts = facts;
+    pub fn set_trap_facts(&mut self, facts: TrapFacts) {
+        self.state.core.facts = facts;
     }
 
-    /// Console lines the last game call's traps printed.
+    /// Lines the game printed (and capability warnings) since the
+    /// last take.
     pub fn take_trap_console(&mut self) -> Vec<Vec<u8>> {
-        core::mem::take(&mut self.trap_console)
+        core::mem::take(&mut self.state.core.lines)
     }
 
-    /// Moves trap-printed lines into an entry's console, in
-    /// order after the lines already there. Entries call this
-    /// after each game call whose prints belong to their
-    /// outcome; the frame does, as `G_PRINT` during a tick is
-    /// the frame's console output in C.
-    /// The seat entity's `SVF_NOSERVERINFO` from the guest,
-    /// when the game has located its data and exposes guest
-    /// memory (M3.7); false before that, as the resend then
+    /// The seat entity's `SVF_NOSERVERINFO` from the store, false
+    /// before the game located its data, as the resend then
     /// includes server info.
     fn seat_hides_server_info(&mut self, seat: usize) -> bool {
-        let Some(located) = self.located else {
-            return false;
-        };
-        let Some(guest) = self.game.guest_mut() else {
-            return false;
-        };
-        let at = located.entities.base as u32
-            + seat as u32 * located.entities.stride as u32
-            + located.entities.fields.sv_flags as u32;
-        guest.word(at) & 0x200 != 0
-    }
-
-    /// The ledger observer after one tick (`Harness_MatchTick`,
-    /// sv_harness.c:399, called after GAME_RUN_FRAME in
-    /// sv_main.c:1526): the entity fault verdict first
-    /// (velocity[0] += 8 on the chosen bot in play, before
-    /// hashing, as C mutates), then hashes and snapshot rows
-    /// over the same guest bytes C reads. Without located
-    /// guest data the hashes are zero and rows carry seat
-    /// state only. Harness builds only: the product never
-    /// pays for the per-tick guest memory and entity hashes.
-    #[cfg(feature = "harness")]
-    fn observer_tick(&mut self, time: i32) {
-        fn hash(mut h: u64, bytes: &[u8]) -> u64 {
-            for &byte in bytes {
-                h = (h ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-            }
-            h
-        }
-        let located = self.located;
-        let bots_in_play: Vec<usize> = match (located, self.game.guest_mut()) {
-            (Some(located), Some(guest)) => self
-                .server
-                .seats()
-                .iter()
-                .enumerate()
-                .filter(|(seat, slot)| {
-                    slot.state == SeatState::Active
-                        && slot.occupant == SeatOccupant::Bot
-                        && guest.word(
-                            located.players.base as u32
-                                + *seat as u32 * located.players.stride as u32
-                                + 4,
-                        ) == 0
-                })
-                .map(|(seat, _)| seat)
-                .collect(),
-            _ => Vec::new(),
-        };
-        if let (Some(located), Some(seat)) =
-            (located, self.engine.harness_entity_fault(&bots_in_play))
-            && let Some(guest) = self.game.guest_mut()
-        {
-            let at = located.players.base as u32 + seat as u32 * located.players.stride as u32 + 32;
-            let velocity = guest.float(at);
-            guest.set_float(at, velocity + 8.0);
-        }
-        let mut tick = HarnessTick {
-            time,
-            ..HarnessTick::default()
-        };
-        if let (Some(located), Some(guest)) = (located, self.game.guest_mut()) {
-            let data = guest.data_mut();
-            let word = |data: &[u8], at: usize| -> i32 {
-                let at = at & (data.len() - 1);
-                i32::from_le_bytes([
-                    data[at],
-                    data[(at + 1) & (data.len() - 1)],
-                    data[(at + 2) & (data.len() - 1)],
-                    data[(at + 3) & (data.len() - 1)],
-                ])
-            };
-            let float = |data: &[u8], at: usize| f32::from_bits(word(data, at) as u32);
-            let vec3 = |data: &[u8], at: usize| {
-                [float(data, at), float(data, at + 4), float(data, at + 8)]
-            };
-            let array = |data: &[u8], at: usize| -> [i32; 16] {
-                core::array::from_fn(|i| word(data, at + i * 4))
-            };
-            for (seat, slot) in self.server.seats().iter().enumerate() {
-                if slot.state < SeatState::Connected {
-                    continue;
-                }
-                let base = located.players.base + seat * located.players.stride;
-                let mask = data.len() - 1;
-                let start = base & mask;
-                // Player state is 468 bytes; the guest is a
-                // power of two at least that large in play,
-                // and the wrap keeps a synthetic guest safe.
-                let mut bytes = [0u8; 468];
-                for (i, byte) in bytes.iter_mut().enumerate() {
-                    *byte = data[(start + i) & mask];
-                }
-                tick.players_hash = hash(tick.players_hash, &bytes);
-                tick.players.push(HarnessPlayer {
-                    seat,
-                    bot: slot.occupant == SeatOccupant::Bot,
-                    state: slot.state as i32,
-                    ping: word(data, base + 452),
-                    command_time: word(data, base),
-                    viewheight: word(data, base + 164),
-                    origin: vec3(data, base + 20),
-                    velocity: vec3(data, base + 32),
-                    angles: vec3(data, base + 152),
-                    pm_type: word(data, base + 4),
-                    pm_flags: word(data, base + 12),
-                    ground_entity: word(data, base + 68),
-                    weapon: word(data, base + 144),
-                    weapon_state: word(data, base + 148),
-                    e_flags: word(data, base + 104),
-                    stats: array(data, base + 184),
-                    persistant: array(data, base + 248),
-                    ammo: array(data, base + 376),
-                    powerups: array(data, base + 312),
-                });
-            }
-            for id in 0..located.entities.count {
-                let base = located.entities.base + id * located.entities.stride;
-                if word(data, base + located.entities.fields.linked) == 0 {
-                    continue;
-                }
-                let mask = data.len() - 1;
-                let start = base & mask;
-                let mut bytes = [0u8; 516];
-                for (i, byte) in bytes.iter_mut().enumerate() {
-                    *byte = data[(start + i) & mask];
-                }
-                tick.entities_hash = hash(tick.entities_hash, &bytes[..208]);
-                tick.entities_hash = hash(tick.entities_hash, &bytes[208..]);
-                tick.entities.push(HarnessEntity {
-                    id,
-                    e_type: word(data, base + 4),
-                    e_flags: word(data, base + 8),
-                    origin: vec3(data, base + located.entities.fields.origin),
-                    tr_type: word(data, base + 12),
-                    tr_time: word(data, base + 16),
-                    tr_base: vec3(data, base + 24),
-                    tr_delta: vec3(data, base + 36),
-                    other_entity: word(data, base + 140),
-                    other_entity2: word(data, base + 144),
-                    model_index: word(data, base + 160),
-                    model_index2: word(data, base + 164),
-                    client_num: word(data, base + 168),
-                    event: word(data, base + 180),
-                    event_parm: word(data, base + 184),
-                    weapon: word(data, base + 192),
-                    powerups: word(data, base + 188),
-                    sv_flags: word(data, base + located.entities.fields.sv_flags),
-                    contents: word(data, base + located.entities.fields.contents),
-                    owner: word(data, base + located.entities.fields.owner),
-                });
-            }
-            let mut guest_hash = 0xcbf29ce484222325u64;
-            for chunk in data.as_chunks::<4>().0 {
-                let word = u64::from(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
-                guest_hash = (guest_hash ^ word).wrapping_mul(0x100000001b3);
-                guest_hash ^= guest_hash >> 32;
-            }
-            tick.game_memory_hash = guest_hash;
-        }
-        // The loopback seat's network half (sv_net_harness.c
-        // Harness_NetTick): first connected loopback seat, its
-        // retained frames hashed slot by slot, configstrings
-        // hashed entry by entry with the empty string for
-        // unset, reliable counters from the seat.
-        for (seat, slot) in self.server.seats().iter().enumerate() {
-            let SeatOccupant::Client(peer) = slot.occupant else {
-                continue;
-            };
-            if slot.state < SeatState::Connected || peer.kind != 2 {
-                continue;
-            }
-            let mut net = HarnessNet {
-                present: true,
-                seat,
-                state: slot.state as i32,
-                outgoing_sequence: slot.netchan.outgoing_sequence,
-                reliable_sequence: slot.reliable.sequence,
-                reliable_acknowledge: slot.reliable.acknowledge,
-                last_client_command: slot.reliable.last_client_command,
-                ..HarnessNet::default()
-            };
-            let ring = self.server.entity_ring();
-            for (index, frame) in slot.snapshot.ring.frames().iter().enumerate() {
-                net.frame_counts[index] = frame.entities.count;
-                let mut h = 0u64;
-                if !ring.states.is_empty() {
-                    for i in 0..frame.entities.count {
-                        let at = (i64::from(frame.entities.first) + i64::from(i))
-                            .rem_euclid(ring.states.len() as i64)
-                            as usize;
-                        for word in ring.states[at] {
-                            h = hash(h, &word.as_i32().to_le_bytes());
-                        }
-                    }
-                }
-                net.frame_hashes[index] = h;
-            }
-            let mut strings = 0u64;
-            for entry in 0..1024 {
-                // MAX_CONFIGSTRINGS
-                let text = self.server.bulletin().entry(entry).unwrap_or(&[]);
-                strings = hash(strings, text);
-                strings = hash(strings, &[0]);
-            }
-            net.strings_hash = strings;
-            tick.net = net;
-            break;
-        }
-        let net_seat = tick.net.present.then_some(tick.net.seat);
-        let (fault, fault_value) = self.engine.harness_tick(&tick);
-        if let Some(seat) = net_seat {
-            match fault {
-                // Delta fault: basis rewound to the last
-                // outgoing sequence (sv_net_harness.c).
-                1 => self.server.seats_mut()[seat].snapshot.delta_message = fault_value,
-                // Reliable fault: acknowledge everything sent.
-                2 => {
-                    let slot = &mut self.server.seats_mut()[seat];
-                    slot.reliable.acknowledge = slot.reliable.acknowledge.max(slot.reliable.sent);
-                }
-                _ => {}
-            }
-        }
+        self.state.store.entity_word(seat, |fields| fields.sv_flags) & 0x200 != 0
     }
 
     /// One forced cvar write (`Cvar_Set`) on the shared
     /// console, its printed lines joining `console` in order.
     fn set_cvar_forced(&mut self, name: &[u8], value: &[u8], console: &mut Vec<Line>) {
-        let (cvars, out) = self.console.cvars_and_out();
+        let (cvars, out) = self.state.core.console.cvars_and_out();
         cvars.set(name, Some(value), true, out);
-        for text in self.console.out.take() {
+        for text in self.state.core.console.out.take() {
             console.push(Line {
                 developer: false,
                 text,
@@ -909,7 +632,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     }
 
     fn drain_trap_console(&mut self, console: &mut Vec<Line>) {
-        for text in core::mem::take(&mut self.trap_console) {
+        for text in core::mem::take(&mut self.state.core.lines) {
             console.push(Line {
                 developer: false,
                 text,
@@ -917,86 +640,150 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         }
     }
 
-    /// Enters the game module. The split-field borrow shape:
-    /// the game is borrowed by the call, dispatch holds
-    /// everything else, and nested calls ride the
-    /// `TrapStep::Nested` protocol (see `game.rs`).
-    pub fn call_game(&mut self, call: GameCall) -> Result<GameAnswer, Fault> {
-        let ServerHost {
-            server,
-            engine,
-            game,
-            traps,
-            record_traps,
-            dl_next_round: _,
-            command_argv,
-            console,
-            located,
-            entity_parse,
-            space,
-            scratch,
-            trap_facts,
-            trap_console,
-            trap_commands,
-            pending_trap,
-            pending_sequence: _,
-            spawn_facts: _,
-            initialized: _,
-            running: _,
-            game_loaded: _,
-            loading: _,
-            restarting: _,
-            server_id: _,
-            restarted_server_id: _,
-            checksum_feed: _,
-            snap_flag: _,
-            map_name: _,
-            pending_commands: _,
-        } = self;
-        if let Some(guest) = game.guest_mut() {
-            engine.transcript_before_call(call, 1, guest.data());
-        }
-        let mut dispatch = traps::Dispatch {
-            server,
-            engine,
-            console,
-            traps,
-            command_argv,
-            located,
-            entity_parse,
-            space,
-            scratch,
-            facts: trap_facts,
-            console_lines: trap_console,
-            console_commands: trap_commands,
-            pending: pending_trap,
-            record_traps: *record_traps,
-            queue: Vec::new(),
-            unobserved: Vec::new(),
+    /// Enters the game with a context over the state, then runs the
+    /// drops its capability calls scheduled (a post that overflowed
+    /// a seat's reliable queue), in order, as full host drops. A
+    /// fault ends the game in progress: no scheduled work runs after
+    /// it, as C's longjmp skipped the rest of the frame.
+    fn call<R>(
+        &mut self,
+        entry: impl FnOnce(&mut dyn ServerGame, &mut ServerCtx<'_>) -> Result<R, GameFault>,
+    ) -> Result<R, Fault> {
+        let Some(game) = self.game.as_deref_mut() else {
+            return Err(Fault::Drop(String::from(
+                "server game entered before spawn",
+            )));
         };
-        // The transcript ret is recorded inside the call, at
-        // the raw vmMain return (TrapSink::top_exit), as C's
-        // VM_Call records it; a fault records no ret. Nothing
-        // is synthesized here from the mapped answer.
-        let result = game.call(&mut dispatch, call);
-        drop(dispatch);
-        if result.is_err() {
-            // A fault unwinds every activation; no pending
-            // trap survives it, as C's longjmp left none.
-            *pending_trap = None;
+        let result = entry(game, &mut ServerCtx::new(&mut self.state));
+        let answer = match result {
+            Ok(answer) => answer,
+            Err(fault) => {
+                self.state.core.overflow_drops.clear();
+                return Err(fault.into());
+            }
+        };
+        let drops = core::mem::take(&mut self.state.core.overflow_drops);
+        for (seat, reason) in drops {
+            let outcome = self.drop_client(seat, &reason)?;
+            self.state
+                .core
+                .lines
+                .extend(outcome.console.into_iter().map(|line| line.text));
         }
+        Ok(answer)
+    }
+
+    // The typed entry points, one per `ServerGame` method. The host
+    // frame and the seat and lifecycle flows below call these at C's
+    // points; they are public for the contract tests and tools.
+
+    /// Builds the composition's game without entering it, for
+    /// drivers and tests that run entry points directly rather
+    /// than through a spawn. A spawn rebuilds it.
+    pub fn build_game(&mut self) {
+        self.game = Some((self.composition.server)());
+    }
+
+    /// Installs a specific game without entering it, for
+    /// drivers that script the game and keep its state. A
+    /// spawn rebuilds from the composition.
+    pub fn build_game_with(&mut self, game: Box<dyn ServerGame>) {
+        self.game = Some(game);
+    }
+
+    /// Builds the game on a fresh spawn (keeps it on a restart in
+    /// place) and initializes the level.
+    pub fn spawn_game(&mut self, info: InitInfo) -> Result<(), Fault> {
+        if !info.restart || self.game.is_none() {
+            self.game = Some((self.composition.server)());
+        }
+        self.call(|game, ctx| game.init(ctx, info))
+    }
+
+    /// Shuts the game down; a final shutdown that returns also drops
+    /// it and forgets the store's layout (`SV_ShutdownGameProgs`).
+    pub fn shutdown_game(&mut self, restart: bool) -> Result<(), Fault> {
+        if self.game.is_none() {
+            return Ok(());
+        }
+        // A fault inside the shutdown call keeps the game, as C's
+        // longjmp skipped `VM_Free` and left `gvm` set.
+        self.call(|game, ctx| game.shutdown(ctx, restart))?;
+        if !restart {
+            self.game = None;
+            self.state.store.clear();
+        }
+        Ok(())
+    }
+
+    /// One step of the game's frame.
+    pub fn frame_step(&mut self, step: FrameStep) -> Result<(), Fault> {
+        self.call(|game, ctx| game.frame(ctx, step))
+    }
+
+    pub fn client_connect_game(
+        &mut self,
+        seat: usize,
+        info: ConnectInfo,
+    ) -> Result<Admission, Fault> {
+        let seat = self.seat(seat)?;
+        self.call(|game, ctx| game.client_connect(ctx, seat, info))
+    }
+
+    pub fn client_begin_game(&mut self, seat: usize) -> Result<(), Fault> {
+        let seat = self.seat(seat)?;
+        self.call(|game, ctx| game.client_begin(ctx, seat))
+    }
+
+    /// `argv` is the tokenized command the game reads through
+    /// `Commands`.
+    pub fn client_command_game(&mut self, seat: usize, argv: &[&[u8]]) -> Result<(), Fault> {
+        let seat = self.seat(seat)?;
+        self.state.set_argv(argv);
+        self.call(|game, ctx| game.client_command(ctx, seat))
+    }
+
+    pub fn client_think_game(&mut self, seat: usize) -> Result<(), Fault> {
+        let seat = self.seat(seat)?;
+        self.call(|game, ctx| game.client_think(ctx, seat))
+    }
+
+    pub fn client_disconnect_game(&mut self, seat: usize) -> Result<(), Fault> {
+        let seat = self.seat(seat)?;
+        self.call(|game, ctx| game.client_disconnect(ctx, seat))
+    }
+
+    pub fn console_command_game(&mut self, argv: &[&[u8]]) -> Result<bool, Fault> {
+        self.state.set_argv(argv);
+        self.call(|game, ctx| game.console_command(ctx))
+    }
+
+    /// A seat the domain named, as a contract seat.
+    fn seat(&self, seat: usize) -> Result<Seat, Fault> {
+        Seat::new(seat as i32, self.state.core.server.seats().len() as u32)
+            .ok_or_else(|| Fault::Drop(alloc::format!("bad client slot: {seat}")))
+    }
+
+    /// `GAME_CLIENT_USERINFO_CHANGED`, through `client_command`
+    /// with argv `userinfo <text>` (the contract's userinfo rule).
+    /// The argv in place before is restored after, so the argv a
+    /// later game call sees is the one C left.
+    pub fn userinfo_changed_game(&mut self, seat: usize, userinfo: &[u8]) -> Result<(), Fault> {
+        let saved = core::mem::take(&mut self.state.core.argv);
+        let result = self.client_command_game(seat, &[b"userinfo", userinfo]);
+        self.state.core.argv = saved;
         result
     }
 
     /// When the next master heartbeat is due
     /// (`svs.nextHeartbeatTime`, in the domain clocks).
     pub fn next_heartbeat(&self) -> i32 {
-        self.server.clocks().next_heartbeat
+        self.state.core.server.clocks().next_heartbeat
     }
 
     /// The tokenized client command under consultation.
     pub fn command_argv(&self) -> &[Vec<u8>] {
-        &self.command_argv
+        &self.state.core.argv
     }
 
     // Seat lifecycle orchestration (M3.2 scaffold): the domain runs
@@ -1018,7 +805,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     ) -> Result<SeatOutcome, Fault> {
         let mut console = Vec::new();
         loop {
-            match self.server.begin_connect(from, connect.clone(), now, facts) {
+            match self
+                .state
+                .core
+                .server
+                .begin_connect(from, connect.clone(), now, facts)
+            {
                 ConnectStep::Refused { effects } => {
                     self.perform(effects, &mut console)?;
                     return Ok(SeatOutcome {
@@ -1056,24 +848,28 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     // `Netchan_Setup` before the game sees
                     // per-seat channel is stamped here, before
                     // any transmit or process for the seat.
-                    self.engine.netchan_setup(
+                    self.state.core.engine.netchan_setup(
                         seat,
                         &from,
                         connect.qport,
                         connect.challenge,
                         connect.compat,
                     );
-                    let answer = self.call_game(GameCall::ClientConnect {
+                    let answer = self.client_connect_game(
                         seat,
-                        first_time: true,
-                        is_bot: false,
-                    })?;
+                        ConnectInfo {
+                            first_time: true,
+                            is_bot: false,
+                        },
+                    )?;
                     self.drain_trap_console(&mut console);
                     let verdict = match answer {
-                        GameAnswer::Done | GameAnswer::Claimed(_) => GameVerdict::Accepted,
-                        GameAnswer::Refused(reason) => GameVerdict::Refused(reason),
+                        Admission::Admit => GameVerdict::Accepted,
+                        Admission::Refuse(reason) => GameVerdict::Refused(reason),
                     };
                     match self
+                        .state
+                        .core
                         .server
                         .settle_connect(seat, verdict, now, &facts.userinfo)
                     {
@@ -1087,7 +883,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                             self.perform(effects, &mut console)?;
                             let outcome = self.drop_client(seat, &reason)?;
                             console.extend(outcome.console);
-                            let effects = self.server.finish_connect_after_drop(seat, now);
+                            let effects =
+                                self.state.core.server.finish_connect_after_drop(seat, now);
                             self.perform(effects, &mut console)?;
                         }
                     }
@@ -1106,7 +903,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// zombie is a no-op outcome.
     pub fn drop_client(&mut self, seat: usize, reason: &[u8]) -> Result<SeatOutcome, Fault> {
         let mut console = Vec::new();
-        match self.server.begin_drop(seat, reason) {
+        match self.state.core.server.begin_drop(seat, reason) {
             DropStep::AlreadyZombie => Ok(SeatOutcome {
                 seat: Some(seat),
                 step: Step::Done,
@@ -1116,9 +913,9 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 // The broadcast print precedes the game call, as in
                 // C (sv_client.c:817).
                 self.perform(effects, &mut console)?;
-                self.call_game(GameCall::ClientDisconnect { seat })?;
+                self.client_disconnect_game(seat)?;
                 self.drain_trap_console(&mut console);
-                let effects = self.server.finish_drop(seat, reason);
+                let effects = self.state.core.server.finish_drop(seat, reason);
                 self.perform(effects, &mut console)?;
                 Ok(SeatOutcome {
                     seat: Some(seat),
@@ -1146,17 +943,15 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         hides_server_info: bool,
     ) -> Result<SeatOutcome, Fault> {
         let mut console = Vec::new();
-        let effects = self.server.enter_world(seat, cmd);
+        let effects = self.state.core.server.enter_world(seat, cmd);
         self.perform_resending(effects, &mut console, hides_server_info)?;
         // The seat entity number is written before the begin call
-        // (sv_client.c:958), a between-call guest write.
-        if let (Some(located), Some(guest)) = (self.located, self.game.guest_mut()) {
-            let at = located.entities.base
-                + seat * located.entities.stride
-                + located.entities.fields.number;
-            guest.set_word(at as u32, seat as i32);
-        }
-        self.call_game(GameCall::ClientBegin { seat })?;
+        // (sv_client.c:958), a between-call store write the game
+        // sees at its next entry.
+        self.state
+            .store
+            .set_entity_word(seat, |fields| fields.number, seat as i32);
+        self.client_begin_game(seat)?;
         self.drain_trap_console(&mut console);
         Ok(SeatOutcome {
             seat: Some(seat),
@@ -1175,7 +970,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         facts: &UserinfoFacts<'_>,
     ) -> Result<SeatOutcome, Fault> {
         let mut console = Vec::new();
-        match self.server.update_userinfo(seat, userinfo, facts) {
+        match self
+            .state
+            .core
+            .server
+            .update_userinfo(seat, userinfo, facts)
+        {
             UserinfoOutcome::Updated { effects } => self.perform(effects, &mut console)?,
             UserinfoOutcome::Drop { reason, effects } => {
                 self.perform(effects, &mut console)?;
@@ -1183,7 +983,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 console.extend(outcome.console);
             }
         }
-        self.call_game(GameCall::ClientUserinfoChanged { seat })?;
+        self.userinfo_changed_game(seat, userinfo)?;
         self.drain_trap_console(&mut console);
         Ok(SeatOutcome {
             seat: Some(seat),
@@ -1229,7 +1029,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     self.send_oob(to, &payload);
                 }
                 SeatEffect::Broadcast(command) => {
-                    for seat in 0..self.server.seats().len() {
+                    for seat in 0..self.state.core.server.seats().len() {
                         self.post(seat, &command, console)?;
                     }
                 }
@@ -1237,13 +1037,15 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 SeatEffect::Heartbeat => {
                     // `SV_Heartbeat_f` only arms the clock
                     // (sv_ccmds.c:2004); the frame sends it (M3.6).
-                    self.server.clocks_mut().next_heartbeat = -9999999;
+                    self.state.core.server.clocks_mut().next_heartbeat = -9999999;
                 }
                 SeatEffect::FreeNetchanQueue { seat } => {
-                    self.server.free_netchan_queue(seat);
+                    self.state.core.server.free_netchan_queue(seat);
                 }
                 SeatEffect::ResendConfigstrings { seat } => {
                     for command in self
+                        .state
+                        .core
                         .server
                         .owed_configstring_commands(seat, hides_server_info)
                     {
@@ -1254,24 +1056,24 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     // The domain state is already settled; only
                     // the file close is the engine's (M3.5).
                     if let Some(handle) = handle {
-                        self.engine.fs_close(FileHandle::new(handle));
+                        self.state.core.engine.fs_close(FileHandle::new(handle));
                     }
                 }
                 SeatEffect::MessageAcked { seat, message, now } => {
-                    self.server.note_message_acked(seat, message, now);
+                    self.state
+                        .core
+                        .server
+                        .note_message_acked(seat, message, now);
                 }
                 SeatEffect::BotFree { seat } => {
                     // `SV_BotFreeClient`'s guest half: clear
                     // `SVF_BOT` on the seat's entity
                     // (sv_bot.c:86). Inside a trap, dispatch
                     // does the same through its guest borrow.
-                    if let (Some(located), Some(guest)) = (self.located, self.game.guest_mut()) {
-                        let at = located.entities.base
-                            + seat * located.entities.stride
-                            + located.entities.fields.sv_flags;
-                        let flags = guest.word(at as u32);
-                        guest.set_word(at as u32, flags & !0x8);
-                    }
+                    let flags = self.state.store.entity_word(seat, |fields| fields.sv_flags);
+                    self.state
+                        .store
+                        .set_entity_word(seat, |fields| fields.sv_flags, flags & !0x8);
                 }
                 // `SnapshotNow` is intercepted by
                 // `perform_ucmd`, the only path that produces
@@ -1296,7 +1098,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// disconnect included, with the drop's console lines in
     /// order after the list.
     fn post(&mut self, seat: usize, command: &[u8], console: &mut Vec<Line>) -> Result<(), Fault> {
-        match self.server.post_server_command(seat, command) {
+        match self.state.core.server.post_server_command(seat, command) {
             PostStep::Posted(_) => Ok(()),
             PostStep::Overflow {
                 console: pending,
@@ -1317,7 +1119,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     fn send_oob(&mut self, to: Peer, payload: &[u8]) {
         let mut framed = alloc::vec![0xff, 0xff, 0xff, 0xff];
         framed.extend_from_slice(payload);
-        self.engine.send_packet(&address_of(to), &framed);
+        self.state.core.engine.send_packet(&address_of(to), &framed);
     }
 
     // Host entries: the shapes `binder/src/server_host.rs` will call
@@ -1437,11 +1239,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             (b"bot_interbreedwrite", b"", cheat),
         ];
         for (name, value, flags) in registrations {
-            if let Err(fault) = self
-                .console
-                .cvars
-                .get(name, value, *flags, &mut self.console.out)
-            {
+            if let Err(fault) = self.state.core.console.cvars.get(
+                name,
+                value,
+                *flags,
+                &mut self.state.core.console.out,
+            ) {
                 self.drain_console_out(&mut console);
                 return Self::raise_outcome(fault, console);
             }
@@ -1554,8 +1357,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             &alloc::format!("{}", facts.frame_time).into_bytes(),
             &mut console,
         );
-        let restart_at = self.server.clocks().restart_at;
-        for slot in self.server.seats_mut() {
+        let restart_at = self.state.core.server.clocks().restart_at;
+        for slot in self.state.core.server.seats_mut() {
             if slot.state == SeatState::Primed {
                 slot.timing.old_server_time = restart_at;
             }
@@ -1567,20 +1370,13 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         self.restarting = true;
         self.populate_trap_facts(facts);
         let restarted = (|| -> Result<(), Fault> {
-            if self.game_loaded {
-                self.call_game(GameCall::Shutdown { restart: true })?;
+            if self.game.is_some() {
+                self.shutdown_game(true)?;
                 self.drain_trap_lines(&mut console);
-                self.game.restart()?;
-                if let Some(guest) = self.game.guest_mut() {
-                    let data = guest.data().to_vec();
-                    let stack = data.len() as i32;
-                    self.engine
-                        .transcript_load(&data, true, self.game.code_length(), stack);
-                }
-                self.located = None;
-                self.entity_parse.1 = 0;
-                self.call_game(GameCall::Init {
-                    level_time: self.server.clocks().map_time,
+                // The game restarts in place (`VM_Restart`), its
+                // parse point and located arrays reset with it.
+                self.spawn_game(InitInfo {
+                    level_time: self.state.core.server.clocks().map_time,
                     random_seed: facts.milliseconds,
                     restart: true,
                 })?;
@@ -1668,7 +1464,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         // defect). They settle in the shared console here, in
         // `map_restart` still rides back as a command request.
         let mut commands: Vec<u8> = Vec::new();
-        let plan = self.server.begin_frame(msec, facts);
+        let plan = self.state.core.server.begin_frame(msec, facts);
         // A listen server's bot frame runs before the hold
         // check and the configstring settle (sv_main.c:1448),
         // so it goes before the first tell effect; a
@@ -1697,10 +1493,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 }
                 FrameEffect::TellConfigstring { entry, seats } => {
                     if let Some(at) = listen_bot_at.take() {
-                        self.call_game(GameCall::BotAiStartFrame { time: at })?;
+                        self.frame_step(FrameStep::Begin { time: at })?;
                         self.drain_trap_console(&mut console);
                     }
                     let lines: Vec<Vec<u8>> = self
+                        .state
+                        .core
                         .server
                         .bulletin()
                         .notices(entry)
@@ -1715,7 +1513,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             }
         }
         if let Some(at) = listen_bot_at.take() {
-            self.call_game(GameCall::BotAiStartFrame { time: at })?;
+            self.frame_step(FrameStep::Begin { time: at })?;
             self.drain_trap_console(&mut console);
         }
         let request = |commands: Vec<u8>| {
@@ -1762,29 +1560,35 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             }
         }
         match world.as_deref_mut() {
-            Some(world) => self.server.calc_pings(world),
+            Some(world) => self.state.core.server.calc_pings(world),
             None => self.calc_pings_internal(),
         }
         if facts.dedicated
             && let Some(at) = plan.bot_frame_at
         {
-            self.call_game(GameCall::BotAiStartFrame { time: at })?;
+            self.frame_step(FrameStep::Begin { time: at })?;
             self.drain_trap_console(&mut console);
         }
+        // `SV_Frame`'s ticks, which the harness observer follows
+        // (sv_main.c:1526); spawn's settle ticks are not.
+        self.state.core.frame_ticks = true;
         for _ in 0..plan.ticks {
-            let time = self.server.tick_clocks(plan.tick_ms);
-            self.call_game(GameCall::RunFrame { time })?;
+            let time = self.state.core.server.tick_clocks(plan.tick_ms);
+            let ran = self.frame_step(FrameStep::Tick { time });
+            if let Err(fault) = ran {
+                self.state.core.frame_ticks = false;
+                return Err(fault);
+            }
             self.drain_trap_console(&mut console);
-            #[cfg(feature = "harness")]
-            self.observer_tick(time);
         }
-        let finish = self.server.finish_frame(facts);
+        self.state.core.frame_ticks = false;
+        let finish = self.state.core.server.finish_frame(facts);
         self.perform(finish.timeouts.effects, &mut console)?;
         for seat in &finish.timeouts.dropped {
             let outcome = self.drop_client(*seat, b"timed out")?;
             console.extend(outcome.console);
             // Free at once, no zombie wait (sv_main.c:1336).
-            self.server.release_zombie(*seat);
+            self.state.core.server.release_zombie(*seat);
         }
         if finish.sends.correct_max_rate {
             self.set_cvar_forced(b"sv_MaxRate", b"1000", &mut console);
@@ -1795,7 +1599,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         for turn in &finish.sends.turns {
             if !turn.send
                 || finish.timeouts.dropped.contains(&turn.seat)
-                || self.server.seats()[turn.seat].state == SeatState::Free
+                || self.state.core.server.seats()[turn.seat].state == SeatState::Free
             {
                 continue;
             }
@@ -1813,8 +1617,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     ticks: plan.ticks,
                 });
             }
-            let now = self.server.clocks().server_time;
-            self.server.seats_mut()[turn.seat].timing.last_snapshot_at = now;
+            let now = self.state.core.server.clocks().server_time;
+            self.state.core.server.seats_mut()[turn.seat]
+                .timing
+                .last_snapshot_at = now;
         }
         if finish.heartbeat_due {
             // `NET_OutOfBandPrint` heartbeat to each resolved
@@ -1849,7 +1655,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 self.send_oob(*master, &payload);
             }
         }
-        for text in core::mem::take(&mut self.trap_commands) {
+        for text in core::mem::take(&mut self.state.core.commands) {
             commands.extend_from_slice(&text);
             if text.last() != Some(&10) {
                 commands.push(10);
@@ -1866,7 +1672,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// frame is due, from the setting's float value and the
     /// banked residual.
     pub fn frame_msec(&self, fps_value: Option<f32>) -> i32 {
-        self.server.frame_msec(fps_value)
+        self.state.core.server.frame_msec(fps_value)
     }
 
     /// Sends one seat its snapshot now
@@ -1881,6 +1687,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         facts: &SnapshotFacts<'_>,
     ) -> Result<SeatOutcome, Fault> {
         let composed = self
+            .state
+            .core
             .server
             .compose_snapshot(seat, world, facts)
             .map_err(snapshot_fault)?;
@@ -1900,27 +1708,25 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         seat: usize,
         facts: &SnapshotFacts<'_>,
     ) -> Result<SeatOutcome, Fault> {
-        let (Some(located), Some(space)) = (self.located, self.space.as_ref()) else {
-            return Ok(SeatOutcome {
-                seat: Some(seat),
-                step: Step::Done,
-                console: Vec::new(),
-            });
-        };
-        let Some(guest) = self.game.guest_mut() else {
-            return Ok(SeatOutcome {
-                seat: Some(seat),
-                step: Step::Done,
-                console: Vec::new(),
-            });
-        };
+        let state = &mut self.state;
         let composed = {
-            let mut world = SnapshotWorld {
-                guest: server::GuestEntities::new(guest.data_mut(), located.entities),
-                players: located.players,
-                space,
+            let Some(space) = state.core.space.as_ref() else {
+                return Ok(SeatOutcome {
+                    seat: Some(seat),
+                    step: Step::Done,
+                    console: Vec::new(),
+                });
             };
-            self.server
+            let Some(mut world) = state.store.world(space) else {
+                return Ok(SeatOutcome {
+                    seat: Some(seat),
+                    step: Step::Done,
+                    console: Vec::new(),
+                });
+            };
+            state
+                .core
+                .server
                 .compose_snapshot(seat, &mut world, facts)
                 .map_err(snapshot_fault)?
         };
@@ -1932,18 +1738,14 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// the calculation is skipped (the frame only reaches
     /// here running, which in the product means located).
     fn calc_pings_internal(&mut self) {
-        let (Some(located), Some(space)) = (self.located, self.space.as_ref()) else {
+        let state = &mut self.state;
+        let Some(space) = state.core.space.as_ref() else {
             return;
         };
-        let Some(guest) = self.game.guest_mut() else {
+        let Some(mut world) = state.store.world(space) else {
             return;
         };
-        let mut world = SnapshotWorld {
-            guest: server::GuestEntities::new(guest.data_mut(), located.entities),
-            players: located.players,
-            space,
-        };
-        self.server.calc_pings(&mut world);
+        state.core.server.calc_pings(&mut world);
     }
 
     fn perform_composed(
@@ -2002,12 +1804,16 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         // Names are cloned out first: the sitter views borrow
         // them while the lobby mutates inside the server.
         let names: Vec<Vec<u8>> = self
+            .state
+            .core
             .server
             .seats()
             .iter()
             .map(|slot| slot.name.clone())
             .collect();
         let seats: Vec<LobbySeat<'_>> = self
+            .state
+            .core
             .server
             .seats()
             .iter()
@@ -2055,10 +1861,13 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             from_lan: facts.from_lan,
             authorize: facts.authorize,
         };
-        let answer = self
-            .server
-            .lobby_mut()
-            .packet(facts.clock, &from, packet, &lobby_facts, draw);
+        let answer = self.state.core.server.lobby_mut().packet(
+            facts.clock,
+            &from,
+            packet,
+            &lobby_facts,
+            draw,
+        );
         // The console lines first, in order, then the act
         // (sv_main.c:1096).
         let mut console = answer.console;
@@ -2087,22 +1896,32 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             }
             Act::Game { seat, new_port } => {
                 if let Some(port) = new_port
-                    && let SeatOccupant::Client(peer) = &mut self.server.seats_mut()[seat].occupant
+                    && let SeatOccupant::Client(peer) =
+                        &mut self.state.core.server.seats_mut()[seat].occupant
                 {
                     peer.port = port;
                 }
                 let mut message = Vec::new();
-                if self.engine.netchan_process(seat, packet, &mut message) {
+                if self
+                    .state
+                    .core
+                    .engine
+                    .netchan_process(seat, packet, &mut message)
+                {
                     // The legacy decode half of
                     // `SV_Netchan_Process` (sv_net_chan.c:270),
                     // after the channel accepted the packet.
-                    self.server.decode_client_packet(seat, &mut message);
+                    self.state
+                        .core
+                        .server
+                        .decode_client_packet(seat, &mut message);
                     // A zombie processes only, so its final
                     // reliable message can retransmit
                     // (sv_main.c:1118).
-                    if self.server.seats()[seat].state != SeatState::Zombie {
-                        self.server.seats_mut()[seat].timing.last_packet_at =
-                            facts.clock.server_time;
+                    if self.state.core.server.seats()[seat].state != SeatState::Zombie {
+                        self.state.core.server.seats_mut()[seat]
+                            .timing
+                            .last_packet_at = facts.clock.server_time;
                         let outcome = self.execute_client_message(
                             seat,
                             &message,
@@ -2142,7 +1961,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         snapshot: &mut SnapshotContext<'_, '_, '_>,
     ) -> Result<SeatOutcome, Fault> {
         let mut console = Vec::new();
-        let mut cursor = match self.server.begin_client_message(seat, message, facts) {
+        let mut cursor = match self
+            .state
+            .core
+            .server
+            .begin_client_message(seat, message, facts)
+        {
             MessageStep::Ignored { effects } => {
                 self.perform(effects, &mut console)?;
                 return Ok(SeatOutcome {
@@ -2178,6 +2002,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         };
         loop {
             match self
+                .state
+                .core
                 .server
                 .next_client_item(seat, message, &mut cursor, facts)
             {
@@ -2202,7 +2028,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     // domain carries it in the drop effects,
                     // and the running command's line is spelled
                     // here from the item it judged.
-                    let name = self.server.seats()[seat].name.clone();
+                    let name = self.state.core.server.seats()[seat].name.clone();
                     let mut text = alloc::vec![];
                     text.extend_from_slice(b"clientCommand: ");
                     text.extend_from_slice(&name);
@@ -2228,9 +2054,11 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     // as C records it (sv_client.c:2066): a
                     // gamestate the handler sent still
                     // acknowledges the previous command.
-                    self.server
+                    self.state
+                        .core
+                        .server
                         .finish_client_command(seat, item.sequence, &item.text);
-                    if self.server.seats()[seat].state == SeatState::Zombie {
+                    if self.state.core.server.seats()[seat].state == SeatState::Zombie {
                         return Ok(SeatOutcome {
                             seat: Some(seat),
                             step: outcome.step,
@@ -2309,15 +2137,18 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     // (sv_client.c:2085): its fault mutation
                     // is what the seat records and thinks with.
                     let loopback = matches!(
-                        self.server.seats()[seat].occupant,
+                        self.state.core.server.seats()[seat].occupant,
                         server::SeatOccupant::Client(peer)
                             if peer.kind == server::peer_kind::LOOPBACK
                     );
-                    self.engine.harness_usercmd(seat, loopback, &mut cmd);
-                    let effects = self.server.note_think(seat, cmd);
+                    self.state
+                        .core
+                        .engine
+                        .harness_usercmd(seat, loopback, &mut cmd);
+                    let effects = self.state.core.server.note_think(seat, cmd);
                     self.perform(effects, console)?;
-                    if self.server.seats()[seat].state == SeatState::Active {
-                        self.call_game(GameCall::ClientThink { seat })?;
+                    if self.state.core.server.seats()[seat].state == SeatState::Active {
+                        self.client_think_game(seat)?;
                         self.drain_trap_console(console);
                     }
                 }
@@ -2371,15 +2202,15 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         // that reaches no game is silent, as C is.
         let mut console = Vec::new();
         if heeded {
-            let state = self.server.seats()[seat].state;
+            let state = self.state.core.server.seats()[seat].state;
             if facts.game_running && matches!(state, SeatState::Primed | SeatState::Active) {
                 words.sanitize();
-                self.command_argv = (0..words.count()).map(|n| words.arg(n).to_vec()).collect();
-                self.call_game(GameCall::ClientCommand { seat })?;
+                let argv: Vec<&[u8]> = (0..words.count()).map(|n| words.arg(n)).collect();
+                self.client_command_game(seat, &argv)?;
                 self.drain_trap_console(&mut console);
             }
         } else {
-            let seat_name = self.server.seats()[seat].name.clone();
+            let seat_name = self.state.core.server.seats()[seat].name.clone();
             let mut line = alloc::vec![];
             line.extend_from_slice(b"client text ignored for ");
             line.extend_from_slice(&seat_name);
@@ -2435,7 +2266,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                         console: Vec::new(),
                     });
                 }
-                let checksums = self.engine.fs_checksums();
+                let checksums = self.state.core.engine.fs_checksums();
                 let expected = server::Expectation {
                     game: facts.purity_game,
                     loaded: if checksums.loaded_pure.is_empty() {
@@ -2447,20 +2278,20 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     feed_server_id: facts.feed_server_id,
                 };
                 let words: Vec<&[u8]> = argv[1..].iter().map(Vec::as_slice).collect();
-                self.server.verify_paks(seat, &words, &expected)
+                self.state.core.server.verify_paks(seat, &words, &expected)
             }
-            Some(b"vdr") => self.server.reset_purity(seat),
+            Some(b"vdr") => self.state.core.server.reset_purity(seat),
             Some(b"download") => {
                 let name = argv.get(1).map(Vec::as_slice).unwrap_or(&[]);
-                self.server.begin_download(seat, name)
+                self.state.core.server.begin_download(seat, name)
             }
             Some(b"nextdl") => {
                 let block = crate::number::atoi(argv.get(1).map(Vec::as_slice).unwrap_or(&[]));
-                self.server.next_download(seat, block, facts.now)
+                self.state.core.server.next_download(seat, block, facts.now)
             }
-            Some(b"stopdl") => self.server.stop_download(seat),
-            Some(b"donedl") => self.server.done_download(seat),
-            Some(b"voip") => self.server.voice_command(seat, argv),
+            Some(b"stopdl") => self.state.core.server.stop_download(seat),
+            Some(b"donedl") => self.state.core.server.done_download(seat),
+            Some(b"voip") => self.state.core.server.voice_command(seat, argv),
             // The table in execute_client_command is the only
             // caller, so no other name arrives; one that did
             // would be ignored, as an unknown ucmd is.
@@ -2591,7 +2422,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             )
         };
         {
-            let slot = &self.server.seats()[seat];
+            let slot = &self.state.core.server.seats()[seat];
             if slot.state == SeatState::Free || slot.download.name.is_empty() {
                 return Ok(idle(console));
             }
@@ -2599,8 +2430,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         // Judge and open, when the file is not open yet. The
         // policy is built only then, as C reads the cvars and
         // the referenced list only on the first call.
-        if self.server.seats()[seat].download.handle.is_none() {
-            let checksums = self.engine.fs_checksums();
+        if self.state.core.server.seats()[seat]
+            .download
+            .handle
+            .is_none()
+        {
+            let checksums = self.state.core.engine.fs_checksums();
             let policy = server::DownloadPolicy {
                 referenced: &checksums.referenced_names,
                 allow: facts.allow_download,
@@ -2613,7 +2448,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     .mission_paks
                     .map(|(dir, count)| server::Paks { dir, count }),
             };
-            match self.server.download_open_step(seat, &policy) {
+            match self.state.core.server.download_open_step(seat, &policy) {
                 DownloadOpen::Ready => {}
                 DownloadOpen::Refused { effects, message } => {
                     self.perform(effects, &mut console)?;
@@ -2629,10 +2464,17 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 }
                 DownloadOpen::Open { name } => {
                     let opened = self
+                        .state
+                        .core
                         .engine
                         .fs_open_read(&name)
                         .map(|(handle, len)| (handle.raw(), len as i32));
-                    match self.server.settle_download_open(seat, opened, facts.pure) {
+                    match self
+                        .state
+                        .core
+                        .server
+                        .settle_download_open(seat, opened, facts.pure)
+                    {
                         DownloadOpen::Ready => {
                             // `clientDownload: %d : beginning
                             // "%s"` (sv_client.c:1340), printed
@@ -2672,7 +2514,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         // fields split so the read closure borrows the engine
         // while the domain settles the seat.
         let write = {
-            let ServerHost { server, engine, .. } = self;
+            let super::state::Core { server, engine, .. } = &mut self.state.core;
             server.write_download_block(seat, facts.now, &mut |handle, buffer| {
                 engine.fs_read(FileHandle::new(handle), buffer)
             })
@@ -2711,7 +2553,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         let mut sent = 0;
         let mut console = Vec::new();
         let mut step = Step::Done;
-        for seat in 0..self.server.seats().len() {
+        for seat in 0..self.state.core.server.seats().len() {
             let (outcome, went) = self.download_round(seat, facts)?;
             if went {
                 sent += 1;
@@ -2738,7 +2580,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         seat: usize,
         checksum_feed: i32,
     ) -> Result<SeatOutcome, Fault> {
-        let gamestate = self.server.build_gamestate(seat, checksum_feed);
+        let gamestate = self.state.core.server.build_gamestate(seat, checksum_feed);
         let mut console = Vec::new();
         self.perform(gamestate.effects, &mut console)?;
         let step = self.transmit_message(seat, gamestate.message)?;
@@ -2755,12 +2597,20 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// is the domain's, the engine service carries the bytes.
     /// Oversize comes back as `RaiseDrop` with C's text.
     pub fn transmit_message(&mut self, seat: usize, message: Vec<u8>) -> Result<Step, Fault> {
-        let now = self.server.clocks().server_time;
-        self.server.record_message(seat, message.len() as i32, now);
-        let now_ms = self.engine.milliseconds();
-        match self.server.prepare_transmit(seat, message, now_ms) {
+        let now = self.state.core.server.clocks().server_time;
+        self.state
+            .core
+            .server
+            .record_message(seat, message.len() as i32, now);
+        let now_ms = self.state.core.engine.milliseconds();
+        match self
+            .state
+            .core
+            .server
+            .prepare_transmit(seat, message, now_ms)
+        {
             TransmitStep::Send { bytes } => {
-                self.engine.netchan_transmit(seat, &bytes);
+                self.state.core.engine.netchan_transmit(seat, &bytes);
                 Ok(Step::Done)
             }
             TransmitStep::Queued => Ok(Step::Done),
@@ -2774,15 +2624,18 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// (`SV_Netchan_TransmitNextFragment`); true when
     /// something went out. Rate pacing around it is M3.6's.
     pub fn transmit_next_fragment(&mut self, seat: usize) -> bool {
-        let now_ms = self.engine.milliseconds();
-        match self.server.next_transmit(seat, now_ms) {
+        let now_ms = self.state.core.engine.milliseconds();
+        match self.state.core.server.next_transmit(seat, now_ms) {
             NextTransmit::Fragment => {
-                let (remains, size) = self.engine.netchan_transmit_next_fragment(seat);
-                self.server.note_fragment_sent(seat, remains, size, now_ms);
+                let (remains, size) = self.state.core.engine.netchan_transmit_next_fragment(seat);
+                self.state
+                    .core
+                    .server
+                    .note_fragment_sent(seat, remains, size, now_ms);
                 true
             }
             NextTransmit::Send { bytes } => {
-                self.engine.netchan_transmit(seat, &bytes);
+                self.state.core.engine.netchan_transmit(seat, &bytes);
                 true
             }
             NextTransmit::Idle => false,
@@ -2846,7 +2699,9 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         // time (`idt3_rs_sv_challenge_answered`), then the
         // fallback `challengeResponse` goes to the sender
         // (sv_client.c:134), in that order.
-        self.server
+        self.state
+            .core
+            .server
             .lobby_mut()
             .authorize_unreached(pending.entry, facts.clock.server_time);
         self.send_oob(from, &pending.response);
@@ -2880,11 +2735,11 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         let mut console = Vec::new();
         let mut step = Step::Done;
         let mut queued_wait = -1;
-        for seat in 0..self.server.seats().len() {
-            if self.server.seats()[seat].state == SeatState::Free {
+        for seat in 0..self.state.core.server.seats().len() {
+            if self.state.core.server.seats()[seat].state == SeatState::Free {
                 continue;
             }
-            let rate = self.server.rate_msec(seat, facts.snapshot);
+            let rate = self.state.core.server.rate_msec(seat, facts.snapshot);
             if rate.correct_max_rate {
                 self.set_cvar_forced(b"sv_MaxRate", b"1000", &mut console);
             }
@@ -2894,7 +2749,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             let mut next = rate.wait;
             if next == 0 {
                 next = if self.transmit_next_fragment(seat) {
-                    self.server.rate_msec(seat, facts.snapshot).wait
+                    self.state.core.server.rate_msec(seat, facts.snapshot).wait
                 } else {
                     -1
                 };
@@ -2907,7 +2762,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             time_val = queued_wait;
         }
         if facts.dl_rate != 0 {
-            let dl_start = self.engine.milliseconds();
+            let dl_start = self.state.core.engine.milliseconds();
             let delta = self.dl_next_round.wrapping_sub(dl_start);
             if delta > 0 {
                 if delta < time_val {
@@ -2920,7 +2775,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     step = outcome.step;
                 }
                 if outcome.sent > 0 {
-                    let delta = self.engine.milliseconds().wrapping_sub(dl_start);
+                    let delta = self.state.core.engine.milliseconds().wrapping_sub(dl_start);
                     let mut delay = 1000i32
                         .wrapping_mul(outcome.sent as i32)
                         .wrapping_mul(server::DOWNLOAD_BLOCK_SIZE as i32)
@@ -2966,11 +2821,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     pub fn game_command(&mut self, command: &[u8]) -> Result<bool, Fault> {
         let mut words = Tokens::default();
         words.split(command, false);
-        self.command_argv = (0..words.count()).map(|n| words.arg(n).to_vec()).collect();
-        match self.call_game(GameCall::ConsoleCommand)? {
-            GameAnswer::Claimed(claimed) => Ok(claimed),
-            _ => Ok(false),
-        }
+        let argv: Vec<&[u8]> = (0..words.count()).map(|n| words.arg(n)).collect();
+        self.console_command_game(&argv)
     }
 
     /// `SV_AddOperatorCommands` for this host's names:
@@ -2996,6 +2848,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             // name somebody else holds warns and keeps its
             // first handler, as `Cmd_AddCommand` does.
             if self
+                .state
+                .core
                 .console
                 .commands
                 .find(name)
@@ -3003,7 +2857,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             {
                 continue;
             }
-            self.console.add_command(name, Handler::Operator(index));
+            self.state
+                .core
+                .console
+                .add_command(name, Handler::Operator(index));
         }
     }
 
@@ -3028,20 +2885,28 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             )));
         }
         let mut console = Vec::new();
-        let running = self.console.cvars.integer(b"sv_running") != 0;
-        let map_name = self.console.cvars.string(b"mapname").to_vec();
-        let seat_limit = self.console.cvars.integer(b"sv_maxclients").max(0) as usize;
-        let serverinfo =
-            self.console
-                .cvars
-                .info_string(flag::SERVERINFO, false, &mut self.console.out);
-        let systeminfo =
-            self.console
-                .cvars
-                .info_string(flag::SYSTEMINFO, true, &mut self.console.out);
+        let running = self.state.core.console.cvars.integer(b"sv_running") != 0;
+        let map_name = self.state.core.console.cvars.string(b"mapname").to_vec();
+        let seat_limit = self
+            .state
+            .core
+            .console
+            .cvars
+            .integer(b"sv_maxclients")
+            .max(0) as usize;
+        let serverinfo = self.state.core.console.cvars.info_string(
+            flag::SERVERINFO,
+            false,
+            &mut self.state.core.console.out,
+        );
+        let systeminfo = self.state.core.console.cvars.info_string(
+            flag::SYSTEMINFO,
+            true,
+            &mut self.state.core.console.out,
+        );
         // Warnings the info strings raised print before the
         // command's own lines, where C prints them.
-        for text in self.console.out.take() {
+        for text in self.state.core.console.out.take() {
             console.push(Line {
                 developer: false,
                 text,
@@ -3063,8 +2928,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             return self.operator_orders(op, facts, &domain_facts, console);
         }
         let Some(outcome) = self
+            .state
+            .core
             .server
-            .operator_command(&self.console.tokens, &domain_facts)
+            .operator_command(&self.state.core.console.tokens, &domain_facts)
         else {
             return Err(Fault::Fatal(alloc::format!(
                 "operator command {} is not the domain's",
@@ -3081,7 +2948,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                         // Broadcast: every seat under the
                         // limit in order, free ones included;
                         // the outbox refuses unprimed seats.
-                        let seats = seat_limit.min(self.server.seats().len());
+                        let seats = seat_limit.min(self.state.core.server.seats().len());
                         for seat in 0..seats {
                             self.post(seat, &command, &mut console)?;
                         }
@@ -3121,11 +2988,13 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             b"exceptdel" => BanOrder::Delete { exception: true },
             _ => BanOrder::Flush,
         };
-        let argv: Vec<Vec<u8>> = (0..self.console.tokens.count())
-            .map(|i| self.console.tokens.arg(i).to_vec())
+        let argv: Vec<Vec<u8>> = (0..self.state.core.console.tokens.count())
+            .map(|i| self.state.core.console.tokens.arg(i).to_vec())
             .collect();
         let argv_refs: Vec<&[u8]> = argv.iter().map(Vec::as_slice).collect();
         let seats: Vec<BanSeat<'_>> = self
+            .state
+            .core
             .server
             .seats()
             .iter()
@@ -3151,20 +3020,22 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 }
             })
             .collect();
-        let ban_file = self.console.cvars.string(b"sv_banFile").to_vec();
+        let ban_file = self.state.core.console.cvars.string(b"sv_banFile").to_vec();
         let ban_facts = BanFacts {
             running,
             ban_file: !ban_file.is_empty(),
             seats: &seats,
         };
-        let mut resolve = |text: &[u8]| self.engine.spell(text);
-        let outcome = self
-            .server
-            .lobby_mut()
-            .bans(order, &argv_refs, &ban_facts, &mut resolve);
+        let mut resolve = |text: &[u8]| self.state.core.engine.spell(text);
+        let outcome =
+            self.state
+                .core
+                .server
+                .lobby_mut()
+                .bans(order, &argv_refs, &ban_facts, &mut resolve);
         console.extend(outcome.console);
         if let Some(file) = outcome.file {
-            let game = self.console.cvars.string(b"fs_game").to_vec();
+            let game = self.state.core.console.cvars.string(b"fs_game").to_vec();
             let mut path = if game.is_empty() {
                 b"baseoa".to_vec()
             } else {
@@ -3174,19 +3045,28 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             path.extend_from_slice(&ban_file);
             match file {
                 BanFile::Read => {
-                    if let Some((handle, len)) = self.engine.fs_open_read(&path) {
+                    if let Some((handle, len)) = self.state.core.engine.fs_open_read(&path) {
                         let mut bytes = alloc::vec![0u8; len];
-                        let read = self.engine.fs_read(handle, &mut bytes);
+                        let read = self.state.core.engine.fs_read(handle, &mut bytes);
                         bytes.truncate(read.max(0) as usize);
-                        self.engine.fs_close(handle);
-                        let mut resolve = |text: &[u8]| self.engine.spell(text);
-                        self.server.lobby_mut().read_bans(&bytes, &mut resolve);
+                        self.state.core.engine.fs_close(handle);
+                        let mut resolve = |text: &[u8]| self.state.core.engine.spell(text);
+                        self.state
+                            .core
+                            .server
+                            .lobby_mut()
+                            .read_bans(&bytes, &mut resolve);
                     }
                 }
                 BanFile::Write(text) => {
-                    if let Some(handle) = self.engine.fs_open_write(&path, FsWriteMode::Write) {
-                        self.engine.fs_write(handle, &text);
-                        self.engine.fs_close(handle);
+                    if let Some(handle) = self
+                        .state
+                        .core
+                        .engine
+                        .fs_open_write(&path, FsWriteMode::Write)
+                    {
+                        self.state.core.engine.fs_write(handle, &text);
+                        self.state.core.engine.fs_close(handle);
                     }
                 }
             }
@@ -3219,11 +3099,11 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     ) -> Result<OperatorHostOutcome, Fault> {
         let name = OPERATOR_COMMANDS[op];
         let map_family = matches!(name, b"map" | b"devmap" | b"spmap" | b"spdevmap");
-        let map_present = if map_family && self.console.tokens.count() >= 2 {
-            let expanded = server::map_file_name(self.console.tokens.arg(1));
-            match self.engine.fs_open_read(&expanded) {
+        let map_present = if map_family && self.state.core.console.tokens.count() >= 2 {
+            let expanded = server::map_file_name(self.state.core.console.tokens.arg(1));
+            match self.state.core.engine.fs_open_read(&expanded) {
                 Some((file, _len)) => {
-                    self.engine.fs_close(file);
+                    self.state.core.engine.fs_close(file);
                     true
                 }
                 None => false,
@@ -3234,16 +3114,17 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         let order_facts = OrderFacts {
             // `sv_gametype` is the `g_gametype` cvar
             // (sv_init.c:757).
-            gametype: self.console.cvars.integer(b"g_gametype"),
-            warmup: self.console.cvars.value(b"g_doWarmup") != 0.0,
+            gametype: self.state.core.console.cvars.integer(b"g_gametype"),
+            warmup: self.state.core.console.cvars.value(b"g_doWarmup") != 0.0,
             changed: facts.changed,
             same_frame: facts.same_frame,
             map_present,
         };
-        let Some(outcome) =
-            self.server
-                .operator_orders(&self.console.tokens, domain_facts, &order_facts)
-        else {
+        let Some(outcome) = self.state.core.server.operator_orders(
+            &self.state.core.console.tokens,
+            domain_facts,
+            &order_facts,
+        ) else {
             return Err(Fault::Fatal(alloc::format!(
                 "operator command {} is not the domain's",
                 String::from_utf8_lossy(name)
@@ -3278,8 +3159,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     // The zombie stamp, after each drop as C
                     // stamps it (`cl->lastPacketTime =
                     // svs.time`).
-                    let now = self.server.clocks().server_time;
-                    if let Some(slot) = self.server.seats_mut().get_mut(seat) {
+                    let now = self.state.core.server.clocks().server_time;
+                    if let Some(slot) = self.state.core.server.seats_mut().get_mut(seat) {
                         slot.timing.last_packet_at = now;
                     }
                 }
@@ -3314,9 +3195,9 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// as trap dispatch performs a set-configstring.
     fn post_warmup_configstring(&mut self, at: i32, console: &mut Vec<Line>) -> Result<(), Fault> {
         const CS_WARMUP: usize = 5;
-        let readers: Vec<Reader> = (0..self.server.seats().len())
+        let readers: Vec<Reader> = (0..self.state.core.server.seats().len())
             .map(|seat| Reader {
-                standing: match self.server.seats()[seat].state {
+                standing: match self.state.core.server.seats()[seat].state {
                     SeatState::Primed => Standing::Loading,
                     SeatState::Active => Standing::Present,
                     _ => Standing::Away,
@@ -3326,6 +3207,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             .collect();
         let text = alloc::format!("{at}");
         let tell = self
+            .state
+            .core
             .server
             .post_configstring(CS_WARMUP, text.as_bytes(), true, &readers)
             .map_err(|_| {
@@ -3333,6 +3216,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             })?;
         if let Some(seats) = tell {
             let lines: Vec<Vec<u8>> = self
+                .state
+                .core
                 .server
                 .bulletin()
                 .notices(CS_WARMUP)
@@ -3392,7 +3277,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             }
             AuthorizeAddress::Cached(peer) => peer,
         };
-        let (ip, name) = match self.server.seats().get(seat) {
+        let (ip, name) = match self.state.core.server.seats().get(seat) {
             Some(slot) => {
                 let ip = match slot.occupant {
                     SeatOccupant::Client(peer) => peer.address,
@@ -3428,8 +3313,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         line: &[u8],
         facts: &OperatorHostFacts<'_>,
     ) -> Result<OperatorHostOutcome, Fault> {
-        let outcome = self.console.execute(line);
+        let outcome = self.state.core.console.execute(line);
         let mut console: Vec<Line> = self
+            .state
+            .core
             .console
             .out
             .take()
@@ -3453,7 +3340,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 console,
             }),
             ConsoleOutcome::Unclaimed => {
-                if self.console.cvars.integer(b"sv_running") != 0 {
+                if self.state.core.console.cvars.integer(b"sv_running") != 0 {
                     self.game_command(line)?;
                     self.drain_trap_console(&mut console);
                 }
@@ -3486,12 +3373,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     }
 
     fn drain_console_out(&mut self, console: &mut Vec<Vec<u8>>) {
-        console.extend(self.console.out.take());
+        console.extend(self.state.core.console.out.take());
     }
 
     /// Trap-printed lines into a lifecycle console.
     fn drain_trap_lines(&mut self, console: &mut Vec<Vec<u8>>) {
-        console.extend(core::mem::take(&mut self.trap_console));
+        console.extend(core::mem::take(&mut self.state.core.lines));
     }
 
     /// `Line`s from a seat operation into a lifecycle
@@ -3507,9 +3394,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// commands refused ROM cvars and latched-variable
     /// restarts looped spawn in scenes (M3.12).
     fn cvar_set(&mut self, name: &[u8], value: &[u8], console: &mut Vec<Vec<u8>>) {
-        self.console
-            .cvars
-            .set(name, Some(value), true, &mut self.console.out);
+        self.state.core.console.cvars.set(
+            name,
+            Some(value),
+            true,
+            &mut self.state.core.console.out,
+        );
         self.drain_console_out(console);
     }
 
@@ -3552,7 +3442,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             dedicated: false,
             standalone: false,
             running: self.running,
-            max_clients: self.server.seats().len() as i32,
+            max_clients: self.state.core.server.seats().len() as i32,
             max_clients_modified: false,
             frame_time: 0,
             milliseconds: 0,
@@ -3573,19 +3463,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// shutdown call, module unload, located layout
     /// forgotten. No-op with no game.
     fn shutdown_game_progs_inner(&mut self, console: &mut Vec<Vec<u8>>) -> Result<(), Fault> {
-        if !self.game_loaded {
+        if self.game.is_none() {
             return Ok(());
         }
-        self.call_game(GameCall::Shutdown { restart: false })?;
+        let result = self.shutdown_game(false);
         self.drain_trap_lines(console);
-        if let Some(guest) = self.game.guest_mut() {
-            let data = guest.data().to_vec();
-            self.engine.transcript_free(&data);
-        }
-        self.game.unload();
-        self.game_loaded = false;
-        self.located = None;
-        Ok(())
+        result
     }
 
     /// Settle frames: `GAME_RUN_FRAME` at the map clock,
@@ -3598,14 +3481,14 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         count: i32,
     ) -> Result<(), Fault> {
         for _ in 0..count {
-            let time = self.server.clocks().map_time;
-            self.call_game(GameCall::RunFrame { time })?;
+            let time = self.state.core.server.clocks().map_time;
+            self.frame_step(FrameStep::Tick { time })?;
             self.drain_trap_lines(console);
             if bot && self.cvar_int(b"bot_enable") != 0 {
-                self.call_game(GameCall::BotAiStartFrame { time })?;
+                self.frame_step(FrameStep::Begin { time })?;
                 self.drain_trap_lines(console);
             }
-            let clocks = self.server.clocks_mut();
+            let clocks = self.state.core.server.clocks_mut();
             clocks.map_time = clocks.map_time.wrapping_add(100);
             clocks.server_time = clocks.server_time.wrapping_add(100);
         }
@@ -3625,16 +3508,16 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         kill_bots: bool,
         restart_delay: Option<i32>,
     ) -> Result<(), Fault> {
-        for seat in self.server.connected_seats() {
-            if self.server.seats()[seat].state < SeatState::Connected {
+        for seat in self.state.core.server.connected_seats() {
+            if self.state.core.server.seats()[seat].state < SeatState::Connected {
                 continue;
             }
-            let is_bot = self.server.seats()[seat].is_bot();
+            let is_bot = self.state.core.server.seats()[seat].is_bot();
             if restart_delay.is_some() {
                 let mut lines = Vec::new();
                 self.post(seat, b"map_restart\n", &mut lines)?;
                 Self::merge_lines(console, lines);
-                if self.server.seats()[seat].state < SeatState::Connected {
+                if self.state.core.server.seats()[seat].state < SeatState::Connected {
                     continue;
                 }
             } else if kill_bots && is_bot {
@@ -3642,16 +3525,18 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 Self::merge_lines(console, outcome.console);
                 continue;
             }
-            let was_active = self.server.seats()[seat].state == SeatState::Active;
-            let last_cmd = self.server.seats()[seat].last_usercmd;
-            let answer = self.call_game(GameCall::ClientConnect {
+            let was_active = self.state.core.server.seats()[seat].state == SeatState::Active;
+            let last_cmd = self.state.core.server.seats()[seat].last_usercmd;
+            let answer = self.client_connect_game(
                 seat,
-                first_time: false,
-                is_bot,
-            })?;
+                ConnectInfo {
+                    first_time: false,
+                    is_bot,
+                },
+            )?;
             self.drain_trap_lines(console);
             match answer {
-                GameAnswer::Refused(reason) => {
+                Admission::Refuse(reason) => {
                     let outcome = self.drop_client(seat, &reason)?;
                     Self::merge_lines(console, outcome.console);
                     if let Some(delay) = restart_delay {
@@ -3674,22 +3559,18 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                         )?;
                         Self::merge_lines(console, outcome.console);
                     } else if is_bot {
-                        let slot = &mut self.server.seats_mut()[seat];
+                        let slot = &mut self.state.core.server.seats_mut()[seat];
                         slot.state = SeatState::Active;
                         slot.snapshot.delta_message = -1;
                         slot.timing.last_snapshot_at = 0;
                         // `ent->s.number = i` (sv_init.c:668).
-                        if let (Some(located), Some(guest)) = (self.located, self.game.guest_mut())
-                        {
-                            let at = located.entities.base
-                                + seat * located.entities.stride
-                                + located.entities.fields.number;
-                            guest.set_word(at as u32, seat as i32);
-                        }
-                        self.call_game(GameCall::ClientBegin { seat })?;
+                        self.state
+                            .store
+                            .set_entity_word(seat, |fields| fields.number, seat as i32);
+                        self.client_begin_game(seat)?;
                         self.drain_trap_lines(console);
                     } else {
-                        self.server.seats_mut()[seat].state = SeatState::Connected;
+                        self.state.core.server.seats_mut()[seat].state = SeatState::Connected;
                     }
                 }
             }
@@ -3702,7 +3583,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// serverinfo configstrings. `SS_GAME` is the
     /// caller's next settle.
     fn publish_info(&mut self, facts: &LifecycleFacts, console: &mut Vec<Vec<u8>>) {
-        let checksums = self.engine.fs_checksums();
+        let checksums = self.state.core.engine.fs_checksums();
         if facts.pure {
             self.cvar_set(b"sv_paks", &checksums.loaded, console);
             if checksums.loaded.is_empty() {
@@ -3713,8 +3594,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             }
             self.cvar_set(b"sv_pakNames", &checksums.loaded_names, console);
             for name in [&b"vm/cgame.qvm"[..], &b"vm/ui.qvm"[..]] {
-                if let Some((file, _len)) = self.engine.fs_open_read(name) {
-                    self.engine.fs_close(file);
+                if let Some((file, _len)) = self.state.core.engine.fs_open_read(name) {
+                    self.state.core.engine.fs_close(file);
                 }
             }
         } else {
@@ -3727,28 +3608,34 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             &checksums.referenced_names,
             console,
         );
-        let systeminfo =
-            self.console
-                .cvars
-                .info_string(flag::SYSTEMINFO, true, &mut self.console.out);
+        let systeminfo = self.state.core.console.cvars.info_string(
+            flag::SYSTEMINFO,
+            true,
+            &mut self.state.core.console.out,
+        );
         self.drain_console_out(console);
-        let serverinfo =
-            self.console
-                .cvars
-                .info_string(flag::SERVERINFO, false, &mut self.console.out);
+        let serverinfo = self.state.core.console.cvars.info_string(
+            flag::SERVERINFO,
+            false,
+            &mut self.state.core.console.out,
+        );
         self.drain_console_out(console);
         // Still SS_LOADING: entries change only, the
         // gamestate carries them (live = false).
-        let readers: Vec<Reader> = (0..self.server.seats().len())
+        let readers: Vec<Reader> = (0..self.state.core.server.seats().len())
             .map(|_| Reader {
                 standing: Standing::Away,
                 hides_server_info: false,
             })
             .collect();
         let _ = self
+            .state
+            .core
             .server
             .post_configstring(1, &systeminfo, false, &readers);
         let _ = self
+            .state
+            .core
             .server
             .post_configstring(0, &serverinfo, false, &readers);
     }
@@ -3762,9 +3649,9 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     fn final_message(&mut self, message: &[u8], console: &mut Vec<Vec<u8>>) -> Result<(), Fault> {
         let facts = self.lifecycle_facts();
         for _ in 0..2 {
-            for seat in self.server.connected_seats() {
+            for seat in self.state.core.server.connected_seats() {
                 let loopback = matches!(
-                    self.server.seats()[seat].occupant,
+                    self.state.core.server.seats()[seat].occupant,
                     SeatOccupant::Client(peer) if peer.kind == server::peer_kind::LOOPBACK
                 );
                 if !loopback {
@@ -3779,7 +3666,9 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                     self.post(seat, &disconnect, &mut lines)?;
                     Self::merge_lines(console, lines);
                 }
-                self.server.seats_mut()[seat].timing.last_snapshot_at = 0;
+                self.state.core.server.seats_mut()[seat]
+                    .timing
+                    .last_snapshot_at = 0;
                 self.forced_snapshot(seat, &facts, console)?;
             }
         }
@@ -3794,40 +3683,30 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         facts: &LifecycleFacts,
         console: &mut Vec<Vec<u8>>,
     ) -> Result<(), Fault> {
-        let (Some(located), Some(space)) = (self.located, self.space.as_ref()) else {
+        if self.state.core.space.is_none() || self.state.store.located().is_none() {
             return Ok(());
-        };
-        let Some(guest) = self.game.guest_mut() else {
-            return Ok(());
-        };
-        // Split borrows: guest from the game, space and
-        // server from their fields. The world borrows
-        // the guest slice; the snapshot call borrows
-        // the rest of the host, so compose through the
-        // domain and transmit here rather than calling
-        // `send_client_snapshot` (which would re-borrow
-        // the game field the guest came from).
+        }
         let snapshot_facts = SnapshotFacts {
             now_ms: facts.milliseconds,
             pad_packets: 0,
             server_flags: self.snap_flag as u32,
-            no_areas: self.trap_facts.no_areas,
+            no_areas: self.state.core.facts.no_areas,
             game_running: !self.loading,
             rate: server::RateFacts {
-                max_rate: self.console.cvars.integer(b"sv_maxRate"),
-                min_rate: self.console.cvars.integer(b"sv_minRate"),
+                max_rate: self.state.core.console.cvars.integer(b"sv_maxRate"),
+                min_rate: self.state.core.console.cvars.integer(b"sv_minRate"),
                 timescale: 1.0,
-                lan_force_rate: self.console.cvars.integer(b"sv_lanForceRate") != 0,
+                lan_force_rate: self.state.core.console.cvars.integer(b"sv_lanForceRate") != 0,
             },
             lan: &[],
         };
         let composed = {
-            let mut world = SnapshotWorld {
-                guest: server::GuestEntities::new(guest.data_mut(), located.entities),
-                players: located.players,
-                space,
-            };
-            self.server
+            let state = &mut self.state;
+            let space = state.core.space.as_ref().expect("checked above");
+            let mut world = state.store.world(space).expect("checked above");
+            state
+                .core
+                .server
                 .compose_snapshot(seat, &mut world, &snapshot_facts)
                 .map_err(snapshot_fault)?
         };
@@ -3877,7 +3756,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                 stage,
                 checksum,
             } => {
-                if !lifecycle::resume_matches(&stage, &result) {
+                if !super::lifecycle::resume_matches(&stage, &result) {
                     // Shim bug: keep the sequence so the
                     // right result can still land.
                     return Self::raise_outcome(
@@ -3936,7 +3815,11 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                                     console,
                                 );
                             }
-                            let bound = self.server.startup(effective_max, facts.dedicated);
+                            let bound = self
+                                .state
+                                .core
+                                .server
+                                .startup(effective_max, facts.dedicated);
                             if let Some(write) = bound.write {
                                 self.cvar_set(
                                     b"sv_maxclients",
@@ -3946,13 +3829,15 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                             }
                             self.initialized = true;
                             self.running = true;
-                            if self.console.cvars.integer(b"sv_killserver") != 0 {
+                            if self.state.core.console.cvars.integer(b"sv_killserver") != 0 {
                                 self.cvar_set(b"sv_killserver", b"0", &mut console);
                             }
                             self.cvar_set(b"sv_running", b"1", &mut console);
                             joined = true;
                         } else if facts.max_clients_modified {
                             let bound = self
+                                .state
+                                .core
                                 .server
                                 .change_max_clients(effective_max, facts.dedicated);
                             if let Some(write) = bound.write {
@@ -3965,15 +3850,20 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                         }
                         // Snapshot entities on the hunk,
                         // counter reset (sv_init.c:559).
-                        let seats = self.server.seats().len();
-                        self.server.resize_snapshot_entities(seats, facts.dedicated);
+                        let seats = self.state.core.server.seats().len();
+                        self.state
+                            .core
+                            .server
+                            .resize_snapshot_entities(seats, facts.dedicated);
                         self.snap_flag ^= 4;
                         self.cvar_set(b"nextmap", b"map_restart 0", &mut console);
-                        let map_time = self.server.clocks().map_time;
-                        for seat in self.server.connected_seats() {
-                            self.server.seats_mut()[seat].timing.old_server_time = map_time;
+                        let map_time = self.state.core.server.clocks().map_time;
+                        for seat in self.state.core.server.connected_seats() {
+                            self.state.core.server.seats_mut()[seat]
+                                .timing
+                                .old_server_time = map_time;
                         }
-                        self.server.clear_level();
+                        self.state.core.server.clear_level();
                         self.cvar_set(b"cl_paused", b"0", &mut console);
                         self.checksum_feed =
                             (((facts.checksum_rand[0] << 16) ^ facts.checksum_rand[1]) as i32)
@@ -4024,7 +3914,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                         {
                             *checksum = Some(loaded);
                         }
-                        self.entity_parse = (entity_string, 0);
+                        self.state.core.map_entities = entity_string;
                         // InitGame writes (sv_init.c:595-616),
                         // before the game loads.
                         self.cvar_set(b"mapname", &map, &mut console);
@@ -4040,8 +3930,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                             &alloc::format!("{}", facts.frame_time).into_bytes(),
                             &mut console,
                         );
-                        if let Some(space) = self.space.as_ref() {
-                            let _ = self.server.clear_world(space);
+                        if let Some(space) = self.state.core.space.as_ref() {
+                            let _ = self.state.core.server.clear_world(space);
                         }
                         self.loading = true;
                         self.populate_trap_facts(&facts);
@@ -4063,48 +3953,17 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                                 if facts.bot_enable { b"1" } else { b"0" },
                                 &mut console,
                             );
-                            let image = match self.engine.fs_open_read(b"vm/qagame.qvm") {
-                                Some((file, len)) => {
-                                    let mut bytes = alloc::vec![0u8; len];
-                                    let read = self.engine.fs_read(file, &mut bytes);
-                                    bytes.truncate(read.max(0) as usize);
-                                    self.engine.fs_close(file);
-                                    bytes
-                                }
-                                None => {
-                                    return Err(Fault::Fatal(alloc::string::String::from(
-                                        "VM_Create on game failed",
-                                    )));
-                                }
-                            };
-                            self.game.load(&image)?;
-                            self.game_loaded = true;
-                            if let Some(guest) = self.game.guest_mut() {
-                                let data = guest.data().to_vec();
-                                let stack = data.len() as i32;
-                                self.engine.transcript_load(
-                                    &data,
-                                    false,
-                                    self.game.code_length(),
-                                    stack,
-                                );
-                            }
-                            self.located = None;
                             self.populate_trap_facts(&facts);
-                            self.call_game(GameCall::Init {
-                                level_time: self.server.clocks().map_time,
+                            self.spawn_game(InitInfo {
+                                level_time: self.state.core.server.clocks().map_time,
                                 random_seed: facts.milliseconds,
                                 restart: false,
                             })?;
                             self.drain_trap_lines(&mut console);
                             self.settle_frames(&mut console, true, 3)?;
                             // Baselines from the located guest.
-                            if let (Some(located), Some(guest)) =
-                                (self.located, self.game.guest_mut())
-                            {
-                                let mut entities =
-                                    server::GuestEntities::new(guest.data_mut(), located.entities);
-                                self.server.create_baselines(&mut entities);
+                            if let Some(mut entities) = self.state.store.entities() {
+                                self.state.core.server.create_baselines(&mut entities);
                             }
                             self.reconnect_seats(&mut console, order.kick_bots, None)?;
                             self.settle_frames(&mut console, true, 1)?;
@@ -4121,7 +3980,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                         self.populate_trap_facts(&facts);
                         // Heartbeat now (sv_init.c:725):
                         // arm in the past; the frame sends.
-                        self.server.clocks_mut().next_heartbeat = -9999999;
+                        self.state.core.server.clocks_mut().next_heartbeat = -9999999;
                         self.set_spawn_stage(SpawnStage::Finish);
                         LifecycleOutcome {
                             step: Step::Request(EngineRequest::HunkSetMark),
@@ -4202,7 +4061,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
                             self.pending_sequence = None;
                             return Self::raise_outcome(fault, console);
                         }
-                        self.server.clear_all();
+                        self.state.core.server.clear_all();
                         self.initialized = false;
                         self.running = false;
                         self.loading = false;
@@ -4241,28 +4100,20 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     // fact-taking entries directly.
 
     fn cvar_int(&self, name: &[u8]) -> i32 {
-        self.console.cvars.integer(name)
+        self.state.core.console.cvars.integer(name)
     }
 
     fn cvar_text(&self, name: &[u8]) -> Vec<u8> {
-        self.console.cvars.string(name).to_vec()
+        self.state.core.console.cvars.string(name).to_vec()
     }
 
     /// Each seat's score from the guest
     /// (`persistant[PERS_SCORE]`, byte 248 of the player
     /// state), zero without a located game.
     fn seat_scores(&mut self) -> Vec<i32> {
-        let count = self.server.seats().len();
-        let Some(located) = self.located else {
-            return alloc::vec![0; count];
-        };
-        let Some(guest) = self.game.guest_mut() else {
-            return alloc::vec![0; count];
-        };
+        let count = self.state.core.server.seats().len();
         (0..count)
-            .map(|seat| {
-                guest.word((located.players.base + seat * located.players.stride + 248) as u32)
-            })
+            .map(|seat| self.state.store.player_word(seat, 248))
             .collect()
     }
 
@@ -4270,6 +4121,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// bot and free seats read as not LAN.
     fn seat_lan(&mut self) -> Vec<bool> {
         let peers: Vec<Option<Peer>> = self
+            .state
+            .core
             .server
             .seats()
             .iter()
@@ -4280,7 +4133,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             .collect();
         peers
             .into_iter()
-            .map(|peer| peer.is_some_and(|peer| self.engine.classify(&peer).1))
+            .map(|peer| peer.is_some_and(|peer| self.state.core.engine.classify(&peer).1))
             .collect()
     }
 
@@ -4289,12 +4142,12 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             now_ms,
             pad_packets: self.cvar_int(b"sv_padPackets"),
             server_flags: self.snap_flag as u32,
-            no_areas: self.trap_facts.no_areas,
+            no_areas: self.state.core.facts.no_areas,
             game_running: self.running && !self.loading,
             rate: server::RateFacts {
                 max_rate: self.cvar_int(b"sv_maxRate"),
                 min_rate: self.cvar_int(b"sv_minRate"),
-                timescale: self.console.cvars.value(b"timescale"),
+                timescale: self.state.core.console.cvars.value(b"timescale"),
                 lan_force_rate: self.cvar_int(b"sv_lanForceRate") != 0,
             },
             lan,
@@ -4303,7 +4156,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
 
     fn intake_facts(&self, ext: &PacketExternal) -> IntakeFacts {
         IntakeFacts {
-            now: self.server.clocks().server_time,
+            now: self.state.core.server.clocks().server_time,
             generation: server::Generation {
                 current: self.server_id,
                 restarted: self.restarted_server_id,
@@ -4345,10 +4198,11 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         let rcon_password = self.cvar_text(b"rconPassword");
         let private_password = self.cvar_text(b"sv_privatePassword");
         let strict = self.cvar_text(b"sv_strictAuth");
-        let serverinfo =
-            self.console
-                .cvars
-                .info_string(flag::SERVERINFO, false, &mut self.console.out);
+        let serverinfo = self.state.core.console.cvars.info_string(
+            flag::SERVERINFO,
+            false,
+            &mut self.state.core.console.out,
+        );
         let protocol = self.cvar_int(b"com_protocol");
         let legacy = self.cvar_int(b"com_legacyprotocol");
         let authorize_game: &[u8] = if game_dir.is_empty() {
@@ -4378,7 +4232,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         let facts = PacketFacts {
             clock: server::lobby::Clock {
                 ms: ext.clock_ms,
-                server_time: self.server.clocks().server_time,
+                server_time: self.state.core.server.clocks().server_time,
             },
             browser: server::Facts {
                 gamename: &gamename,
@@ -4397,10 +4251,16 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             scores: &scores,
             serverinfo: &serverinfo,
             single_player: self.cvar_int(b"g_gametype") == 2
-                || self.console.cvars.value(b"ui_singlePlayerActive") != 0.0,
+                || self
+                    .state
+                    .core
+                    .console
+                    .cvars
+                    .value(b"ui_singlePlayerActive")
+                    != 0.0,
             rcon_password: &rcon_password,
-            min_ping: self.console.cvars.value(b"sv_minPing"),
-            max_ping: self.console.cvars.value(b"sv_maxPing"),
+            min_ping: self.state.core.console.cvars.value(b"sv_minPing"),
+            max_ping: self.state.core.console.cvars.value(b"sv_maxPing"),
             reconnect_limit: self.cvar_int(b"sv_reconnectlimit"),
             protocol,
             legacy_protocol: legacy,
@@ -4422,7 +4282,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// `SV_Frame` as the binder entry runs it.
     pub fn frame_entry(&mut self, msec: i32, ext: &FrameExternal) -> Result<FrameOutcome, Fault> {
         let lan = self.seat_lan();
-        let now_ms = self.engine.milliseconds();
+        let now_ms = self.state.core.engine.milliseconds();
         let master_names: Vec<&[u8]> = ext
             .master_names
             .iter()
@@ -4437,20 +4297,24 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         // client and its messages stay pre-restart forever.
         let serverinfo_owned = match &ext.serverinfo {
             Some(text) => Some(text.clone()),
-            None if self.console.cvars.modified_flags & flag::SERVERINFO != 0 => Some(
-                self.console
-                    .cvars
-                    .info_string(flag::SERVERINFO, false, &mut self.console.out),
-            ),
+            None if self.state.core.console.cvars.modified_flags & flag::SERVERINFO != 0 => {
+                Some(self.state.core.console.cvars.info_string(
+                    flag::SERVERINFO,
+                    false,
+                    &mut self.state.core.console.out,
+                ))
+            }
             None => None,
         };
         let systeminfo_owned = match &ext.systeminfo {
             Some(text) => Some(text.clone()),
-            None if self.console.cvars.modified_flags & flag::SYSTEMINFO != 0 => Some(
-                self.console
-                    .cvars
-                    .info_string(flag::SYSTEMINFO, true, &mut self.console.out),
-            ),
+            None if self.state.core.console.cvars.modified_flags & flag::SYSTEMINFO != 0 => {
+                Some(self.state.core.console.cvars.info_string(
+                    flag::SYSTEMINFO,
+                    true,
+                    &mut self.state.core.console.out,
+                ))
+            }
             None => None,
         };
         let facts = FrameFacts {
@@ -4460,7 +4324,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
             cl_paused: ext.cl_paused,
             sv_paused: self.cvar_int(b"sv_paused") != 0,
             fps: self.cvar_int(b"sv_fps"),
-            fps_value: self.console.cvars.value(b"sv_fps"),
+            fps_value: self.state.core.console.cvars.value(b"sv_fps"),
             dedicated: ext.dedicated != 0,
             bot_enable: self.cvar_int(b"bot_enable") != 0,
             timeout_secs: self.cvar_int(b"sv_timeout"),
@@ -4478,10 +4342,10 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         // The info strings settled into configstrings;
         // clear their modified flags as C does.
         if serverinfo_owned.is_some() {
-            self.console.cvars.modified_flags &= !flag::SERVERINFO;
+            self.state.core.console.cvars.modified_flags &= !flag::SERVERINFO;
         }
         if systeminfo_owned.is_some() {
-            self.console.cvars.modified_flags &= !flag::SYSTEMINFO;
+            self.state.core.console.cvars.modified_flags &= !flag::SYSTEMINFO;
         }
         Ok(outcome)
     }
@@ -4489,7 +4353,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     /// `SV_SendQueuedPackets` entry.
     pub fn send_queued_entry(&mut self) -> Result<QueuedOutcome, Fault> {
         let lan = self.seat_lan();
-        let now_ms = self.engine.milliseconds();
+        let now_ms = self.state.core.engine.milliseconds();
         let ext = PacketExternal {
             clock_ms: now_ms,
             from_text: Vec::new(),
@@ -4529,6 +4393,8 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         // table's address column carries it (found M4.2:
         // Rust printed blank). Nobody spells empty.
         let occupants: Vec<SeatOccupant> = self
+            .state
+            .core
             .server
             .seats()
             .iter()
@@ -4537,7 +4403,7 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         let addresses: Vec<Vec<u8>> = occupants
             .into_iter()
             .map(|occupant| match occupant {
-                SeatOccupant::Client(peer) => self.engine.classify(&peer).0,
+                SeatOccupant::Client(peer) => self.state.core.engine.classify(&peer).0,
                 SeatOccupant::Bot => b"bot".to_vec(),
                 SeatOccupant::Nobody => Vec::new(),
             })
@@ -4559,17 +4425,17 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
         if !self.running || self.loading {
             return Ok(false);
         }
-        let line = self.console.tokens.line().to_vec();
+        let line = self.state.core.console.tokens.line().to_vec();
         self.game_command(&line)
     }
 
     /// `SV_FrameMsec`: 1 before `sv_fps` is registered
     /// (before `SV_Init`), as C answers for a null cvar.
     pub fn frame_msec_entry(&self) -> i32 {
-        if self.console.cvars.find(b"sv_fps").is_none() {
+        if self.state.core.console.cvars.find(b"sv_fps").is_none() {
             return 1;
         }
-        self.frame_msec(Some(self.console.cvars.value(b"sv_fps")))
+        self.frame_msec(Some(self.state.core.console.cvars.value(b"sv_fps")))
     }
 
     /// Whether a lifecycle sequence is between requests;
@@ -4579,28 +4445,29 @@ impl<E: Engine, G: Game> ServerHost<E, G> {
     }
 
     pub fn populate_trap_facts(&mut self, facts: &LifecycleFacts) {
-        let serverinfo =
-            self.console
-                .cvars
-                .info_string(flag::SERVERINFO, false, &mut self.console.out);
-        let warnings = self.console.out.take();
-        self.trap_console.extend(warnings);
-        self.trap_facts.max_clients = if self.server.seats().is_empty() {
+        let serverinfo = self.state.core.console.cvars.info_string(
+            flag::SERVERINFO,
+            false,
+            &mut self.state.core.console.out,
+        );
+        let warnings = self.state.core.console.out.take();
+        self.state.core.lines.extend(warnings);
+        self.state.core.facts.max_clients = if self.state.core.server.seats().is_empty() {
             facts.max_clients
         } else {
-            self.server.seats().len() as i32
+            self.state.core.server.seats().len() as i32
         };
         // `live` is SS_GAME or restarting (configstring
         // posts broadcast); loading is SS_LOADING.
-        self.trap_facts.live = (self.running && !self.loading) || self.restarting;
-        self.trap_facts.loading = self.loading;
-        self.trap_facts.dedicated = facts.dedicated;
-        self.trap_facts.trig = facts.trig;
-        self.trap_facts.atan2 = facts.atan2;
-        self.trap_facts.real_time = facts.real_time;
-        self.trap_facts.real_time_fields = facts.real_time_fields;
-        self.trap_facts.serverinfo = serverinfo;
-        self.trap_facts.harness_seed = facts.harness_seed;
+        self.state.core.facts.live = (self.running && !self.loading) || self.restarting;
+        self.state.core.facts.loading = self.loading;
+        self.state.core.facts.dedicated = facts.dedicated;
+        self.state.core.facts.trig = facts.trig;
+        self.state.core.facts.atan2 = facts.atan2;
+        self.state.core.facts.real_time = facts.real_time;
+        self.state.core.facts.real_time_fields = facts.real_time_fields;
+        self.state.core.facts.serverinfo = serverinfo;
+        self.state.core.facts.harness_seed = facts.harness_seed;
     }
 }
 

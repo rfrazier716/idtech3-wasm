@@ -22,8 +22,8 @@ use client::{ClientCore, Effect, Effects, ScreenCall, ScreenFacts, Step, StereoF
 use qvm::{Activation, Exit, GuestMemory, Module, ModuleError};
 
 use super::{FrameArgs, Request, RetainedServices};
+use crate::guest::{BufferFill, GuestAccess, Trap};
 use crate::output::Fault;
-use crate::server_host::{BufferFill, GuestAccess, Trap};
 
 /// One entry into the cgame module (`cgameExport_t`, cg_public.h).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

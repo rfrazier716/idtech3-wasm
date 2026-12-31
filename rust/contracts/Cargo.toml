@@ -1,0 +1,13 @@
+[package]
+name = "idt3-contracts"
+version = "0.0.0"
+description = "Game contracts: the traits a game implements, the capability contexts the host gives it, ids, handles and GameFault"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "contracts"
+
+[dependencies]
+abi = { package = "idt3-abi", path = "../abi" }

@@ -13,6 +13,7 @@ name = "bot-dry-run"
 version = "0.0.0"
 dependencies = [
  "idt3-collision",
+ "idt3-contracts",
  "idt3-runtime",
  "idt3-server",
  "idt3-vfs",
@@ -50,6 +51,26 @@ name = "idt3-collision"
 version = "0.0.0"
 dependencies = [
  "idt3-formats",
+]
+
+[[package]]
+name = "idt3-contracts"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
+]
+
+[[package]]
+name = "idt3-engine"
+version = "0.0.0"
+dependencies = [
+ "idt3-abi",
+ "idt3-collision",
+ "idt3-contracts",
+ "idt3-formats",
+ "idt3-netcode",
+ "idt3-server",
+ "idt3-vfs",
 ]
 
 [[package]]
@@ -91,6 +112,8 @@ dependencies = [
  "idt3-bots",
  "idt3-client",
  "idt3-collision",
+ "idt3-contracts",
+ "idt3-engine",
  "idt3-formats",
  "idt3-netcode",
  "idt3-qvm",

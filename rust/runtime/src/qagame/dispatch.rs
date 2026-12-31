@@ -1,28 +1,33 @@
 //! Game trap dispatch: the `SV_GameSystemCalls` switch
-//! (sv_game.c:303) as host code. M3.7 fill: the 39 core traps
-//! answer here, the botlib ranges go to the adapter seam, and
-//! the 20 remainder traps (M3.8) take C's default arm until
-//! their slice lands, named in [`classify`].
+//! (sv_game.c:303) as adapter code, decoding each trap frame into a
+//! capability call on the scope the typed host lends
+//! (`engine::server::Scope`, reached through `ServerCtx::legacy`).
 //!
-//! The table. 58 non-botlib cases: 46 `G_*` plus 12 `TRAP_*`.
-//! Core (39): print, error, milliseconds, cvars (5), argv (2),
-//! fs (6), locate, drop/send client, configstrings (2),
-//! userinfo (2), link/unlink, trace (2 with capsule),
-//! contents, PVS (2), area entities, usercmd, entity token,
-//! real time, bot allocate/free — plus the three
-//! host-answered `BOTLIB_*` cases that never reach botlib
-//! (`GET_SNAPSHOT_ENTITY` sv_bot.c:629, `GET_CONSOLE_MESSAGE`
-//! sv_bot.c:571, `USER_COMMAND` sv_game.c:478). Remainder
-//! (M3.8, 20): send-console-command, entity contact (2),
-//! brush model, serverinfo, area portal state, areas
-//! connected, debug polygons (2), snapvector, and the 12
-//! math/memory `TRAP_*`. Every other `BOTLIB_*` number goes
-//! to the botlib adapter seam whole; the ranges are the
-//! `gameImport_t` blocks (g_public.h:233-383) minus the three
-//! host-answered cases, and a gap inside a block is unknown,
-//! as C's switch has no case for it. An unknown or remainder
-//! number is `Fault::Drop` with C's text (`Bad game system
-//! trap: %ld`, sv_game.c:858).
+//! Who answers a trap:
+//!
+//! - Contract traps (print, milliseconds, real time, cvars, argv,
+//!   file lists, configstrings, server commands, userinfo, usercmds,
+//!   serverinfo, `EXEC_APPEND` console text, and the world: link,
+//!   brush models, traces, contents, PVS, area queries, portals,
+//!   entity tokens) call the contract traits (`World`, `Net`,
+//!   `Cvars`, `Commands`, `Vfs`, `Clock`, `Log`) on a scope over the
+//!   guest's own memory, so entities are read from and linked into
+//!   the guest array at the moment of the trap, as C read
+//!   `sv.gentities`.
+//! - Legacy traps call the scope's legacy set only: botlib (every
+//!   `BOTLIB_*` number, the three host-answered ones included), bot
+//!   seat allocation, `EXEC_NOW`/`EXEC_INSERT` console text, the file
+//!   handle traps (handle numbers are the services' and guest
+//!   visible), debug polygons, and the re-entrant traps below.
+//! - Pure traps (`TRAP_*` math and memory, `G_SNAPVECTOR`,
+//!   `G_LOCATE_GAME_DATA`, the entity-token parse point) answer here.
+//!
+//! Every number not in [`classify`] is `Fault::Drop` with C's text
+//! (`Bad game system trap: %ld`, sv_game.c:858). No trap calls the
+//! game: a trap that needs a nested game call (`G_DROP_CLIENT`, a
+//! post that overflowed a seat, `BOTLIB_USER_COMMAND`, a captured bot
+//! client command) returns [`TrapStep::Nested`], and the module runs
+//! it below the suspended trap (`protocol` module docs).
 //!
 //! Observer order (ledger byte identity): the harness observer
 //! fires after dispatch returns, with the trap words and the
@@ -44,27 +49,22 @@
 //! post that overflowed, before the next seat's post; queueing
 //! defers a later overflow's drop past the posts that follow
 //! it. That ordering difference is observable only when two
-//! seats overflow in one trap, and is recorded in the M3.7
-//! progress entry rather than contorted around.
+//! seats overflow in one trap.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use collision::{Bounds as ClipBounds, Rules, Scratch, Space, Sweep, Trace, Vec3};
-use server::{
-    Bounds, Collision, DropStep, EntityFields, Found, GuestEntities, GuestLayout, NAME_LIMIT,
-    PlayerLayout, PostStep, Reader as BulletinReader, SeatEffect, SeatState, Server, Standing,
-    WorldError,
+use contracts::{Audience, CvarFlags, CvarHandle, EntityNum, Seat, TraceRequest, TraceResult};
+use engine::server::{
+    BotTrapAnswer, ExecWhen, FileHandle, FsSeek, FsWriteMode, LocatedData, MAX_FILE_HANDLES, Scope,
+    ServerState,
 };
+use server::{EntityFields, GuestLayout, PlayerLayout};
 
-use super::engine::{
-    Address, AddressKind, BotTrapAnswer, BotWorld, BspTrace, Engine, FileHandle, FsSeek,
-    FsWriteMode,
-};
-use super::game::{BufferFill, GameAnswer, GameCall, GuestAccess, Trap, TrapSink, TrapStep};
-use crate::console::Console;
+use super::protocol::{GameAnswer, GameCall, TrapSink, TrapStep};
 use crate::cvars::GuestCopy;
+use crate::guest::{BufferFill, GuestAccess, Trap};
 use crate::output::Fault;
 use crate::tokens::Tokens;
 
@@ -134,14 +134,9 @@ pub mod number {
 /// Who answers a trap number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrapOwner {
-    /// M3.7 core dispatch in this module.
+    /// Answered in this module.
     Core,
-    /// M3.8 remainder dispatch in this module. Until M3.8
-    /// lands these take the default arm, as the scaffold left
-    /// them; the classification names them so the slice can
-    /// find its work.
-    Remainder,
-    /// The botlib adapter seam (`Engine::bot_trap`), whole.
+    /// The botlib service (`Scope::botlib`), whole.
     Botlib,
     /// No case: `Fault::Drop`, C's default arm.
     Unknown,
@@ -228,157 +223,39 @@ pub fn classify(number: i32) -> TrapOwner {
     }
 }
 
-/// Where `LocateGameData` put the guest arrays
-/// (`SV_LocateGameData`, sv_game.c:264): entity base/stride/
-/// count and player-state base/stride, as guest offsets. The
-/// field layout is `EntityFields::SHARED`, verified against
-/// the C headers' `offsetof` values 2026-12-24 (cc 14.2.0,
-/// `engine/code` include path; the values are recorded in
-/// the test below and the M3.7 progress entry). Until the
-/// trap fires, world traps have no layout and answer as a
-/// clear miss / no-op, where C would read through a NULL
-/// `sv.gentities`; the game locates during `GAME_INIT`,
-/// before any other trap that needs it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LocatedData {
-    pub entities: GuestLayout,
-    pub players: PlayerLayout,
-}
-
-/// Plain values trap dispatch is judged with, read by the host
-/// entry from the console and spawn state before each game
-/// call. Never cvar pointers.
-#[derive(Clone, Debug)]
-pub struct TrapFacts {
-    /// `sv_maxclients->integer`: seat bounds every trap checks.
-    /// Zero means the entry has not populated facts yet
-    /// (spawn sequencing is M3.10); dispatch then bounds by
-    /// the seat array's size, which spawn sizes to
-    /// `sv_maxclients`.
-    pub max_clients: i32,
-    /// `sv.state == SS_GAME || sv.restarting`: configstring
-    /// posts broadcast (sv_init.c:129).
-    pub live: bool,
-    /// Still spawning: crowded-area link prints
-    /// (sv_world.c:464).
-    pub loading: bool,
-    /// `com_dedicated->integer`: broadcast `print` commands
-    /// echo to the console (sv_main.c:250). M3.7 fill
-    /// amendment: the scaffold facts had no way to name it.
-    pub dedicated: bool,
-    /// `cm_noAreas`: PVS ignores areas.
-    pub no_areas: bool,
-    /// Collision rules from cvars (`cm_noCurves` and friends),
-    /// as the binder assembles them today.
-    pub rules: Rules,
-    /// Platform `sin`/`cos` for turning brush entities, as
-    /// the binder passes musl's today (binder/src/clip.rs:94).
-    /// M3.7 fill amendment: the scaffold facts carried the
-    /// rules but not the trig the world probes borrow. The
-    /// default is the identity rotation, which is wrong for
-    /// a turning brush; the host entry sets the real pair
-    /// before any game call that can trace (M3.10 wiring).
-    pub trig: fn(f64) -> (f64, f64),
-    /// Platform `atan2` for `TRAP_ATAN2`, same provenance
-    /// as `trig`; the default answers zero, wrong until the
-    /// host entry sets the real one (M3.10 wiring).
-    pub atan2: fn(f64, f64) -> f64,
-    /// `Com_RealTime`'s answer at entry time: epoch seconds
-    /// and the nine `qtime_t` fields (common.c:769). M3.7
-    /// fill amendment: no engine service carries wall time,
-    /// and deriving it from `Sys_Milliseconds` is exact only
-    /// under the virtual clock; the caller reads both plain
-    /// values before the call, local or UTC as C judged.
-    pub real_time: i32,
-    pub real_time_fields: [i32; 9],
-    /// `Cvar_InfoString(CVAR_SERVERINFO)` for `G_GET_SERVERINFO`
-    /// (M3.8) — carried now so the facts shape is stable.
-    pub serverinfo: Vec<u8>,
-    /// `harness_seed` cvar, for bot RNG seeding at setup.
-    pub harness_seed: i32,
-}
-
-impl Default for TrapFacts {
-    fn default() -> Self {
-        TrapFacts {
-            max_clients: 0,
-            live: false,
-            loading: false,
-            dedicated: false,
-            no_areas: false,
-            rules: Rules::default(),
-            trig: |_| (0.0, 1.0),
-            atan2: |_, _| 0.0,
-            real_time: 0,
-            real_time_fields: [0; 9],
-            serverinfo: Vec::new(),
-            harness_seed: 0,
-        }
-    }
-}
-
 /// A trap suspended on a nested game call: what
-/// [`TrapSink::nested_done`] must finish, named by seat index.
+/// [`TrapSink::nested_done`] must finish.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingTrap {
     /// `G_DROP_CLIENT` (or a reliable-command overflow drop):
-    /// domain drop begun, disconnect call in flight; finish
-    /// and perform effects on completion, then answer zero.
-    DropClient { seat: usize, reason: Vec<u8> },
+    /// drop begun, disconnect call in flight; finish on
+    /// completion, then answer zero.
+    DropClient { seat: Seat, reason: Vec<u8> },
     /// `BOTLIB_USER_COMMAND`: usercmd recorded, think call in
     /// flight; nothing to settle, answer zero.
-    UserCommand { seat: usize },
+    UserCommand { seat: Seat },
     /// A captured botlib `BotClientCommand`: client command
     /// call in flight; then answer the botlib trap with
-    /// `value`, the adapter's return (M3.7 fill amendment:
-    /// the scaffold variant had nowhere to keep it).
+    /// `value`, the botlib's return.
     BotClientCommand {
-        seat: usize,
+        seat: Seat,
         command: Vec<u8>,
         value: i32,
     },
 }
 
-/// Trap dispatch while a game call is suspended. Holds split
-/// borrows of the host's fields, never the game itself (see
-/// `game.rs` module docs). Console lines the traps print
-/// (`G_PRINT`, crowded-area, tally overflow) accumulate in
-/// `console_lines` for the host entry to return, in order,
-/// interleaved with effects as C printed them. Developer
-/// lines lose their flag here: the lines are plain bytes, as
-/// the scaffold shaped them.
-pub struct Dispatch<'a, E: Engine> {
-    pub server: &'a mut Server,
-    pub engine: &'a mut E,
-    pub console: &'a mut Console,
-    pub traps: &'a mut Vec<Trap>,
-    /// The tokenized command the argv traps read; dispatch
-    /// rewrites it for a captured bot client command, as
-    /// `SV_ExecuteClientCommand` tokenizes before the game
-    /// call (M3.7 fill amendment: the scaffold borrowed it
-    /// immutably).
-    pub command_argv: &'a mut Vec<Vec<u8>>,
+/// Trap dispatch while one outermost module call runs: the typed
+/// host's state (lent through `ServerCtx::legacy`) and the adapter's
+/// own trap-side state. Never the module itself.
+pub struct Dispatch<'a> {
+    pub state: &'a mut ServerState,
+    /// `G_LOCATE_GAME_DATA`'s layout (adapter-owned).
     pub located: &'a mut Option<LocatedData>,
-    /// Entity spawn text and parse offset (`sv.entityParsePoint`,
-    /// set from `CM_EntityString` at spawn, sv_game.c:893;
-    /// M3.10 fills it, M3.7's token trap consumes it).
-    pub entity_parse: &'a mut (Vec<u8>, usize),
-    pub space: &'a mut Option<Space>,
-    pub scratch: &'a mut Scratch,
-    pub facts: &'a TrapFacts,
-    pub console_lines: &'a mut Vec<Vec<u8>>,
-    /// Commands G_SEND_CONSOLE_COMMAND asked to execute
-    /// (Cbuf_ExecuteText, sv_game.c:332); the host flushes
-    /// them as a RunCommand request after the entry, since
-    /// no Rust frame may live while they run. Printing them
-    /// instead left vstr nextmap unexecuted (M3.12 lifecycle).
-    pub console_commands: &'a mut Vec<Vec<u8>>,
-    pub pending: &'a mut Option<PendingTrap>,
-    /// Whether to record dispatched traps; see the host's
-    /// `record_traps`.
-    pub record_traps: bool,
+    /// `sv.entityParsePoint` into `World::map_entities`.
+    pub entity_parse: &'a mut usize,
+    pub pending: Option<PendingTrap>,
     /// Nested work queued behind the pending trap, in order
-    /// (module docs). Local to one game call: a fault drops
+    /// (module docs). Local to one outermost call: a fault drops
     /// it with the call, as C's longjmp dropped the rest.
     pub queue: Vec<PendingTrap>,
     /// Traps suspended on nested calls, awaiting their
@@ -386,182 +263,51 @@ pub struct Dispatch<'a, E: Engine> {
     pub unobserved: Vec<Trap>,
 }
 
-/// `SVF_BOT` (g_public.h:41).
-const SVF_BOT: i32 = 0x8;
-/// `SVF_NOSERVERINFO` (g_public.h:47).
-const SVF_NOSERVERINFO: i32 = 0x200;
 /// `MAX_GENTITIES` (q_shared.h:1086): `s.number` bounds.
 const MAX_GENTITIES: i32 = 1024;
-/// `MAX_FILE_HANDLES` (qcommon.h:597).
-const MAX_FILE_HANDLES: i32 = 64;
 
-impl<E: Engine> Dispatch<'_, E> {
-    /// Seat bound traps check: `sv_maxclients`, capped by the
-    /// seat array spawn sized (see [`TrapFacts::max_clients`]).
-    fn max_clients(&self) -> usize {
-        let seats = self.server.seats().len();
-        if self.facts.max_clients > 0 {
-            (self.facts.max_clients as usize).min(seats)
-        } else {
-            seats
+impl<'a> Dispatch<'a> {
+    pub fn new(
+        state: &'a mut ServerState,
+        located: &'a mut Option<LocatedData>,
+        entity_parse: &'a mut usize,
+    ) -> Self {
+        Dispatch {
+            state,
+            located,
+            entity_parse,
+            pending: None,
+            queue: Vec::new(),
+            unobserved: Vec::new(),
         }
     }
+}
 
-    fn seat(&self, client: i32) -> Option<usize> {
-        let seat = usize::try_from(client).ok()?;
-        (seat < self.max_clients()).then_some(seat)
-    }
-
-    fn line(&mut self, text: Vec<u8>) {
-        if !text.is_empty() {
-            self.console_lines.push(text);
+impl Dispatch<'_> {
+    /// Runs `f` on the scope over the guest's memory, then queues
+    /// the drops its posts overflowed, in order.
+    fn with<R>(&mut self, guest: &mut dyn GuestAccess, f: impl FnOnce(&mut Scope<'_>) -> R) -> R {
+        let located = *self.located;
+        let (value, drops) = self.state.guest_scope(guest.data_mut(), located, |scope| {
+            let value = f(scope);
+            (value, scope.take_overflow_drops())
+        });
+        for (seat, reason) in drops {
+            self.queue.push(PendingTrap::DropClient { seat, reason });
         }
+        value
     }
 
-    /// Console output the cvar machinery printed (warnings),
-    /// in order after whatever the trap already printed.
-    fn drain_console(&mut self) {
-        for text in self.console.out.take() {
-            self.line(text);
-        }
+    /// A seat the guest named, bounded as traps bound it
+    /// (`sv_maxclients`, capped by the seat array).
+    fn seat(&mut self, client: i32) -> Option<Seat> {
+        self.state
+            .guest_scope(&mut [], None, |scope| scope.seat(client))
     }
 
-    fn string_arg(&self, trap: &Trap, n: usize, guest: &dyn GuestAccess) -> Vec<u8> {
-        guest.string(trap.arg(n) as u32)
-    }
-
-    /// The guest entity view, when the game has located its
-    /// arrays. Borrows the guest slice (see
-    /// `GuestAccess::data_mut`).
-    fn entities<'g>(&self, guest: &'g mut dyn GuestAccess) -> Option<GuestEntities<'g>> {
-        let located = (*self.located)?;
-        Some(GuestEntities::new(guest.data_mut(), located.entities))
-    }
-
-    /// `r.svFlags` of seat `seat`'s guest entity, zero before
-    /// locate (C's `client->gentity` is set at connect from
-    /// the located array; before that the flag reads as the
-    /// residue, which no trap can observe).
-    fn seat_sv_flags(&self, seat: usize, guest: &dyn GuestAccess) -> i32 {
-        let Some(located) = *self.located else {
-            return 0;
-        };
-        let at = located
-            .entities
-            .base
-            .wrapping_add(seat.wrapping_mul(located.entities.stride))
-            .wrapping_add(located.entities.fields.sv_flags);
-        guest.word(at as u32)
-    }
-
-    fn clear_bot_mark(&mut self, seat: usize, guest: &mut dyn GuestAccess) {
-        if let Some(entities) = self.entities(guest) {
-            let flags = entities.entity(seat).sv_flags();
-            if flags & SVF_BOT != 0 {
-                let layout = entities.layout();
-                let at = layout.base + seat * layout.stride + layout.fields.sv_flags;
-                guest.set_word(at as u32, flags & !SVF_BOT);
-            }
-        }
-    }
-
-    /// Posts one reliable command (`SV_AddServerCommand`): on
-    /// overflow the pending list prints and the seat's drop
-    /// queues behind the current nested work (module docs).
-    fn post(&mut self, seat: usize, command: &[u8]) {
-        if seat >= self.server.seats().len() {
-            return;
-        }
-        match self.server.post_server_command(seat, command) {
-            PostStep::Posted(_) => {}
-            PostStep::Overflow { console, reason } => {
-                for line in console {
-                    self.line(line.text);
-                }
-                self.queue.push(PendingTrap::DropClient { seat, reason });
-            }
-        }
-    }
-
-    /// `SV_SendServerCommand(NULL, ...)`: the dedicated
-    /// broadcast-print echo, then a post to every seat in
-    /// order (sv_main.c:227). The 1022-byte cut is the
-    /// caller's, as C checks it before either arm.
-    fn broadcast(&mut self, command: &[u8]) {
-        if self.facts.dedicated && command.starts_with(b"print") {
-            let mut line = b"broadcast: ".to_vec();
-            for &byte in command.iter().take(1021) {
-                if byte == b'\n' {
-                    line.extend_from_slice(b"\\n");
-                } else {
-                    line.push(byte);
-                }
-            }
-            line.push(b'\n');
-            self.line(line);
-        }
-        for seat in 0..self.max_clients() {
-            self.post(seat, command);
-        }
-    }
-
-    /// Performs domain effects in C's order, as the host's
-    /// `perform` does outside a trap. Console lines join the
-    /// trap's lines; a post overflow queues its drop.
-    fn perform(&mut self, effects: Vec<SeatEffect>, guest: &mut dyn GuestAccess) {
-        for effect in effects {
-            match effect {
-                SeatEffect::Console(line) => self.line(line.text),
-                SeatEffect::Reply { to, payload } => {
-                    let mut framed = alloc::vec![0xff, 0xff, 0xff, 0xff];
-                    framed.extend_from_slice(&payload);
-                    let kind = match to.kind {
-                        server::peer_kind::IP => AddressKind::Ip,
-                        server::peer_kind::IP6 => AddressKind::Ip6,
-                        _ => AddressKind::Loopback,
-                    };
-                    self.engine.send_packet(
-                        &Address {
-                            kind,
-                            bytes: to.address,
-                            port: to.port,
-                            scope: to.scope,
-                        },
-                        &framed,
-                    );
-                }
-                SeatEffect::Broadcast(command) => self.broadcast(&command),
-                SeatEffect::ToSeat { seat, command } => self.post(seat, &command),
-                SeatEffect::Heartbeat => {
-                    self.server.clocks_mut().next_heartbeat = -9999999;
-                }
-                SeatEffect::FreeNetchanQueue { seat } => {
-                    self.server.free_netchan_queue(seat);
-                }
-                SeatEffect::ResendConfigstrings { seat } => {
-                    let hides = self.seat_sv_flags(seat, guest) & SVF_NOSERVERINFO != 0;
-                    for command in self.server.owed_configstring_commands(seat, hides) {
-                        self.post(seat, &command);
-                    }
-                }
-                SeatEffect::CloseDownload { handle, .. } => {
-                    if let Some(handle) = handle {
-                        self.engine.fs_close(FileHandle::new(handle));
-                    }
-                }
-                SeatEffect::MessageAcked { seat, message, now } => {
-                    self.server.note_message_acked(seat, message, now);
-                }
-                SeatEffect::BotFree { seat } => self.clear_bot_mark(seat, guest),
-                // The usercmd observer runs before recording at
-                // its two call sites (move intake and the
-                // user-command trap), where the mutation lands;
-                // the effect only names the event.
-                SeatEffect::SnapshotNow { .. }
-                | SeatEffect::ClearUserinfo { .. }
-                | SeatEffect::UsercmdObserved { .. } => {}
-            }
-        }
+    fn max_clients(&mut self) -> usize {
+        self.state
+            .guest_scope(&mut [], None, |scope| scope.max_clients())
     }
 
     /// Starts queued nested work, or answers the trap with
@@ -582,58 +328,60 @@ impl<E: Engine> Dispatch<'_, E> {
     /// Engine commands a bot might name (`userinfo`,
     /// `disconnect`, the ucmds table) are not run here: the
     /// captured-command path has no intake facts to run them
-    /// with, and EA bodies issue game commands (`say` and
-    /// kin). Recorded in the progress entry.
+    /// with, and EA bodies issue game commands (`say` and kin).
     fn start_pending(
         &mut self,
         pending: PendingTrap,
         guest: &mut dyn GuestAccess,
     ) -> Result<TrapStep, Fault> {
         match pending {
-            PendingTrap::DropClient { seat, reason } => match self.server.begin_drop(seat, &reason)
-            {
-                DropStep::AlreadyZombie => self.next_queued(0, guest),
-                DropStep::AskGame { effects, .. } => {
-                    self.perform(effects, guest);
-                    *self.pending = Some(PendingTrap::DropClient { seat, reason });
-                    Ok(TrapStep::Nested(GameCall::ClientDisconnect { seat }))
+            PendingTrap::DropClient { seat, reason } => {
+                let plan = self.with(guest, |scope| scope.begin_drop(seat, &reason));
+                if !plan.disconnect {
+                    return self.next_queued(0, guest);
                 }
-            },
+                self.pending = Some(PendingTrap::DropClient { seat, reason });
+                Ok(TrapStep::Nested(GameCall::ClientDisconnect {
+                    seat: seat.index(),
+                }))
+            }
             PendingTrap::BotClientCommand {
                 seat,
                 command,
                 value,
             } => {
-                let state = self.server.seats().get(seat).map(|slot| slot.state);
-                if !matches!(state, Some(SeatState::Primed | SeatState::Active)) {
+                let may = self.with(guest, |scope| scope.seat_may_command(seat.index()));
+                if !may {
                     return self.next_queued(value, guest);
                 }
                 let mut words = Tokens::default();
                 words.split(&command, false);
                 words.sanitize();
-                *self.command_argv = (0..words.count()).map(|n| words.arg(n).to_vec()).collect();
-                *self.pending = Some(PendingTrap::BotClientCommand {
+                let argv = (0..words.count()).map(|n| words.arg(n).to_vec()).collect();
+                self.with(guest, |scope| scope.set_argv(argv));
+                self.pending = Some(PendingTrap::BotClientCommand {
                     seat,
                     command,
                     value,
                 });
-                Ok(TrapStep::Nested(GameCall::ClientCommand { seat }))
+                Ok(TrapStep::Nested(GameCall::ClientCommand {
+                    seat: seat.index(),
+                }))
             }
             PendingTrap::UserCommand { seat } => {
-                *self.pending = Some(PendingTrap::UserCommand { seat });
-                Ok(TrapStep::Nested(GameCall::ClientThink { seat }))
+                self.pending = Some(PendingTrap::UserCommand { seat });
+                Ok(TrapStep::Nested(GameCall::ClientThink {
+                    seat: seat.index(),
+                }))
             }
         }
     }
 
-    /// Settles a botlib answer's captures. Split from
-    /// [`Dispatch::botlib`] so the lifecycle services
-    /// (setup/shutdown/load-map) settle the same way. A
-    /// captured `PRT_EXIT` faults after the call, with the
-    /// captured text; captured client commands queue and the
-    /// first starts before the trap answers (EA bodies do
-    /// nothing after `BotClientCommand`, be_ea.c:51-137, so
-    /// capture-then-run is order-exact).
+    /// Settles a botlib answer's captures. A captured `PRT_EXIT`
+    /// faults after the call, with the captured text; captured
+    /// client commands queue and the first starts before the trap
+    /// answers (EA bodies do nothing after `BotClientCommand`,
+    /// be_ea.c:51-137, so capture-then-run is order-exact).
     pub fn settle_bot(
         &mut self,
         answer: BotTrapAnswer,
@@ -643,6 +391,9 @@ impl<E: Engine> Dispatch<'_, E> {
             return Err(Fault::Drop(String::from_utf8_lossy(&exit).into_owned()));
         }
         for (seat, command) in answer.client_commands {
+            let Some(seat) = Seat::new(seat as i32, u32::MAX) else {
+                continue;
+            };
             self.queue.push(PendingTrap::BotClientCommand {
                 seat,
                 command,
@@ -652,312 +403,74 @@ impl<E: Engine> Dispatch<'_, E> {
         self.next_queued(answer.value, guest)
     }
 
-    /// Hands a botlib-range trap to the adapter. Setup,
-    /// shutdown, and load-map route to their lifecycle
-    /// services, as the C cases call `SV_BotLibSetup`,
-    /// `SV_BotLibShutdown`, and `BotLibLoadMap` by name
-    /// (sv_game.c:445-457).
+    /// A botlib-range trap, whole, through the legacy set.
     fn botlib(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<TrapStep, Fault> {
-        let answer = {
-            // Split-field construction: the world view borrows
-            // everything but the engine, which stays callable.
-            let mut world = WorldView {
-                server: self.server,
-                space: self.space.as_mut(),
-                scratch: self.scratch,
-                rules: self.facts.rules,
-                trig: self.facts.trig,
-                no_areas: self.facts.no_areas,
-                located: *self.located,
-                guest: guest.data_mut(),
-                console_lines: self.console_lines,
-            };
-            match trap.number {
-                200 => {
-                    self.engine.set_bot_seed(self.facts.harness_seed);
-                    self.engine.bot_setup(&mut world)
-                }
-                201 => self.engine.bot_shutdown(&mut world),
-                206 => {
-                    let name = world.guest_string(trap.arg(1) as u32);
-                    self.engine.bot_load_map(&mut world, &name)
-                }
-                _ => self.engine.bot_trap(&mut world, trap),
-            }
-        };
+        let answer = self.with(guest, |scope| scope.botlib(trap));
         self.settle_bot(answer, guest)
     }
 
-    /// The read-only world view botlib and the world traps
-    /// query through. Borrows the whole dispatch, so callers
-    /// that also need the engine construct it inline.
-    fn world<'g>(&'g mut self, guest: &'g mut dyn GuestAccess) -> WorldView<'g> {
-        WorldView {
-            server: self.server,
-            space: self.space.as_mut(),
-            scratch: self.scratch,
-            rules: self.facts.rules,
-            trig: self.facts.trig,
-            no_areas: self.facts.no_areas,
-            located: *self.located,
-            guest: guest.data_mut(),
-            console_lines: self.console_lines,
-        }
-    }
-}
-
-/// The world as botlib's import table reads it (`BotImport_*`,
-/// sv_bot.c:175-258), over the domain world and the guest
-/// slice. Nothing here mutates host state except the trace
-/// tally's `SV_AreaEntities: MAXCOUNT` prints, which settle
-/// into the trap's console lines as `SV_SettleClip` prints
-/// them (sv_world.c:872). Without a located layout or a
-/// loaded map, probes answer as a clear miss, where C would
-/// trace against whatever map state it held; the game sets
-/// both up before botlib runs.
-pub struct WorldView<'a> {
-    pub server: &'a Server,
-    pub space: Option<&'a mut Space>,
-    pub scratch: &'a mut Scratch,
-    pub rules: Rules,
-    pub trig: fn(f64) -> (f64, f64),
-    pub no_areas: bool,
-    pub located: Option<LocatedData>,
-    pub guest: &'a mut [u8],
-    pub console_lines: &'a mut Vec<Vec<u8>>,
-}
-
-impl WorldView<'_> {
-    fn guest_string(&self, address: u32) -> Vec<u8> {
-        let mask = self.guest.len().saturating_sub(1);
-        let at = (address as usize) & mask;
-        let tail = &self.guest[at.min(self.guest.len())..];
-        let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
-        tail[..end].to_vec()
+    /// `SV_SvEntityForGentity`'s check (sv_game.c:60): the
+    /// entity number is the guest `s.number` at the pointer,
+    /// bounded by `MAX_GENTITIES`, not pointer arithmetic.
+    fn entity_number(&self, at: i32, guest: &dyn GuestAccess) -> Result<EntityNum, Fault> {
+        let number = guest.word(at as u32);
+        EntityNum::new(number, MAX_GENTITIES as u32)
+            .ok_or_else(|| Fault::Drop(String::from("SV_SvEntityForGentity: bad gEnt")))
     }
 
-    fn settle(&mut self, overflows: u32) {
-        for _ in 0..overflows {
-            self.console_lines
-                .push(b"SV_AreaEntities: MAXCOUNT\n".to_vec());
-        }
-    }
-
-    fn sweep(
-        &mut self,
-        start: [f32; 3],
-        mins: [f32; 3],
-        maxs: [f32; 3],
-        end: [f32; 3],
-        mask: i32,
-        capsule: bool,
-    ) -> Sweep {
-        Sweep {
-            start: Vec3(start),
-            end: Vec3(end),
-            bounds: ClipBounds {
-                mins: Vec3(mins),
-                maxs: Vec3(maxs),
-            },
-            mask,
-            capsule,
-        }
-    }
-
-    fn probe_trace(
-        &mut self,
-        sweep: Sweep,
-        pass: i32,
-        entity: Option<i32>,
-    ) -> Result<Trace, WorldError> {
-        let (Some(located), Some(space)) = (self.located, self.space.as_deref_mut()) else {
-            return Ok(clear_miss(sweep.end.0));
-        };
-        let guest = GuestEntities::new(self.guest, located.entities);
-        let mut collision = Collision {
-            space,
-            scratch: self.scratch,
-            rules: self.rules,
-            trig: &self.trig,
-        };
-        let probe = match entity {
-            Some(number) => self
-                .server
-                .clip_to_entity(&guest, &mut collision, sweep, number)?,
-            None => {
-                let mut found = Found::default();
-                self.server
-                    .trace(&guest, &mut collision, sweep, pass, &mut found)?
+    /// `Cvar_Update` (cvar.c:1393) of the guest `vmCvar_t` at `at`
+    /// through `Cvars::read`: unchanged copies are left alone, a
+    /// changed one is rewritten whole.
+    fn update_cvar_copy(&mut self, guest: &mut dyn GuestAccess, at: u32) -> Result<(), Fault> {
+        let handle = guest.word(at);
+        let count = guest.word(at.wrapping_add(4));
+        let copy = self.with(guest, |scope| -> Result<Option<GuestCopy>, Fault> {
+            let read = contracts::Cvars::read(scope, CvarHandle(handle as u32))?;
+            let Some(read) = read else {
+                return Ok(None); // cleared by a cvar_restart
+            };
+            if read.modification_count == count {
+                return Ok(None);
             }
-        };
-        self.settle(probe.tally.overflows);
-        Ok(probe.value)
-    }
-}
-
-/// A trace that hit nothing, as `SV_Trace` answers against an
-/// empty world: fraction 1, end at the destination, no entity.
-fn clear_miss(end: [f32; 3]) -> Trace {
-    Trace {
-        fraction: 1.0,
-        end_pos: Vec3(end),
-        entity_num: server::NO_ENTITY,
-        ..Trace::default()
-    }
-}
-
-fn bsp_trace(trace: Trace) -> BspTrace {
-    BspTrace {
-        all_solid: trace.all_solid,
-        start_solid: trace.start_solid,
-        fraction: trace.fraction,
-        end_pos: trace.end_pos.0,
-        plane_dist: trace.plane.dist,
-        plane_normal: trace.plane.normal.0,
-        plane_sign_bits: trace.plane.sign_mask,
-        plane_type: trace.plane.plane_type,
-        surface_flags: trace.surface_flags,
-        entity: trace.entity_num,
-    }
-}
-
-/// A world probe with no answer, as the fault C raised for it
-/// (`CM_RustSettle`, cm_rust.c:152; the handle values C named
-/// are not carried by the domain error).
-fn world_fault(error: WorldError) -> Fault {
-    Fault::Drop(String::from(match error {
-        WorldError::Clip(server::ClipError::BadModel) => "CM_InlineModel: bad number",
-        WorldError::Clip(server::ClipError::Handle(_)) => "CM_ClipHandleToModel: bad handle",
-        WorldError::Blind(_) => "CM: no map loaded",
-        WorldError::NoWorldModel => "CM_InlineModel: bad number",
-    }))
-}
-
-impl BotWorld for WorldView<'_> {
-    fn trace(
-        &mut self,
-        start: [f32; 3],
-        mins: [f32; 3],
-        maxs: [f32; 3],
-        end: [f32; 3],
-        pass_entity: i32,
-        content_mask: i32,
-    ) -> BspTrace {
-        let sweep = self.sweep(start, mins, maxs, end, content_mask, false);
-        // Botlib's import table cannot raise; a probe fault
-        // inside botlib is the adapter's capture problem, and
-        // the clear miss keeps botlib running where C's
-        // longjmp would have dropped the server. The game
-        // trap path raises properly; this divergence is
-        // recorded in the progress entry.
-        bsp_trace(
-            self.probe_trace(sweep, pass_entity, None)
-                .unwrap_or_else(|_| clear_miss(end)),
-        )
-    }
-
-    fn entity_trace(
-        &mut self,
-        start: [f32; 3],
-        mins: [f32; 3],
-        maxs: [f32; 3],
-        end: [f32; 3],
-        entity: i32,
-        content_mask: i32,
-    ) -> BspTrace {
-        let sweep = self.sweep(start, mins, maxs, end, content_mask, false);
-        bsp_trace(
-            self.probe_trace(sweep, -1, Some(entity))
-                .unwrap_or_else(|_| clear_miss(end)),
-        )
-    }
-
-    fn point_contents(&mut self, point: [f32; 3]) -> i32 {
-        let (Some(located), Some(space)) = (self.located, self.space.as_deref_mut()) else {
-            return 0;
-        };
-        let guest = GuestEntities::new(self.guest, located.entities);
-        let mut collision = Collision {
-            space,
-            scratch: self.scratch,
-            rules: self.rules,
-            trig: &self.trig,
-        };
-        let mut found = Found::default();
-        match self
-            .server
-            .point_contents(&guest, &mut collision, Vec3(point), -1, &mut found)
-        {
-            Ok(probe) => {
-                self.settle(probe.tally.overflows);
-                probe.value
+            if read.string.len() + 1 > crate::cvars::GUEST_TEXT {
+                return Err(Fault::Drop(format!(
+                    "Cvar_Update: src {} length {} exceeds MAX_CVAR_VALUE_STRING",
+                    String::from_utf8_lossy(read.string),
+                    read.string.len()
+                )));
             }
-            Err(_) => 0,
+            Ok(Some(GuestCopy {
+                handle,
+                modification_count: read.modification_count,
+                value: read.value,
+                integer: read.integer,
+                string: read.string.to_vec(),
+            }))
+        })?;
+        if let Some(copy) = copy {
+            write_cvar_copy(guest, at, &copy);
         }
+        Ok(())
     }
 
-    fn in_pvs(&mut self, p1: [f32; 3], p2: [f32; 3]) -> bool {
-        let Some(space) = self.space.as_deref() else {
-            return true;
-        };
-        self.server
-            .in_pvs(space, Vec3(p1), Vec3(p2), self.no_areas)
-            .map(|glance| glance.seen)
-            .unwrap_or(true)
-    }
-
-    fn bsp_entity_data(&mut self) -> Vec<u8> {
-        self.space
-            .as_deref()
-            .and_then(|space| space.entity_bytes())
-            .map(|bytes| bytes.to_vec())
-            .unwrap_or_default()
-    }
-
-    fn model_bounds(&mut self, model: i32, angles: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
-        let bounds = self.space.as_deref().and_then(|space| {
-            let handle = space.submodel_handle(model).ok()?;
-            space.bounds_of(handle).ok()
-        });
-        let Some(bounds) = bounds else {
-            return ([0.0; 3], [0.0; 3], [0.0; 3]);
-        };
-        let (mut mins, mut maxs) = (bounds.mins.0, bounds.maxs.0);
-        if angles.iter().any(|&angle| angle != 0.0) {
-            // `RadiusFromBounds` (q_math.c:708): the farthest
-            // corner's length, as a cube.
-            let corner: [f32; 3] = core::array::from_fn(|i| mins[i].abs().max(maxs[i].abs()));
-            let radius = collision::square_root(
-                corner[0] * corner[0] + corner[1] * corner[1] + corner[2] * corner[2],
-            );
-            mins = [-radius; 3];
-            maxs = [radius; 3];
-        }
-        (mins, maxs, [0.0; 3])
-    }
-
-    fn guest_data(&mut self) -> &mut [u8] {
-        self.guest
-    }
-}
-
-impl<E: Engine> Dispatch<'_, E> {
-    /// Answers one core trap. Each arm is written against its
+    /// Answers one trap. Each arm is written against its
     /// C case (sv_game.c:305-487); the families and their
     /// quirks are named at the arm.
     fn core(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<TrapStep, Fault> {
+        use contracts::{Clock, Commands, Cvars, Log, Net, Vfs, World};
         use number::*;
         let answer = |value: i32| Ok(TrapStep::Answer(value));
+        let string = |guest: &dyn GuestAccess, n: usize| guest.string(trap.arg(n) as u32);
         match trap.number {
             G_PRINT => {
-                let text = self.string_arg(trap, 1, guest);
-                self.line(text);
+                let text = string(guest, 1);
+                self.with(guest, |scope| scope.print(&text));
                 answer(0)
             }
             G_ERROR => Err(Fault::Drop(
-                String::from_utf8_lossy(&self.string_arg(trap, 1, guest)).into_owned(),
+                String::from_utf8_lossy(&string(guest, 1)).into_owned(),
             )),
-            G_MILLISECONDS => answer(self.engine.milliseconds()),
+            G_MILLISECONDS => answer(self.with(guest, |scope| scope.milliseconds())),
             G_CVAR_REGISTER => {
                 // `Cvar_Register` (cvar.c:1325): the guest copy
                 // gets the handle and modificationCount -1,
@@ -965,88 +478,59 @@ impl<E: Engine> Dispatch<'_, E> {
                 // verified 2026-12-24: handle 0, count 4,
                 // value 8, integer 12, string 16 (272 bytes).
                 let at = trap.arg(1) as u32;
-                let name = self.string_arg(trap, 2, guest);
-                let value = self.string_arg(trap, 3, guest);
-                let handle = self.console.cvars.register(
-                    &name,
-                    &value,
-                    trap.arg(4) as u32,
-                    &mut self.console.out,
-                )?;
-                self.drain_console();
+                let name = string(guest, 2);
+                let value = string(guest, 3);
+                let flags = CvarFlags(trap.arg(4));
+                let handle = self.with(guest, |scope| scope.register(&name, &value, flags))?;
                 // VMA(0) is NULL (VM_ArgPtr, vm.c:772): a
                 // NULL copy registers without a guest copy
                 // (cvar.c:1376), it does not write at the
                 // guest base. The real game registers
                 // sv_cheats and gamename that way.
                 if at != 0 {
-                    guest.set_word(at, handle as i32);
+                    guest.set_word(at, handle.0 as i32);
                     guest.set_word(at.wrapping_add(4), -1);
-                    let mut copy = GuestCopy {
-                        handle: handle as i32,
-                        modification_count: -1,
-                        ..GuestCopy::default()
-                    };
-                    if self.console.cvars.update(&mut copy, None)? {
-                        write_cvar_copy(guest, at, &copy);
-                    }
+                    self.update_cvar_copy(guest, at)?;
                 }
                 answer(0)
             }
             G_CVAR_UPDATE => {
-                let at = trap.arg(1) as u32;
-                let mut copy = GuestCopy {
-                    handle: guest.word(at),
-                    modification_count: guest.word(at.wrapping_add(4)),
-                    ..GuestCopy::default()
-                };
-                if self.console.cvars.update(&mut copy, None)? {
-                    write_cvar_copy(guest, at, &copy);
-                }
+                self.update_cvar_copy(guest, trap.arg(1) as u32)?;
                 answer(0)
             }
             G_CVAR_SET => {
-                let name = self.string_arg(trap, 1, guest);
+                let name = string(guest, 1);
                 // VMA(0) is NULL: Cvar_Set2 resets to the
                 // default (cvar.c:534), it does not set the
                 // empty string. The game resets the team
                 // client-number cvars this way.
-                let value = (trap.arg(2) != 0).then(|| self.string_arg(trap, 2, guest));
-                let result =
-                    self.console
-                        .cvars
-                        .set_safe(&name, value.as_deref(), &mut self.console.out);
-                self.drain_console();
-                result?;
+                let value = (trap.arg(2) != 0).then(|| string(guest, 2));
+                self.with(guest, |scope| scope.set(&name, value.as_deref()))?;
                 answer(0)
             }
             G_CVAR_VARIABLE_INTEGER_VALUE => {
-                let name = self.string_arg(trap, 1, guest);
-                answer(self.console.cvars.integer(&name))
+                let name = string(guest, 1);
+                answer(self.with(guest, |scope| scope.integer(&name)))
             }
             G_CVAR_VARIABLE_STRING_BUFFER => {
                 // Missing cvar touches one byte, present cvar
                 // zero-fills the buffer (cvar.c:150).
-                let name = self.string_arg(trap, 1, guest);
+                let name = string(guest, 1);
                 let at = trap.arg(2) as u32;
-                match self.console.cvars.by_name(&name) {
-                    Some(cvar) => {
-                        let text = cvar.string.clone();
-                        guest.write_buffer(at, trap.arg(3), &text, BufferFill::Strncpyz);
-                    }
+                match self.with(guest, |scope| scope.string(&name).map(<[u8]>::to_vec)) {
+                    Some(text) => guest.write_buffer(at, trap.arg(3), &text, BufferFill::Strncpyz),
                     None => guest.set_byte(at, 0),
                 }
                 answer(0)
             }
-            G_ARGC => answer(self.command_argv.len() as i32),
+            G_ARGC => answer(self.with(guest, |scope| scope.argc()) as i32),
             G_ARGV => {
                 // `Cmd_ArgvBuffer` (cmd.c): out of range reads
                 // empty, always `Q_strncpyz`.
-                let text = usize::try_from(trap.arg(1))
-                    .ok()
-                    .and_then(|index| self.command_argv.get(index))
-                    .cloned()
-                    .unwrap_or_default();
+                let text = match usize::try_from(trap.arg(1)) {
+                    Ok(index) => self.with(guest, |scope| scope.argv(index).to_vec()),
+                    Err(_) => Vec::new(),
+                };
                 guest.write_buffer(trap.arg(2) as u32, trap.arg(3), &text, BufferFill::Strncpyz);
                 answer(0)
             }
@@ -1062,7 +546,10 @@ impl<E: Engine> Dispatch<'_, E> {
             G_FS_FCLOSE_FILE => {
                 let handle = trap.arg(1);
                 if (1..MAX_FILE_HANDLES).contains(&handle) {
-                    self.engine.fs_close(FileHandle::new(handle as u32));
+                    self.state
+                        .core
+                        .engine
+                        .fs_close(FileHandle::new(handle as u32));
                 }
                 answer(0)
             }
@@ -1073,12 +560,12 @@ impl<E: Engine> Dispatch<'_, E> {
                 // the first name that does not fit. The byte
                 // after the last name is left as it was, as C
                 // leaves it.
-                let path = self.string_arg(trap, 1, guest);
-                let extension = self.string_arg(trap, 2, guest);
+                let path = string(guest, 1);
+                let extension = string(guest, 2);
                 let at = trap.arg(3) as u32;
                 let bufsize = trap.arg(4);
                 guest.set_byte(at, 0);
-                let names = self.engine.fs_file_list(&path, &extension);
+                let names = self.with(guest, |scope| scope.list(&path, &extension));
                 let mut total = 0i32;
                 let mut count = 0i32;
                 for name in &names {
@@ -1107,10 +594,11 @@ impl<E: Engine> Dispatch<'_, E> {
                     2 => FsSeek::Set,
                     _ => return Err(Fault::Fatal(String::from("Bad origin in FS_Seek"))),
                 };
-                answer(
-                    self.engine
-                        .fs_seek(FileHandle::new(handle as u32), trap.arg(2), origin),
-                )
+                answer(self.state.core.engine.fs_seek(
+                    FileHandle::new(handle as u32),
+                    trap.arg(2),
+                    origin,
+                ))
             }
             G_LOCATE_GAME_DATA => {
                 // Stored unchecked in C (sv_game.c:264); bases
@@ -1118,6 +606,7 @@ impl<E: Engine> Dispatch<'_, E> {
                 // counts and strides clamp to zero where C
                 // would walk backwards.
                 let mask = guest.size() - 1;
+                let max_clients = self.max_clients();
                 *self.located = Some(LocatedData {
                     entities: GuestLayout {
                         base: (trap.arg(1) as u32 & mask) as usize,
@@ -1128,7 +617,7 @@ impl<E: Engine> Dispatch<'_, E> {
                     players: PlayerLayout {
                         base: (trap.arg(4) as u32 & mask) as usize,
                         stride: trap.arg(5).max(0) as usize,
-                        count: self.max_clients(),
+                        count: max_clients,
                     },
                 });
                 answer(0)
@@ -1138,65 +627,25 @@ impl<E: Engine> Dispatch<'_, E> {
                 let Some(seat) = self.seat(trap.arg(1)) else {
                     return answer(0);
                 };
-                let reason = self.string_arg(trap, 2, guest);
+                let reason = string(guest, 2);
                 self.queue.push(PendingTrap::DropClient { seat, reason });
                 self.next_queued(0, guest)
             }
             G_SEND_SERVER_COMMAND => {
-                let text = self.string_arg(trap, 2, guest);
-                // `SV_SendServerCommand` drops overlong text
-                // whole (sv_main.c:241).
-                if text.len() > 1022 {
-                    return answer(0);
-                }
-                match trap.arg(1) {
-                    -1 => self.broadcast(&text),
-                    client => {
-                        if let Some(seat) = self.seat(client) {
-                            self.post(seat, &text);
-                        }
-                    }
+                let text = string(guest, 2);
+                let to = match trap.arg(1) {
+                    -1 => Some(Audience::All),
+                    client => self.seat(client).map(Audience::Seat),
+                };
+                if let Some(to) = to {
+                    self.with(guest, |scope| scope.send_command(to, &text))?;
                 }
                 self.next_queued(0, guest)
             }
             G_SET_CONFIGSTRING => {
                 let index = trap.arg(1);
-                if !(0..server::ENTRIES as i32).contains(&index) {
-                    return Err(Fault::Drop(format!(
-                        "SV_SetConfigstring: bad index {index}"
-                    )));
-                }
-                let text = self.string_arg(trap, 2, guest);
-                let readers: Vec<BulletinReader> = (0..self.max_clients())
-                    .map(|seat| BulletinReader {
-                        standing: match self.server.seats()[seat].state {
-                            SeatState::Primed => Standing::Loading,
-                            SeatState::Active => Standing::Present,
-                            _ => Standing::Away,
-                        },
-                        hides_server_info: self.seat_sv_flags(seat, guest) & SVF_NOSERVERINFO != 0,
-                    })
-                    .collect();
-                let tell = self
-                    .server
-                    .bulletin_mut()
-                    .post(index as usize, &text, self.facts.live, &readers)
-                    .map_err(|_| Fault::Drop(format!("SV_SetConfigstring: bad index {index}")))?;
-                if let Some(tell) = tell {
-                    let lines: Vec<Vec<u8>> = self
-                        .server
-                        .bulletin()
-                        .notices(index as usize)
-                        .map(|notices| notices.map(|notice| notice.line()).collect())
-                        .unwrap_or_default();
-                    for seat in 0..self.max_clients() {
-                        if tell >> seat & 1 == 1 {
-                            for line in &lines {
-                                self.post(seat, line);
-                            }
-                        }
-                    }
-                }
+                let text = string(guest, 2);
+                self.with(guest, |scope| scope.set_configstring(index as u32, &text))?;
                 self.next_queued(0, guest)
             }
             G_GET_CONFIGSTRING => {
@@ -1206,22 +655,14 @@ impl<E: Engine> Dispatch<'_, E> {
                         "SV_GetConfigstring: bufferSize == {bufsize}"
                     )));
                 }
-                if !(0..server::ENTRIES as i32).contains(&index) {
-                    return Err(Fault::Drop(format!(
-                        "SV_GetConfigstring: bad index {index}"
-                    )));
-                }
                 // The product arm reads through the bulletin,
                 // which zero-fills the whole buffer even for
                 // an empty entry (binder cs_read); the
                 // reference arm's first-byte-only unset path
                 // is not what the ledger hashes today.
-                let text = self
-                    .server
-                    .bulletin()
-                    .entry(index as usize)
-                    .map(|entry| entry.to_vec())
-                    .unwrap_or_default();
+                let text = self.with(guest, |scope| {
+                    scope.configstring(index as u32).map(<[u8]>::to_vec)
+                })?;
                 guest.write_buffer(trap.arg(2) as u32, bufsize, &text, BufferFill::Strncpyz);
                 answer(0)
             }
@@ -1230,16 +671,8 @@ impl<E: Engine> Dispatch<'_, E> {
                 let Some(seat) = self.seat(index) else {
                     return Err(Fault::Drop(format!("SV_SetUserinfo: bad index {index}")));
                 };
-                // `Q_strncpyz` into MAX_INFO_STRING, name from
-                // the value as passed, cut to MAX_NAME_LENGTH
-                // (sv_init.c:290). No settings read: that is
-                // `SV_UserinfoChanged`'s, on the client path.
-                let text = self.string_arg(trap, 2, guest);
-                let name = netcode::info::value(&text, b"name");
-                let name = name[..name.len().min(NAME_LIMIT)].to_vec();
-                let slot = &mut self.server.seats_mut()[seat];
-                slot.userinfo = text[..text.len().min(1023)].to_vec();
-                slot.name = name;
+                let text = string(guest, 2);
+                self.with(guest, |scope| scope.set_userinfo(seat, &text))?;
                 answer(0)
             }
             G_GET_USERINFO => {
@@ -1252,55 +685,31 @@ impl<E: Engine> Dispatch<'_, E> {
                 let Some(seat) = self.seat(index) else {
                     return Err(Fault::Drop(format!("SV_GetUserinfo: bad index {index}")));
                 };
-                let text = self.server.seats()[seat].userinfo.clone();
+                let text = self.with(guest, |scope| scope.userinfo(seat).to_vec());
                 guest.write_buffer(trap.arg(2) as u32, bufsize, &text, BufferFill::Strncpyz);
                 answer(0)
             }
             G_LINKENTITY | G_UNLINKENTITY => {
                 let number = self.entity_number(trap.arg(1), guest)?;
-                if let (Some(located), Some(space)) = (*self.located, (*self.space).as_ref()) {
-                    let mut entities = GuestEntities::new(guest.data_mut(), located.entities);
-                    if trap.number == G_LINKENTITY {
-                        let report = self.server.link_entity(&mut entities, space, number);
-                        if self.facts.loading {
-                            let absmin = entities.entity(number).absmin();
-                            for _ in 0..report.crowded {
-                                self.line(
-                                    format!(
-                                        "Object {number} touching 3 areas at {:.6} {:.6} {:.6}\n",
-                                        absmin[0], absmin[1], absmin[2]
-                                    )
-                                    .into_bytes(),
-                                );
-                            }
-                        }
-                    } else {
-                        self.server.unlink_entity(&mut entities, number);
-                    }
+                if trap.number == G_LINKENTITY {
+                    self.with(guest, |scope| scope.link(number))?;
+                } else {
+                    self.with(guest, |scope| scope.unlink(number))?;
                 }
                 answer(0)
             }
             G_ENTITIES_IN_BOX => {
-                let query = Bounds {
-                    mins: guest.vec3(trap.arg(1) as u32),
-                    maxs: guest.vec3(trap.arg(2) as u32),
-                };
+                let mins = guest.vec3(trap.arg(1) as u32);
+                let maxs = guest.vec3(trap.arg(2) as u32);
                 let limit = trap.arg(4).max(0) as usize;
-                let mut found = Found::default();
-                if let Some(entities) = self.entities(guest) {
-                    self.server
-                        .area_entities(&entities, &query, limit, &mut found);
-                }
-                for (i, number) in found.numbers.iter().enumerate() {
+                let found = self.with(guest, |scope| scope.entities_in_box(mins, maxs, limit));
+                for (i, number) in found.iter().enumerate() {
                     guest.set_word(
                         (trap.arg(3) as u32).wrapping_add(4 * i as u32),
-                        i32::from(*number),
+                        number.index() as i32,
                     );
                 }
-                for _ in 0..found.overflows {
-                    self.line(b"SV_AreaEntities: MAXCOUNT\n".to_vec());
-                }
-                answer(found.numbers.len() as i32)
+                answer(found.len() as i32)
             }
             G_TRACE | G_TRACECAPSULE => {
                 // NULL mins/maxs are the origin in C
@@ -1308,86 +717,43 @@ impl<E: Engine> Dispatch<'_, E> {
                 // NULL, not the guest base.
                 let bounds = |arg: i32| {
                     if arg == 0 {
-                        Vec3([0.0; 3])
+                        [0.0; 3]
                     } else {
-                        Vec3(guest.vec3(arg as u32))
+                        guest.vec3(arg as u32)
                     }
                 };
-                let sweep = Sweep {
-                    start: Vec3(guest.vec3(trap.arg(2) as u32)),
-                    end: Vec3(guest.vec3(trap.arg(5) as u32)),
-                    bounds: ClipBounds {
-                        mins: bounds(trap.arg(3)),
-                        maxs: bounds(trap.arg(4)),
-                    },
-                    mask: trap.arg(7),
+                let request = TraceRequest {
+                    start: guest.vec3(trap.arg(2) as u32),
+                    end: guest.vec3(trap.arg(5) as u32),
+                    mins: bounds(trap.arg(3)),
+                    maxs: bounds(trap.arg(4)),
+                    pass_entity: trap.arg(6),
+                    content_mask: trap.arg(7),
                     capsule: trap.number == G_TRACECAPSULE,
                 };
-                let trace = {
-                    let mut world = self.world(guest);
-                    world
-                        .probe_trace(sweep, trap.arg(6), None)
-                        .map_err(world_fault)?
-                };
+                let trace = self.with(guest, |scope| scope.trace(&request))?;
                 write_trace(guest, trap.arg(1) as u32, &trace);
                 answer(0)
             }
             G_POINT_CONTENTS => {
                 let point = guest.vec3(trap.arg(1) as u32);
-                let mut world = self.world(guest);
-                let (Some(located), Some(space)) = (world.located, world.space.as_deref_mut())
-                else {
-                    return answer(0);
-                };
-                let entities = GuestEntities::new(world.guest, located.entities);
-                let mut collision = Collision {
-                    space,
-                    scratch: world.scratch,
-                    rules: world.rules,
-                    trig: &world.trig,
-                };
-                let mut found = Found::default();
-                let probe = world
-                    .server
-                    .point_contents(
-                        &entities,
-                        &mut collision,
-                        Vec3(point),
-                        trap.arg(2),
-                        &mut found,
-                    )
-                    .map_err(world_fault)?;
-                world.settle(probe.tally.overflows);
-                answer(probe.value)
+                let pass = trap.arg(2);
+                answer(self.with(guest, |scope| scope.point_contents(point, pass))?)
             }
             G_IN_PVS | G_IN_PVS_IGNORE_PORTALS => {
-                let eye = Vec3(guest.vec3(trap.arg(1) as u32));
-                let target = Vec3(guest.vec3(trap.arg(2) as u32));
-                let Some(space) = (*self.space).as_ref() else {
-                    return answer(1);
-                };
-                let glance = if trap.number == G_IN_PVS {
-                    self.server.in_pvs(space, eye, target, self.facts.no_areas)
-                } else {
-                    self.server.in_pvs_ignore_portals(space, eye, target)
-                }
-                .map_err(world_fault)?;
-                answer(glance.seen as i32)
+                let eye = guest.vec3(trap.arg(1) as u32);
+                let target = guest.vec3(trap.arg(2) as u32);
+                let ignore = trap.number == G_IN_PVS_IGNORE_PORTALS;
+                answer(self.with(guest, |scope| scope.in_pvs(eye, target, ignore))? as i32)
             }
             G_BOT_ALLOCATE_CLIENT => {
                 // First free seat, Active at once, guest
                 // `s.number` written (sv_bot.c:44). The seat
                 // array is sized to sv_maxclients at spawn, so
                 // the domain's first-free is C's.
-                let now = self.server.clocks().server_time;
-                match self.server.allocate_bot(now) {
-                    Some(seat) if seat < self.max_clients() => {
-                        if let Some(mut entities) = self.entities(guest) {
-                            entities.entity_mut(seat).set_number(seat as i32);
-                        }
-                        answer(seat as i32)
-                    }
-                    _ => answer(-1),
+                match self.with(guest, |scope| scope.allocate_bot_seat()) {
+                    Some(seat) => answer(seat.index() as i32),
+                    None => answer(-1),
                 }
             }
             G_BOT_FREE_CLIENT => {
@@ -1397,8 +763,7 @@ impl<E: Engine> Dispatch<'_, E> {
                         "SV_BotFreeClient: bad clientNum: {client}"
                     )));
                 };
-                self.server.free_bot_client(seat);
-                self.clear_bot_mark(seat, guest);
+                self.with(guest, |scope| scope.free_bot_seat(seat));
                 answer(0)
             }
             G_GET_USERCMD => {
@@ -1408,7 +773,7 @@ impl<E: Engine> Dispatch<'_, E> {
                         "SV_GetUsercmd: bad clientNum:{client}"
                     )));
                 };
-                let cmd = self.server.seats()[seat].last_usercmd;
+                let cmd = self.with(guest, |scope| scope.usercmd(seat));
                 write_usercmd(guest, trap.arg(2) as u32, &cmd);
                 answer(0)
             }
@@ -1418,12 +783,15 @@ impl<E: Engine> Dispatch<'_, E> {
                 // tokenizer the product binder calls. Return
                 // false only at the end with an empty token
                 // (sv_game.c:425).
-                let (text, at) = &*self.entity_parse;
-                let mut lines = formats::tokens::Lines::start();
-                let mut out = [0u8; formats::tokens::MAX_TOKEN];
-                let next = formats::tokens::next(text.as_slice(), *at, true, &mut lines, &mut out);
-                let end = out.iter().position(|&b| b == 0).unwrap_or(out.len());
-                let token = out[..end].to_vec();
+                let at = *self.entity_parse;
+                let (next, token, len) = self.with(guest, |scope| {
+                    let text = scope.map_entities();
+                    let mut lines = formats::tokens::Lines::start();
+                    let mut out = [0u8; formats::tokens::MAX_TOKEN];
+                    let next = formats::tokens::next(text, at, true, &mut lines, &mut out);
+                    let end = out.iter().position(|&b| b == 0).unwrap_or(out.len());
+                    (next, out[..end].to_vec(), text.len())
+                });
                 guest.write_buffer(
                     trap.arg(1) as u32,
                     trap.arg(2),
@@ -1432,11 +800,11 @@ impl<E: Engine> Dispatch<'_, E> {
                 );
                 match next {
                     Some(next) => {
-                        self.entity_parse.1 = next;
+                        *self.entity_parse = next;
                         answer(1)
                     }
                     None => {
-                        self.entity_parse.1 = self.entity_parse.0.len();
+                        *self.entity_parse = len;
                         answer((!token.is_empty()) as i32)
                     }
                 }
@@ -1450,13 +818,18 @@ impl<E: Engine> Dispatch<'_, E> {
                 // (the cvar table in the real game), which
                 // surfaced live in M3.11 as a corrupted
                 // `Cvar_Update` pointer a few frames later.
+                let time = self.with(guest, |scope| scope.real_time());
                 let at = trap.arg(1) as u32;
                 if at != 0 {
-                    for (i, field) in self.facts.real_time_fields.iter().enumerate() {
+                    let fields = [
+                        time.sec, time.min, time.hour, time.mday, time.mon, time.year, time.wday,
+                        time.yday, time.isdst,
+                    ];
+                    for (i, field) in fields.iter().enumerate() {
                         guest.set_word(at.wrapping_add(4 * i as u32), *field);
                     }
                 }
-                answer(self.facts.real_time)
+                answer(time.seconds)
             }
             BOTLIB_GET_SNAPSHOT_ENTITY => {
                 // The seat's current frame, entity `sequence`
@@ -1466,18 +839,8 @@ impl<E: Engine> Dispatch<'_, E> {
                 let Some(seat) = self.seat(trap.arg(1)) else {
                     return answer(-1);
                 };
-                let slot = &self.server.seats()[seat];
-                let frame = slot.snapshot.ring.frame(slot.netchan.outgoing_sequence);
                 let sequence = trap.arg(2);
-                if sequence < 0 || sequence >= frame.entities.count {
-                    return answer(-1);
-                }
-                let ring = self.server.entity_ring();
-                if ring.states.is_empty() {
-                    return answer(-1);
-                }
-                let index = (frame.entities.first + sequence).rem_euclid(ring.states.len() as i32);
-                answer(ring.states[index as usize][0].as_i32())
+                answer(self.with(guest, |scope| scope.snapshot_entity(seat, sequence)))
             }
             BOTLIB_GET_CONSOLE_MESSAGE => {
                 // `SV_BotGetConsoleMessage` (sv_bot.c:571):
@@ -1486,20 +849,18 @@ impl<E: Engine> Dispatch<'_, E> {
                 let Some(seat) = self.seat(trap.arg(1)) else {
                     return answer(0);
                 };
-                let now = self.server.clocks().server_time;
-                let slot = &mut self.server.seats_mut()[seat];
-                slot.timing.last_packet_at = now;
-                if slot.reliable.acknowledge == slot.reliable.sequence {
-                    return answer(0);
+                match self.with(guest, |scope| scope.console_message(seat)) {
+                    Some(text) => {
+                        guest.write_buffer(
+                            trap.arg(2) as u32,
+                            trap.arg(3),
+                            &text,
+                            BufferFill::Strncpyz,
+                        );
+                        answer(1)
+                    }
+                    None => answer(0),
                 }
-                slot.reliable.acknowledge += 1;
-                let acknowledge = slot.reliable.acknowledge;
-                let text = self.server.outbox().read(seat, acknowledge).to_vec();
-                if text.is_empty() {
-                    return answer(0);
-                }
-                guest.write_buffer(trap.arg(2) as u32, trap.arg(3), &text, BufferFill::Strncpyz);
-                answer(1)
             }
             BOTLIB_USER_COMMAND => {
                 // `SV_ClientThink` (sv_client.c:2084): observer
@@ -1509,26 +870,27 @@ impl<E: Engine> Dispatch<'_, E> {
                 let Some(seat) = self.seat(trap.arg(1)) else {
                     return answer(0);
                 };
-                let mut cmd = read_usercmd(guest, trap.arg(2) as u32);
-                self.engine.harness_usercmd(seat, false, &mut cmd);
-                self.server.note_think(seat, cmd);
-                if self.server.seats()[seat].state == SeatState::Active {
+                let cmd = read_usercmd(guest, trap.arg(2) as u32);
+                if self.with(guest, |scope| scope.record_bot_usercmd(seat, cmd)) {
                     self.queue.push(PendingTrap::UserCommand { seat });
                     self.next_queued(0, guest)
                 } else {
                     answer(0)
                 }
             }
-
             G_SEND_CONSOLE_COMMAND => {
-                // Cbuf_ExecuteText (sv_game.c:332): queued
-                // for the host to execute after the entry
-                // (see Dispatch::console_commands). C
-                // executes at once inside the trap; the
-                // one-entry delay is recorded.
-                let text = self.string_arg(trap, 2, guest);
-                if !text.is_empty() {
-                    self.console_commands.push(text);
+                // Cbuf_ExecuteText (sv_game.c:332): every exec
+                // position is queued for the host to execute
+                // after the entry. C executes `EXEC_NOW` at once
+                // inside the trap; the one-entry delay is the
+                // recorded quirk (vstr nextmap). `EXEC_APPEND`
+                // is the contract's queue; the other positions
+                // are the legacy set's.
+                let text = string(guest, 2);
+                match trap.arg(1) {
+                    2 => self.with(guest, |scope| scope.queue(&text)),
+                    0 => self.with(guest, |scope| scope.queue_console(ExecWhen::Now, &text)),
+                    _ => self.with(guest, |scope| scope.queue_console(ExecWhen::Insert, &text)),
                 }
                 answer(0)
             }
@@ -1539,7 +901,7 @@ impl<E: Engine> Dispatch<'_, E> {
                         trap.arg(2)
                     )));
                 }
-                let text = self.facts.serverinfo.clone();
+                let text = self.with(guest, |scope| scope.serverinfo());
                 guest.write_buffer(trap.arg(1) as u32, trap.arg(2), &text, BufferFill::Strncpyz);
                 answer(0)
             }
@@ -1548,60 +910,21 @@ impl<E: Engine> Dispatch<'_, E> {
                 // from "*N", bounds from the submodel, bmodel
                 // set, contents -1, then link.
                 let number = self.entity_number(trap.arg(1), guest)?;
-                let name = self.string_arg(trap, 2, guest);
-                if name.first() != Some(&b'*') {
-                    return Err(Fault::Drop(format!(
-                        "SV_SetBrushModel: {} isn't a brush model",
-                        String::from_utf8_lossy(&name)
-                    )));
-                }
-                let index: i32 = String::from_utf8_lossy(&name[1..])
-                    .trim()
-                    .parse()
-                    .unwrap_or(0);
-                if let (Some(located), Some(space)) = (*self.located, (*self.space).as_ref()) {
-                    let bounds = space
-                        .submodel_handle(index)
-                        .ok()
-                        .and_then(|handle| space.bounds_of(handle).ok());
-                    let fields = located.entities.fields;
-                    let base = located.entities.base as u32
-                        + number as u32 * located.entities.stride as u32;
-                    guest.set_word(base + fields.modelindex as u32, index);
-                    if let Some(bounds) = bounds {
-                        guest.set_vec3(base + fields.mins as u32, bounds.mins.0);
-                        guest.set_vec3(base + fields.maxs as u32, bounds.maxs.0);
-                    }
-                    guest.set_word(base + fields.bmodel as u32, 1);
-                    guest.set_word(base + fields.contents as u32, -1);
-                    let mut entities = GuestEntities::new(guest.data_mut(), located.entities);
-                    self.server.link_entity(&mut entities, space, number);
-                }
+                let name = string(guest, 2);
+                self.with(guest, |scope| scope.set_brush_model(number, &name))?;
                 answer(0)
             }
             G_ADJUST_AREA_PORTAL_STATE => {
                 let number = self.entity_number(trap.arg(1), guest)?;
-                let areas = self
-                    .server
-                    .entities()
-                    .get(number)
-                    .map(|data| data.areas)
-                    .unwrap_or([-1, -1]);
-                if areas[1] != -1
-                    && let Some(space) = (*self.space).as_mut()
-                {
-                    let _ = space.set_area_portal(areas[0], areas[1], trap.arg(2) != 0);
-                }
+                let open = trap.arg(2) != 0;
+                self.with(guest, |scope| scope.set_area_portal(number, open))?;
                 answer(0)
             }
             G_AREAS_CONNECTED => {
-                let connected = match (*self.space).as_ref() {
-                    Some(space) => space
-                        .are_areas_joined(trap.arg(1), trap.arg(2), self.facts.no_areas)
-                        .unwrap_or(false),
-                    None => true,
-                };
-                answer(i32::from(connected))
+                let (a, b) = (trap.arg(1), trap.arg(2));
+                answer(i32::from(
+                    self.with(guest, |scope| scope.areas_connected(a, b)),
+                ))
             }
             G_ENTITY_CONTACT | G_ENTITY_CONTACTCAPSULE => {
                 // SV_EntityContact (sv_game.c:228): a zero-move
@@ -1610,46 +933,26 @@ impl<E: Engine> Dispatch<'_, E> {
                 let mins = guest.vec3(trap.arg(1) as u32);
                 let maxs = guest.vec3(trap.arg(2) as u32);
                 let number = self.entity_number(trap.arg(3), guest)?;
-                let mut world = self.world(guest);
-                let (Some(located), Some(space)) = (world.located, world.space.as_deref_mut())
-                else {
-                    return answer(0);
-                };
-                let entities = GuestEntities::new(world.guest, located.entities);
-                let mut collision = Collision {
-                    space,
-                    scratch: world.scratch,
-                    rules: world.rules,
-                    trig: &world.trig,
-                };
-                let sweep = Sweep {
-                    start: Vec3([0.0; 3]),
-                    end: Vec3([0.0; 3]),
-                    bounds: collision::Bounds {
-                        mins: Vec3(mins),
-                        maxs: Vec3(maxs),
-                    },
-                    mask: -1,
-                    capsule: trap.number == G_ENTITY_CONTACTCAPSULE,
-                };
-                let probe =
-                    world
-                        .server
-                        .clip_to_entity(&entities, &mut collision, sweep, number as i32);
-                match probe {
-                    Ok(probe) => answer(i32::from(probe.value.start_solid)),
-                    Err(error) => Err(world_fault(error)),
-                }
+                let capsule = trap.number == G_ENTITY_CONTACTCAPSULE;
+                let touching = self.with(guest, |scope| {
+                    scope.entity_contact(mins, maxs, number, capsule)
+                })?;
+                answer(i32::from(touching))
             }
             G_DEBUG_POLYGON_CREATE => {
                 let count = trap.arg(2).clamp(0, 128) as usize;
                 let at = trap.arg(3) as u32;
                 let points: Vec<[f32; 3]> =
                     (0..count).map(|i| guest.vec3(at + i as u32 * 12)).collect();
-                answer(self.engine.bot_debug_polygon_create(trap.arg(1), &points))
+                answer(
+                    self.state
+                        .core
+                        .engine
+                        .bot_debug_polygon_create(trap.arg(1), &points),
+                )
             }
             G_DEBUG_POLYGON_DELETE => {
-                self.engine.bot_debug_polygon_delete(trap.arg(1));
+                self.state.core.engine.bot_debug_polygon_delete(trap.arg(1));
                 answer(0)
             }
             G_SNAPVECTOR => {
@@ -1710,15 +1013,19 @@ impl<E: Engine> Dispatch<'_, E> {
                 }
                 answer(trap.arg(1))
             }
-            103 => {
-                answer(((self.facts.trig)(f64::from(trap.float_arg(1))).0 as f32).to_bits() as i32)
-            }
-            104 => {
-                answer(((self.facts.trig)(f64::from(trap.float_arg(1))).1 as f32).to_bits() as i32)
-            }
+            103 => answer(
+                ((self.state.core.facts.trig)(f64::from(trap.float_arg(1))).0 as f32).to_bits()
+                    as i32,
+            ),
+            104 => answer(
+                ((self.state.core.facts.trig)(f64::from(trap.float_arg(1))).1 as f32).to_bits()
+                    as i32,
+            ),
             105 => answer(
-                ((self.facts.atan2)(f64::from(trap.float_arg(1)), f64::from(trap.float_arg(2)))
-                    as f32)
+                ((self.state.core.facts.atan2)(
+                    f64::from(trap.float_arg(1)),
+                    f64::from(trap.float_arg(2)),
+                ) as f32)
                     .to_bits() as i32,
             ),
             106 => answer(collision::square_root(trap.float_arg(1)).to_bits() as i32),
@@ -1749,7 +1056,7 @@ impl<E: Engine> Dispatch<'_, E> {
                 let angles = guest.vec3(trap.arg(1) as u32);
                 let turn = |degrees: f32| {
                     let radians = f64::from(degrees) * (core::f64::consts::PI * 2.0 / 360.0);
-                    let (s, c) = (self.facts.trig)(radians);
+                    let (s, c) = (self.state.core.facts.trig)(radians);
                     (s as f32, c as f32)
                 };
                 let (sy, cy) = turn(angles[1]);
@@ -1815,17 +1122,6 @@ impl<E: Engine> Dispatch<'_, E> {
         }
     }
 
-    /// `SV_SvEntityForGentity`'s check (sv_game.c:60): the
-    /// entity number is the guest `s.number` at the pointer,
-    /// bounded by `MAX_GENTITIES`, not pointer arithmetic.
-    fn entity_number(&self, at: i32, guest: &dyn GuestAccess) -> Result<usize, Fault> {
-        let number = guest.word(at as u32);
-        if !(0..MAX_GENTITIES).contains(&number) {
-            return Err(Fault::Drop(String::from("SV_SvEntityForGentity: bad gEnt")));
-        }
-        Ok(number as usize)
-    }
-
     /// `FS_FOpenFileByMode` (files.c:4331) through the engine
     /// services. The handle the service returns is the guest
     /// handle, as C's `fsh` index is. Write modes pre-check
@@ -1837,11 +1133,11 @@ impl<E: Engine> Dispatch<'_, E> {
     /// the qpath where C named the OS path, which dispatch
     /// does not know.
     fn fs_open(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<TrapStep, Fault> {
-        let name = self.string_arg(trap, 1, guest);
+        let name = guest.string(trap.arg(1) as u32);
         let at = trap.arg(2) as u32;
         let answer = |value: i32| Ok(TrapStep::Answer(value));
         match trap.arg(3) {
-            0 => match self.engine.fs_open_read(&name) {
+            0 => match self.state.core.engine.fs_open_read(&name) {
                 Some((handle, len)) => {
                     guest.set_word(at, handle.raw() as i32);
                     answer(len as i32)
@@ -1868,10 +1164,12 @@ impl<E: Engine> Dispatch<'_, E> {
                     )));
                 }
                 if name.windows(2).any(|pair| pair == b".." || pair == b"::") {
-                    self.line(
-                        format!("WARNING: refusing to create relative path \"{shown}\"\n")
-                            .into_bytes(),
-                    );
+                    self.with(guest, |scope| {
+                        scope.print_line(
+                            format!("WARNING: refusing to create relative path \"{shown}\"\n")
+                                .into_bytes(),
+                        )
+                    });
                     guest.set_word(at, 0);
                     return answer(-1);
                 }
@@ -1880,7 +1178,7 @@ impl<E: Engine> Dispatch<'_, E> {
                     2 => FsWriteMode::Append,
                     _ => FsWriteMode::AppendSync,
                 };
-                match self.engine.fs_open_write(&name, mode) {
+                match self.state.core.engine.fs_open_write(&name, mode) {
                     Some(handle) => {
                         guest.set_word(at, handle.raw() as i32);
                         answer(0)
@@ -1919,7 +1217,7 @@ impl<E: Engine> Dispatch<'_, E> {
             let chunk = (len - done).min(8192) as usize;
             if read {
                 let mut buffer = alloc::vec![0u8; chunk];
-                let n = self.engine.fs_read(file, &mut buffer);
+                let n = self.state.core.engine.fs_read(file, &mut buffer);
                 // A negative packed-arm error (files.c:1571)
                 // writes nothing and ends the transfer, as
                 // C's single FS_Read left the buffer alone;
@@ -1935,7 +1233,7 @@ impl<E: Engine> Dispatch<'_, E> {
             } else {
                 let mut buffer = alloc::vec![0u8; chunk];
                 guest.bytes(at.wrapping_add(done as u32), &mut buffer);
-                let n = self.engine.fs_write(file, &buffer);
+                let n = self.state.core.engine.fs_write(file, &buffer);
                 if n < chunk {
                     break;
                 }
@@ -1960,15 +1258,15 @@ fn write_cvar_copy(guest: &mut dyn GuestAccess, at: u32, copy: &GuestCopy) {
 /// normal 24, dist 36, type 40, signbits 41, surfaceFlags 44,
 /// contents 48, entityNum 52). The pad bytes at 42-43 are
 /// zero, as in C's memset trace struct copy.
-fn write_trace(guest: &mut dyn GuestAccess, at: u32, trace: &Trace) {
+fn write_trace(guest: &mut dyn GuestAccess, at: u32, trace: &TraceResult) {
     guest.set_word(at, trace.all_solid as i32);
     guest.set_word(at.wrapping_add(4), trace.start_solid as i32);
     guest.set_float(at.wrapping_add(8), trace.fraction);
-    guest.set_vec3(at.wrapping_add(12), trace.end_pos.0);
-    guest.set_vec3(at.wrapping_add(24), trace.plane.normal.0);
+    guest.set_vec3(at.wrapping_add(12), trace.end_pos);
+    guest.set_vec3(at.wrapping_add(24), trace.plane.normal);
     guest.set_float(at.wrapping_add(36), trace.plane.dist);
-    guest.set_byte(at.wrapping_add(40), trace.plane.plane_type);
-    guest.set_byte(at.wrapping_add(41), trace.plane.sign_mask);
+    guest.set_byte(at.wrapping_add(40), trace.plane.kind);
+    guest.set_byte(at.wrapping_add(41), trace.plane.signbits);
     guest.set_byte(at.wrapping_add(42), 0);
     guest.set_byte(at.wrapping_add(43), 0);
     guest.set_word(at.wrapping_add(44), trace.surface_flags);
@@ -2007,25 +1305,27 @@ fn read_usercmd(guest: &dyn GuestAccess, at: u32) -> server::UserCmd {
     }
 }
 
-impl<E: Engine> TrapSink for Dispatch<'_, E> {
+impl TrapSink for Dispatch<'_> {
     fn dispatch(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<TrapStep, Fault> {
-        if self.record_traps {
-            self.traps.push(*trap);
-        }
-        self.engine.transcript_before_trap(trap, guest.data());
+        self.with(guest, |scope| scope.record_trap(trap));
+        self.state
+            .core
+            .engine
+            .transcript_before_trap(trap, guest.data());
         let step = match classify(trap.number) {
             TrapOwner::Core => self.core(trap, guest),
             TrapOwner::Botlib => self.botlib(trap, guest),
-            // Remainder traps take the default arm until M3.8
-            // fills them, named in `classify`.
-            TrapOwner::Remainder | TrapOwner::Unknown => Err(Fault::Drop(format!(
+            TrapOwner::Unknown => Err(Fault::Drop(format!(
                 "Bad game system trap: {}",
                 trap.number
             ))),
         }?;
         match step {
             TrapStep::Answer(value) => {
-                self.engine.transcript_after_trap(trap, value, guest.data());
+                self.state
+                    .core
+                    .engine
+                    .transcript_after_trap(trap, value, guest.data());
                 self.observe(trap, value, guest);
                 Ok(step)
             }
@@ -2037,18 +1337,24 @@ impl<E: Engine> TrapSink for Dispatch<'_, E> {
     }
 
     fn nested_enter(&mut self, call: GameCall, depth: usize, guest: &dyn GuestAccess) {
-        self.engine
-            .transcript_before_call(call, depth, guest.data());
+        self.state
+            .core
+            .engine
+            .transcript_before_call(call.export(), depth, guest.data());
     }
 
     fn nested_exit(&mut self, call: GameCall, value: i32, depth: usize, guest: &dyn GuestAccess) {
-        self.engine
-            .transcript_after_call(call, value, depth, guest.data());
+        self.state
+            .core
+            .engine
+            .transcript_after_call(call.export(), value, depth, guest.data());
     }
 
     fn top_exit(&mut self, call: GameCall, value: i32, guest: &dyn GuestAccess) {
-        self.engine
-            .transcript_after_call(call, value, 1, guest.data());
+        self.state
+            .core
+            .engine
+            .transcript_after_call(call.export(), value, 1, guest.data());
     }
 
     fn nested_done(
@@ -2062,8 +1368,7 @@ impl<E: Engine> TrapSink for Dispatch<'_, E> {
         answer?;
         let step = match self.pending.take() {
             Some(PendingTrap::DropClient { seat, reason }) => {
-                let effects = self.server.finish_drop(seat, &reason);
-                self.perform(effects, guest);
+                self.with(guest, |scope| scope.finish_drop(seat, &reason));
                 self.next_queued(0, guest)?
             }
             Some(PendingTrap::UserCommand { .. }) => self.next_queued(0, guest)?,
@@ -2073,7 +1378,9 @@ impl<E: Engine> TrapSink for Dispatch<'_, E> {
         if let TrapStep::Answer(value) = step
             && let Some(trap) = self.unobserved.pop()
         {
-            self.engine
+            self.state
+                .core
+                .engine
                 .transcript_after_trap(&trap, value, guest.data());
             self.observe(&trap, value, guest);
         }
@@ -2081,14 +1388,15 @@ impl<E: Engine> TrapSink for Dispatch<'_, E> {
     }
 }
 
-impl<E: Engine> Dispatch<'_, E> {
+impl Dispatch<'_> {
     /// The harness observer after a trap answers
     /// (`Harness_MatchGameTrap`, sv_harness.c:255): the
     /// service hashes and reads guest structs, and its
     /// goal-spoil verdict performs before the guest resumes.
-    fn observe(&mut self, trap: &Trap, value: i32, guest: &dyn GuestAccess) {
-        if let Some(handle) = self.engine.harness_game_trap(trap, value, guest) {
-            self.engine.bot_spoil_goal(handle);
+    fn observe(&mut self, trap: &Trap, value: i32, guest: &mut dyn GuestAccess) {
+        let engine = &mut self.state.core.engine;
+        if let Some(handle) = engine.harness_game_trap(trap, value, guest.data_mut()) {
+            engine.bot_spoil_goal(handle);
         }
     }
 }
@@ -2127,10 +1435,16 @@ fn ceil_f32(value: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::server_host::engine::PakChecksums;
-    use crate::server_host::game::GuestBytes;
+    use crate::guest::GuestBytes;
+    use alloc::boxed::Box;
     use alloc::collections::BTreeMap;
     use alloc::vec;
+    use collision::{Scratch, Space};
+    use engine::server::{Address, BotWorld, Engine, HarnessTick, PakChecksums, TrapFacts};
+    use server::SeatState;
+
+    /// `SVF_BOT` (g_public.h:41).
+    const SVF_BOT: i32 = 0x8;
 
     /// Recorded engine services for dispatch tests.
     #[derive(Default)]
@@ -2149,6 +1463,9 @@ mod tests {
     }
 
     impl Engine for FakeEngine {
+        fn as_any_mut(&mut self) -> &mut dyn core::any::Any {
+            self
+        }
         fn milliseconds(&mut self) -> i32 {
             self.now
         }
@@ -2253,12 +1570,7 @@ mod tests {
         fn bot_load_map(&mut self, _world: &mut dyn BotWorld, _name: &[u8]) -> BotTrapAnswer {
             core::mem::take(&mut self.bot_answer)
         }
-        fn harness_game_trap(
-            &mut self,
-            trap: &Trap,
-            ret: i32,
-            _guest: &dyn GuestAccess,
-        ) -> Option<i32> {
+        fn harness_game_trap(&mut self, trap: &Trap, ret: i32, _guest: &mut [u8]) -> Option<i32> {
             self.observed.push((trap.number, ret));
             self.spoil.take()
         }
@@ -2271,7 +1583,7 @@ mod tests {
         fn harness_entity_fault(&mut self, _bots: &[usize]) -> Option<usize> {
             None
         }
-        fn harness_tick(&mut self, _tick: &crate::server_host::engine::HarnessTick) -> (i32, i32) {
+        fn harness_tick(&mut self, _tick: &HarnessTick) -> (i32, i32) {
             (0, 0)
         }
         fn bot_debug_polygon_create(&mut self, _color: i32, _points: &[[f32; 3]]) -> i32 {
@@ -2281,100 +1593,62 @@ mod tests {
     }
 
     struct Fixture {
-        server: Server,
-        engine: FakeEngine,
-        console: Console,
-        traps: Vec<Trap>,
-        argv: Vec<Vec<u8>>,
+        state: ServerState,
         located: Option<LocatedData>,
-        entity_parse: (Vec<u8>, usize),
-        space: Option<Space>,
-        scratch: Scratch,
-        facts: TrapFacts,
-        lines: Vec<Vec<u8>>,
-        commands: Vec<Vec<u8>>,
-        pending: Option<PendingTrap>,
+        entity_parse: usize,
         guest: GuestBytes,
     }
 
     impl Fixture {
         fn new() -> Self {
-            let mut server = Server::new();
-            server.resize(4, 64);
+            let mut state = ServerState::with_services(Box::new(FakeEngine::default()));
+            state.core.server.resize(4, 64);
+            state.core.facts = TrapFacts {
+                max_clients: 4,
+                live: true,
+                trig: |angle| (angle.sin(), angle.cos()),
+                ..TrapFacts::default()
+            };
             Fixture {
-                server,
-                engine: FakeEngine::default(),
-                console: Console::new(),
-                traps: Vec::new(),
-                argv: Vec::new(),
+                state,
                 located: None,
-                entity_parse: (Vec::new(), 0),
-                space: None,
-                scratch: Scratch::default(),
-                facts: TrapFacts {
-                    max_clients: 4,
-                    live: true,
-                    trig: |angle| (angle.sin(), angle.cos()),
-                    ..TrapFacts::default()
-                },
-                lines: Vec::new(),
-                commands: Vec::new(),
-                pending: None,
+                entity_parse: 0,
                 guest: GuestBytes::new(1 << 16),
             }
         }
 
+        fn engine(&mut self) -> &mut FakeEngine {
+            self.state
+                .core
+                .engine
+                .as_any_mut()
+                .downcast_mut::<FakeEngine>()
+                .unwrap()
+        }
+
         fn dispatch(&mut self, trap: Trap) -> Result<TrapStep, Fault> {
-            let mut dispatch = Dispatch {
-                server: &mut self.server,
-                engine: &mut self.engine,
-                console: &mut self.console,
-                traps: &mut self.traps,
-                command_argv: &mut self.argv,
-                located: &mut self.located,
-                entity_parse: &mut self.entity_parse,
-                space: &mut self.space,
-                scratch: &mut self.scratch,
-                facts: &self.facts,
-                console_lines: &mut self.lines,
-                console_commands: &mut self.commands,
-                pending: &mut self.pending,
-                record_traps: true,
-                queue: Vec::new(),
-                unobserved: Vec::new(),
-            };
-            // Queue and unobserved live in the dispatch for
-            // one call in production; tests that nest drive
-            // nested_done through the same dispatch below.
+            let mut dispatch =
+                Dispatch::new(&mut self.state, &mut self.located, &mut self.entity_parse);
             dispatch.dispatch(&trap, &mut self.guest)
         }
 
         /// Dispatches and, while the trap suspends, answers
         /// each nested call with Done, as the game would.
         fn run(&mut self, trap: Trap) -> Result<i32, Fault> {
-            let mut dispatch = Dispatch {
-                server: &mut self.server,
-                engine: &mut self.engine,
-                console: &mut self.console,
-                traps: &mut self.traps,
-                command_argv: &mut self.argv,
-                located: &mut self.located,
-                entity_parse: &mut self.entity_parse,
-                space: &mut self.space,
-                scratch: &mut self.scratch,
-                facts: &self.facts,
-                console_lines: &mut self.lines,
-                console_commands: &mut self.commands,
-                pending: &mut self.pending,
-                record_traps: true,
-                queue: Vec::new(),
-                unobserved: Vec::new(),
-            };
+            self.run_logged(trap).map(|(value, _)| value)
+        }
+
+        /// As [`Fixture::run`], also naming the nested calls.
+        fn run_logged(&mut self, trap: Trap) -> Result<(i32, Vec<GameCall>), Fault> {
+            let mut dispatch =
+                Dispatch::new(&mut self.state, &mut self.located, &mut self.entity_parse);
+            let mut nested = Vec::new();
             let mut step = dispatch.dispatch(&trap, &mut self.guest)?;
             loop {
                 match step {
-                    TrapStep::Answer(value) => return Ok(value),
+                    TrapStep::Answer(value) => return Ok((value, nested)),
                     TrapStep::Nested(call) => {
+                        nested.push(call);
                         step = dispatch.nested_done(call, Ok(GameAnswer::Done), &mut self.guest)?;
                     }
                 }
@@ -2394,10 +1668,10 @@ mod tests {
     #[test]
     fn print_error_milliseconds_and_bad_trap() {
         let mut fx = Fixture::new();
-        fx.engine.now = 1234;
+        fx.engine().now = 1234;
         fx.put(100, b"hello\n");
         assert_eq!(fx.run(Trap::new(number::G_PRINT, &[100])).unwrap(), 0);
-        assert_eq!(fx.lines, vec![b"hello\n".to_vec()]);
+        assert_eq!(fx.state.core.lines, vec![b"hello\n".to_vec()]);
         assert_eq!(
             fx.run(Trap::new(number::G_MILLISECONDS, &[])).unwrap(),
             1234
@@ -2417,7 +1691,7 @@ mod tests {
         }
         // The observer saw the answered traps, not the faults.
         assert_eq!(
-            fx.engine.observed,
+            fx.engine().observed,
             vec![(number::G_PRINT, 0), (number::G_MILLISECONDS, 1234)]
         );
     }
@@ -2434,7 +1708,9 @@ mod tests {
         assert!(handle >= 0);
         assert_eq!(
             fx.guest.word(1004),
-            fx.console
+            fx.state
+                .core
+                .console
                 .cvars
                 .slot(handle as usize)
                 .unwrap()
@@ -2476,7 +1752,7 @@ mod tests {
     #[test]
     fn argv_reads_host_tokenized_command() {
         let mut fx = Fixture::new();
-        fx.argv = vec![b"say".to_vec(), b"hi there".to_vec()];
+        fx.state.core.argv = vec![b"say".to_vec(), b"hi there".to_vec()];
         assert_eq!(fx.run(Trap::new(number::G_ARGC, &[])).unwrap(), 2);
         fx.guest.write_bytes(1000, &[0xaa; 16]);
         fx.run(Trap::new(number::G_ARGV, &[1, 1000, 16])).unwrap();
@@ -2491,7 +1767,7 @@ mod tests {
     #[test]
     fn fs_family_modes_handles_and_seek() {
         let mut fx = Fixture::new();
-        fx.engine
+        fx.engine()
             .files
             .insert(b"maps/x.txt".to_vec(), b"abcdef".to_vec());
         fx.put(100, b"maps/x.txt");
@@ -2510,7 +1786,7 @@ mod tests {
         // the trap 0 as C does (sv_game.c:338) and leaves
         // guest memory untouched; the negative count itself
         // reaches the download domain through fs_read.
-        fx.engine.fail_read = true;
+        fx.engine().fail_read = true;
         fx.guest.write_bytes(2050, &[0xaa; 4]);
         assert_eq!(
             fx.run(Trap::new(number::G_FS_READ, &[2050, 4, handle]))
@@ -2518,7 +1794,7 @@ mod tests {
             0
         );
         assert_eq!(&fx.guest.data()[2050..2054], &[0xaa; 4]);
-        fx.engine.fail_read = false;
+        fx.engine().fail_read = false;
         // Seek cur/end/set origins are 0/1/2.
         fx.run(Trap::new(number::G_FS_SEEK, &[handle, -1, 0]))
             .unwrap();
@@ -2552,7 +1828,7 @@ mod tests {
             .unwrap();
         fx.run(Trap::new(number::G_FS_FCLOSE_FILE, &[handle]))
             .unwrap();
-        assert_eq!(fx.engine.files[b"written".as_slice()], b"hi");
+        assert_eq!(fx.engine().files[b"written".as_slice()], b"hi");
         // Bad mode and mutable extension are fatal; a relative
         // path is refused with a warning and no handle.
         assert!(matches!(
@@ -2572,7 +1848,7 @@ mod tests {
         );
         assert_eq!(fx.guest.word(1000), 0);
         // File list packing with the fit rule.
-        fx.engine.files.insert(b"maps/y.txt".to_vec(), Vec::new());
+        fx.engine().files.insert(b"maps/y.txt".to_vec(), Vec::new());
         fx.put(600, b"maps/");
         fx.put(700, b".txt");
         fx.guest.write_bytes(3000, &[0xaa; 64]);
@@ -2587,8 +1863,12 @@ mod tests {
     #[test]
     fn locate_then_world_traps_use_guest_layout() {
         let mut fx = Fixture::new();
-        fx.space = Some(synthetic_space());
-        fx.server.clear_world(fx.space.as_ref().unwrap()).unwrap();
+        fx.state.core.space = Some(synthetic_space());
+        fx.state
+            .core
+            .server
+            .clear_world(fx.state.core.space.as_ref().unwrap())
+            .unwrap();
         // Locate: entities at 4096, stride 1024, count 64;
         // players at 32768, stride 512.
         fx.run(Trap::new(
@@ -2669,21 +1949,24 @@ mod tests {
     fn configstring_and_userinfo_traps() {
         let mut fx = Fixture::new();
         // Seat 1 active, seat 2 primed.
-        fx.server.seats_mut()[1].state = SeatState::Active;
-        fx.server.seats_mut()[2].state = SeatState::Primed;
+        fx.state.core.server.seats_mut()[1].state = SeatState::Active;
+        fx.state.core.server.seats_mut()[2].state = SeatState::Primed;
         fx.put(100, b"hello cs");
         fx.run(Trap::new(number::G_SET_CONFIGSTRING, &[5, 100]))
             .unwrap();
         // Active seat told at once; primed seat owed.
-        assert_eq!(fx.server.outbox().read(1, 1), b"cs 5 \"hello cs\"\n");
         assert_eq!(
-            fx.server.owed_configstring_commands(2, false),
+            fx.state.core.server.outbox().read(1, 1),
+            b"cs 5 \"hello cs\"\n"
+        );
+        assert_eq!(
+            fx.state.core.server.owed_configstring_commands(2, false),
             vec![b"cs 5 \"hello cs\"\n".to_vec()]
         );
         // Unchanged post tells nobody.
         fx.run(Trap::new(number::G_SET_CONFIGSTRING, &[5, 100]))
             .unwrap();
-        assert_eq!(fx.server.seats()[1].reliable.sequence, 1);
+        assert_eq!(fx.state.core.server.seats()[1].reliable.sequence, 1);
         // Get: whole buffer zero-filled past the text.
         fx.guest.write_bytes(2000, &[0xaa; 32]);
         fx.run(Trap::new(number::G_GET_CONFIGSTRING, &[5, 2000, 32]))
@@ -2706,7 +1989,7 @@ mod tests {
         fx.put(300, b"\\name\\Grunt\\rate\\25000");
         fx.run(Trap::new(number::G_SET_USERINFO, &[1, 300]))
             .unwrap();
-        assert_eq!(fx.server.seats()[1].name, b"Grunt");
+        assert_eq!(fx.state.core.server.seats()[1].name, b"Grunt");
         fx.run(Trap::new(number::G_GET_USERINFO, &[1, 2100, 64]))
             .unwrap();
         assert_eq!(fx.text(2100), b"\\name\\Grunt\\rate\\25000");
@@ -2719,16 +2002,16 @@ mod tests {
     #[test]
     fn drop_and_send_client_traps() {
         let mut fx = Fixture::new();
-        fx.server.seats_mut()[1].state = SeatState::Active;
-        fx.server.seats_mut()[1].name = b"Grunt".to_vec();
+        fx.state.core.server.seats_mut()[1].state = SeatState::Active;
+        fx.state.core.server.seats_mut()[1].name = b"Grunt".to_vec();
         fx.put(100, b"print \"hi\\n\"");
         // Broadcast posts to every seat; single post to one.
         fx.run(Trap::new(number::G_SEND_SERVER_COMMAND, &[-1, 100]))
             .unwrap();
-        assert_eq!(fx.server.outbox().read(1, 1), b"print \"hi\\n\"");
+        assert_eq!(fx.state.core.server.outbox().read(1, 1), b"print \"hi\\n\"");
         fx.run(Trap::new(number::G_SEND_SERVER_COMMAND, &[1, 100]))
             .unwrap();
-        assert_eq!(fx.server.seats()[1].reliable.sequence, 2);
+        assert_eq!(fx.state.core.server.seats()[1].reliable.sequence, 2);
         // Out of range is silence.
         fx.run(Trap::new(number::G_SEND_SERVER_COMMAND, &[9, 100]))
             .unwrap();
@@ -2744,34 +2027,23 @@ mod tests {
             TrapStep::Nested(GameCall::ClientDisconnect { seat: 1 })
         );
         // Broadcast print went out before the disconnect call.
-        assert_eq!(fx.server.outbox().read(1, 1), b"print \"Grunt^7 kicked\n\"");
-        let mut dispatch = Dispatch {
-            server: &mut fx.server,
-            engine: &mut fx.engine,
-            console: &mut fx.console,
-            traps: &mut fx.traps,
-            command_argv: &mut fx.argv,
-            located: &mut fx.located,
-            entity_parse: &mut fx.entity_parse,
-            space: &mut fx.space,
-            scratch: &mut fx.scratch,
-            facts: &fx.facts,
-            console_lines: &mut fx.lines,
-            console_commands: &mut fx.commands,
-            pending: &mut fx.pending,
-            record_traps: true,
-            queue: Vec::new(),
-            unobserved: Vec::new(),
-        };
-        let step = dispatch
-            .nested_done(
-                GameCall::ClientDisconnect { seat: 1 },
-                Ok(GameAnswer::Done),
-                &mut fx.guest,
-            )
+        assert_eq!(
+            fx.state.core.server.outbox().read(1, 1),
+            b"print \"Grunt^7 kicked\n\""
+        );
+        assert_eq!(fx.state.core.server.seats()[1].state, SeatState::Active);
+        // Run whole: the disconnect nests, then the drop finishes.
+        let mut fx = Fixture::new();
+        fx.state.core.server.seats_mut()[1].state = SeatState::Active;
+        fx.state.core.server.seats_mut()[1].name = b"Grunt".to_vec();
+        fx.put(200, b"kicked");
+        let (value, nested) = fx
+            .run_logged(Trap::new(number::G_DROP_CLIENT, &[1, 200]))
             .unwrap();
+        assert_eq!(nested, vec![GameCall::ClientDisconnect { seat: 1 }]);
+        let step = TrapStep::Answer(value);
         assert_eq!(step, TrapStep::Answer(0));
-        assert_eq!(fx.server.seats()[1].state, SeatState::Zombie);
+        assert_eq!(fx.state.core.server.seats()[1].state, SeatState::Zombie);
     }
 
     #[test]
@@ -2782,16 +2054,16 @@ mod tests {
             &[4096, 64, 1024, 32768, 512],
         ))
         .unwrap();
-        fx.server.clocks_mut().server_time = 5000;
+        fx.state.core.server.clocks_mut().server_time = 5000;
         let seat = fx
             .run(Trap::new(number::G_BOT_ALLOCATE_CLIENT, &[]))
             .unwrap();
         assert_eq!(seat, 0);
-        assert_eq!(fx.server.seats()[0].state, SeatState::Active);
+        assert_eq!(fx.state.core.server.seats()[0].state, SeatState::Active);
         assert_eq!(fx.guest.word(4096), 0, "s.number written");
         // Console message: post, then the bot reads it once.
-        fx.server.seats_mut()[0].reliable.sequence = 0;
-        fx.server.post_server_command(0, b"print \"yo\"");
+        fx.state.core.server.seats_mut()[0].reliable.sequence = 0;
+        fx.state.core.server.post_server_command(0, b"print \"yo\"");
         assert_eq!(
             fx.run(Trap::new(
                 number::BOTLIB_GET_CONSOLE_MESSAGE,
@@ -2810,10 +2082,15 @@ mod tests {
             0
         );
         // Snapshot entity from the retained frame.
-        fx.server.entity_ring_mut().states = vec![[abi::Word::from_i32(7); 52]];
-        fx.server.seats_mut()[0].snapshot.ring.frame_mut(1).entities =
-            server::Span { first: 0, count: 1 };
-        fx.server.seats_mut()[0].netchan.outgoing_sequence = 1;
+        fx.state.core.server.entity_ring_mut().states = vec![[abi::Word::from_i32(7); 52]];
+        fx.state.core.server.seats_mut()[0]
+            .snapshot
+            .ring
+            .frame_mut(1)
+            .entities = server::Span { first: 0, count: 1 };
+        fx.state.core.server.seats_mut()[0]
+            .netchan
+            .outgoing_sequence = 1;
         assert_eq!(
             fx.run(Trap::new(number::BOTLIB_GET_SNAPSHOT_ENTITY, &[0, 0]))
                 .unwrap(),
@@ -2825,11 +2102,11 @@ mod tests {
             -1
         );
         // Free: state free, name cleared, SVF_BOT cleared.
-        fx.server.seats_mut()[0].name = b"Bot".to_vec();
+        fx.state.core.server.seats_mut()[0].name = b"Bot".to_vec();
         fx.guest.set_word(4096 + 424, SVF_BOT | 0x20);
         fx.run(Trap::new(number::G_BOT_FREE_CLIENT, &[0])).unwrap();
-        assert_eq!(fx.server.seats()[0].state, SeatState::Free);
-        assert!(fx.server.seats()[0].name.is_empty());
+        assert_eq!(fx.state.core.server.seats()[0].state, SeatState::Free);
+        assert!(fx.state.core.server.seats()[0].name.is_empty());
         assert_eq!(fx.guest.word(4096 + 424), 0x20);
         assert_eq!(
             fx.run(Trap::new(number::G_BOT_FREE_CLIENT, &[9])),
@@ -2842,8 +2119,8 @@ mod tests {
     #[test]
     fn usercmd_token_and_real_time_traps() {
         let mut fx = Fixture::new();
-        fx.server.seats_mut()[1].state = SeatState::Active;
-        fx.server.seats_mut()[1].last_usercmd = server::UserCmd {
+        fx.state.core.server.seats_mut()[1].state = SeatState::Active;
+        fx.state.core.server.seats_mut()[1].last_usercmd = server::UserCmd {
             server_time: 99,
             angles: [1, 2, 3],
             buttons: 4,
@@ -2863,7 +2140,8 @@ mod tests {
             Err(Fault::Drop(String::from("SV_GetUsercmd: bad clientNum:9")))
         );
         // Entity tokens walk the spawn text to the end.
-        fx.entity_parse = (b"{ \"classname\" \"worldspawn\" }".to_vec(), 0);
+        fx.state.core.map_entities = b"{ \"classname\" \"worldspawn\" }".to_vec();
+        fx.entity_parse = 0;
         let mut tokens = Vec::new();
         loop {
             let more = fx
@@ -2885,8 +2163,8 @@ mod tests {
             ]
         );
         // Real time writes the facts' fields, answers epoch.
-        fx.facts.real_time = 1_700_000_000;
-        fx.facts.real_time_fields = [0, 13, 22, 14, 10, 123, 2, 317, 0];
+        fx.state.core.facts.real_time = 1_700_000_000;
+        fx.state.core.facts.real_time_fields = [0, 13, 22, 14, 10, 123, 2, 317, 0];
         assert_eq!(
             fx.run(Trap::new(number::G_REAL_TIME, &[2200])).unwrap(),
             1_700_000_000
@@ -2923,20 +2201,20 @@ mod tests {
         let mut fx = Fixture::new();
         // A botlib trap answers through the adapter; the
         // observer's spoil verdict performs after it.
-        fx.engine.bot_answer = BotTrapAnswer {
+        fx.engine().bot_answer = BotTrapAnswer {
             value: 55,
             ..BotTrapAnswer::default()
         };
-        fx.engine.spoil = Some(3);
+        fx.engine().spoil = Some(3);
         assert_eq!(
             fx.run(Trap::new(number::BOTLIB_AI_CHOOSE_LTG_ITEM, &[3]))
                 .unwrap(),
             55
         );
-        assert_eq!(fx.engine.bot_traps, vec![535]);
-        assert_eq!(fx.engine.spoiled, vec![3]);
+        assert_eq!(fx.engine().bot_traps, vec![535]);
+        assert_eq!(fx.engine().spoiled, vec![3]);
         // PRT_EXIT capture faults with the captured text.
-        fx.engine.bot_answer = BotTrapAnswer {
+        fx.engine().bot_answer = BotTrapAnswer {
             value: 0,
             exit: Some(b"^1Exit: no aas".to_vec()),
             client_commands: Vec::new(),
@@ -2947,21 +2225,21 @@ mod tests {
         );
         // Captured client command runs nested, argv tokenized,
         // then the trap answers the adapter's value.
-        fx.server.seats_mut()[0].state = SeatState::Active;
-        fx.engine.bot_answer = BotTrapAnswer {
+        fx.state.core.server.seats_mut()[0].state = SeatState::Active;
+        fx.engine().bot_answer = BotTrapAnswer {
             value: 9,
             exit: None,
             client_commands: vec![(0, b"say hello".to_vec())],
         };
         assert_eq!(fx.run(Trap::new(400, &[0])).unwrap(), 9);
-        assert_eq!(fx.argv, vec![b"say".to_vec(), b"hello".to_vec()]);
+        assert_eq!(fx.state.core.argv, vec![b"say".to_vec(), b"hello".to_vec()]);
     }
 
     #[test]
     fn remainder_and_trap_family_traps() {
         let mut fx = Fixture::new();
-        fx.facts.serverinfo = b"\\mapname\\aggressor".to_vec();
-        fx.facts.atan2 = |y, x| y.atan2(x);
+        fx.state.core.facts.serverinfo = b"\\mapname\\aggressor".to_vec();
+        fx.state.core.facts.atan2 = |y, x| y.atan2(x);
         // Serverinfo from facts, zero-filled.
         fx.guest.write_bytes(1000, &[0xaa; 32]);
         fx.run(Trap::new(number::G_GET_SERVERINFO, &[1000, 32]))
@@ -2981,7 +2259,7 @@ mod tests {
         fx.put(1200, b"map_restart 0");
         fx.run(Trap::new(number::G_SEND_CONSOLE_COMMAND, &[0, 1200]))
             .unwrap();
-        assert_eq!(fx.commands.last().unwrap(), b"map_restart 0");
+        assert_eq!(fx.state.core.commands.last().unwrap(), b"map_restart 0");
         // Debug polygon through the engine service.
         assert_eq!(
             fx.run(Trap::new(number::G_DEBUG_POLYGON_CREATE, &[1, 0, 1300]))

@@ -1,19 +1,25 @@
-//! The host dry run (M3.1): a `ServerHost` over a fake `Engine`
-//! (recorded sends, a scripted clock, in-memory FS) and a scripted
-//! fake game behind the same `call_game` interface the real QVM uses
-//! from M3.7. M3.2-M3.9 grow this file slice by slice; acceptance an
-//! item cannot reach yet is an ignored test naming the slice that
-//! unblocks it. Design: `docs/architecture.md`, Host dry run.
+//! The host dry run: the typed `ServerHost` over a fake `Engine`
+//! (recorded sends, a scripted clock, in-memory FS) and the qagame
+//! adapter over a scripted fake module behind the same `GameModule`
+//! interface the real QVM uses, so every test drives the host, the
+//! adapter's trap dispatch and its store mirror together. Design:
+//! `docs/architecture.md`, Host dry run.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::ops::{Deref, DerefMut};
+use std::rc::Rc;
 
-use runtime::output::Fault;
-use runtime::server_host::{
+use contracts::{Admission, ConnectInfo, FrameStep, InitInfo, ServerGame};
+use runtime::engine::Composition;
+use runtime::engine::server::{
     Address, AuthorizeAddress, BotTrapAnswer, BotWorld, Engine, EngineRequest, FileHandle, FsSeek,
-    FsWriteMode, Game, GameAnswer, GameCall, GuestAccess, GuestBytes, HarnessTick, LifecycleFacts,
-    LifecycleOutcome, OperatorExternal, OperatorHostFacts, PakChecksums, ResumeResult, ServerHost,
-    SpawnKind, Step, Trap, TrapSink, TrapStep,
+    FsWriteMode, HarnessTick, LifecycleFacts, LifecycleOutcome, OperatorExternal,
+    OperatorHostFacts, PakChecksums, ResumeResult, ServerHost, SpawnKind, Step,
 };
+use runtime::guest::{GuestAccess, GuestBytes, Trap};
+use runtime::output::Fault;
+use runtime::qagame::{GameAnswer, GameCall, GameModule, Qagame, TrapSink, TrapStep};
 use server::lobby::Connect;
 use server::{ConnectFacts, Peer, SeatState, UserinfoFacts};
 
@@ -41,6 +47,9 @@ struct FakeEngine {
 }
 
 impl Engine for FakeEngine {
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
     fn milliseconds(&mut self) -> i32 {
         self.now
     }
@@ -149,12 +158,7 @@ impl Engine for FakeEngine {
         BotTrapAnswer::default()
     }
 
-    fn harness_game_trap(
-        &mut self,
-        _trap: &Trap,
-        _ret: i32,
-        _guest: &dyn GuestAccess,
-    ) -> Option<i32> {
+    fn harness_game_trap(&mut self, _trap: &Trap, _ret: i32, _guest: &mut [u8]) -> Option<i32> {
         None
     }
 
@@ -203,13 +207,57 @@ impl Default for FakeGame {
     }
 }
 
-impl Game for FakeGame {
+/// The script state a [`FakeModule`] shares with its test: the
+/// composition constructor is a plain `fn`, so the test hands the
+/// fake over through this thread's slot and keeps the script.
+#[derive(Default)]
+struct Script {
+    script: Vec<GameCall>,
+    calls: Vec<GameCall>,
+    traps_on_next_call: Vec<Trap>,
+    refuse_next_connect: Option<Vec<u8>>,
+    /// Guest words read at the start of every call, as the module
+    /// saw them (the store's copy-in lands before this).
+    peeks: Vec<u32>,
+    peeked: Vec<Vec<i32>>,
+}
+
+std::thread_local! {
+    static SCRIPT: RefCell<Option<(Rc<RefCell<Script>>, Option<GuestBytes>)>> =
+        const { RefCell::new(None) };
+}
+
+/// The scripted module behind the qagame adapter.
+struct FakeModule {
+    shared: Rc<RefCell<Script>>,
+    guest: GuestBytes,
+}
+
+fn fake_game() -> Box<dyn ServerGame> {
+    let (shared, guest) = SCRIPT.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let (shared, guest) = slot.as_mut().expect("a test installed the script");
+        (Rc::clone(shared), guest.take())
+    });
+    Box::new(Qagame::new(Box::new(FakeModule {
+        shared,
+        guest: guest.unwrap_or_else(|| GuestBytes::new(1 << 16)),
+    })))
+}
+
+impl GameModule for FakeModule {
     fn call(&mut self, sink: &mut dyn TrapSink, call: GameCall) -> Result<GameAnswer, Fault> {
-        let expected = self.script.first().copied();
-        assert_eq!(expected, Some(call), "fake game called out of script");
-        self.script.remove(0);
-        self.calls.push(call);
-        for trap in std::mem::take(&mut self.traps_on_next_call) {
+        let traps = {
+            let mut script = self.shared.borrow_mut();
+            let expected = script.script.first().copied();
+            assert_eq!(expected, Some(call), "fake game called out of script");
+            script.script.remove(0);
+            script.calls.push(call);
+            let seen = script.peeks.iter().map(|&at| self.guest.word(at)).collect();
+            script.peeked.push(seen);
+            std::mem::take(&mut script.traps_on_next_call)
+        };
+        for trap in traps {
             // The nested-call protocol (M3.7): a trap may ask
             // for a nested game call; the fake runs it against
             // its own script, then reports completion.
@@ -220,7 +268,7 @@ impl Game for FakeGame {
             }
         }
         if matches!(call, GameCall::ClientConnect { .. })
-            && let Some(reason) = self.refuse_next_connect.take()
+            && let Some(reason) = self.shared.borrow_mut().refuse_next_connect.take()
         {
             return Ok(GameAnswer::Refused(reason));
         }
@@ -229,6 +277,143 @@ impl Game for FakeGame {
 
     fn guest_mut(&mut self) -> Option<&mut dyn GuestAccess> {
         Some(&mut self.guest)
+    }
+}
+
+/// The typed host with the test's handles: the fake's script and
+/// the fake engine, and `call_game` naming the module export a
+/// typed entry point reaches.
+struct TestHost {
+    host: ServerHost,
+    script: Rc<RefCell<Script>>,
+}
+
+impl Deref for TestHost {
+    type Target = ServerHost;
+    fn deref(&self) -> &ServerHost {
+        &self.host
+    }
+}
+
+impl DerefMut for TestHost {
+    fn deref_mut(&mut self) -> &mut ServerHost {
+        &mut self.host
+    }
+}
+
+impl TestHost {
+    /// The scripted fake module behind the adapter, built now.
+    fn new(engine: FakeEngine, game: FakeGame) -> Self {
+        let script = Rc::new(RefCell::new(Script {
+            script: game.script,
+            calls: game.calls,
+            traps_on_next_call: game.traps_on_next_call,
+            refuse_next_connect: game.refuse_next_connect,
+            ..Script::default()
+        }));
+        SCRIPT.with(|slot| *slot.borrow_mut() = Some((Rc::clone(&script), Some(game.guest))));
+        Self::with(engine, fake_game, script, true)
+    }
+
+    /// The real qagame adapter over the QVM, built at its first
+    /// spawn as the product builds it.
+    fn qvm(engine: FakeEngine) -> Self {
+        Self::with(engine, runtime::qagame::new, Rc::default(), false)
+    }
+
+    fn with(
+        mut engine: FakeEngine,
+        server: fn() -> Box<dyn ServerGame>,
+        script: Rc<RefCell<Script>>,
+        build: bool,
+    ) -> Self {
+        // `GAME_INIT` loads the module image through the files.
+        engine
+            .files
+            .entry(b"vm/qagame.qvm".to_vec())
+            .or_insert_with(|| b"fake image".to_vec());
+        let mut host = ServerHost::new(Composition { server }, Box::new(engine));
+        if build {
+            host.build_game();
+        }
+        TestHost { host, script }
+    }
+
+    fn game(&self) -> std::cell::Ref<'_, Script> {
+        self.script.borrow()
+    }
+
+    fn game_mut(&self) -> std::cell::RefMut<'_, Script> {
+        self.script.borrow_mut()
+    }
+
+    fn engine(&mut self) -> &FakeEngine {
+        self.engine_mut()
+    }
+
+    fn engine_mut(&mut self) -> &mut FakeEngine {
+        self.host
+            .engine_mut()
+            .as_any_mut()
+            .downcast_mut::<FakeEngine>()
+            .expect("the test's engine")
+    }
+
+    /// One module export through the typed entry point that makes it.
+    fn call_game(&mut self, call: GameCall) -> Result<GameAnswer, Fault> {
+        let argv: Vec<Vec<u8>> = self.host.command_argv().to_vec();
+        let argv: Vec<&[u8]> = argv.iter().map(Vec::as_slice).collect();
+        let host = &mut self.host;
+        match call {
+            GameCall::Init {
+                level_time,
+                random_seed,
+                restart,
+            } => host
+                .spawn_game(InitInfo {
+                    level_time,
+                    random_seed,
+                    restart,
+                })
+                .map(|()| GameAnswer::Done),
+            GameCall::Shutdown { restart } => {
+                host.shutdown_game(restart).map(|()| GameAnswer::Done)
+            }
+            GameCall::ClientConnect {
+                seat,
+                first_time,
+                is_bot,
+            } => host
+                .client_connect_game(seat, ConnectInfo { first_time, is_bot })
+                .map(|admission| match admission {
+                    Admission::Admit => GameAnswer::Done,
+                    Admission::Refuse(reason) => GameAnswer::Refused(reason),
+                }),
+            GameCall::ClientBegin { seat } => {
+                host.client_begin_game(seat).map(|()| GameAnswer::Done)
+            }
+            GameCall::ClientUserinfoChanged { seat } => {
+                let userinfo = host.server().seats()[seat].userinfo.clone();
+                host.userinfo_changed_game(seat, &userinfo)
+                    .map(|()| GameAnswer::Done)
+            }
+            GameCall::ClientDisconnect { seat } => {
+                host.client_disconnect_game(seat).map(|()| GameAnswer::Done)
+            }
+            GameCall::ClientCommand { seat } => host
+                .client_command_game(seat, &argv)
+                .map(|()| GameAnswer::Done),
+            GameCall::ClientThink { seat } => {
+                host.client_think_game(seat).map(|()| GameAnswer::Done)
+            }
+            GameCall::RunFrame { time } => host
+                .frame_step(FrameStep::Tick { time })
+                .map(|()| GameAnswer::Done),
+            GameCall::BotAiStartFrame { time } => host
+                .frame_step(FrameStep::Begin { time })
+                .map(|()| GameAnswer::Done),
+            GameCall::ConsoleCommand => host.console_command_game(&argv).map(GameAnswer::Claimed),
+        }
     }
 }
 
@@ -255,9 +440,12 @@ fn dry_run_constructs_and_plays_the_script() {
         traps_on_next_call: vec![Trap::new(0, &[])],
         ..FakeGame::default()
     };
-    let mut host = ServerHost::new(FakeEngine::default(), game);
+    let mut host = TestHost::new(FakeEngine::default(), game);
     assert!(host.server().seats().is_empty());
     assert!(host.traps().is_empty());
+    // Typed entry points name seats the host owns (a contract
+    // `Seat`), so the seat the script connects must exist.
+    host.server_mut().resize(1, 64);
 
     let script = host.game().script.clone();
     for call in script {
@@ -327,7 +515,7 @@ fn dry_run_seat_lifecycle() {
         ],
         ..FakeGame::default()
     };
-    let mut host = ServerHost::new(FakeEngine::default(), game);
+    let mut host = TestHost::new(FakeEngine::default(), game);
     host.server_mut().resize(4, 0);
 
     // A bot seat allocates active at once, with no game call.
@@ -575,7 +763,7 @@ fn dry_run_six_hundred_frames() {
         script,
         ..FakeGame::default()
     };
-    let mut host = ServerHost::new(FakeEngine::default(), game);
+    let mut host = TestHost::new(FakeEngine::default(), game);
     host.server_mut().resize(4, 320);
     host.server_mut().resize_snapshot_entities(4, true);
     host.server_mut().clocks_mut().server_time = 10_000;
@@ -736,9 +924,9 @@ fn dry_run_six_hundred_frames() {
     // wait after it; the queued message goes last, whole.
     // The facts clock is the caller's `Sys_Milliseconds`
     // read, so it tracks engine time between calls.
-    let mut send_queued = |host: &mut ServerHost<FakeEngine, FakeGame>| {
+    let mut send_queued = |host: &mut TestHost| {
         snapshot.now_ms = host.engine().now;
-        let queued = runtime::server_host::QueuedFacts {
+        let queued = runtime::engine::server::QueuedFacts {
             intake: &intake,
             snapshot: &snapshot,
             dl_rate: 0,
@@ -813,25 +1001,26 @@ fn harness_assets() -> Option<(Vec<u8>, Vec<u8>)> {
 /// entity text set, trap facts populated, GAME_INIT, then
 /// ticks. Botlib services answer the fake's defaults, so
 /// bot setup/load-map succeed with value 0.
-fn real_qvm_host() -> Option<ServerHost<FakeEngine, runtime::server_host::QvmGame>> {
+fn real_qvm_host() -> Option<TestHost> {
     let (qvm, bsp) = harness_assets()?;
     let mut space = server::Space::default();
     space.load(&bsp, &mut collision::Scratch::default()).ok()?;
     let entity_text = space.entity_bytes()?.to_vec();
-    let game = runtime::server_host::QvmGame::load(&qvm).ok()?;
-    let mut host = ServerHost::new(FakeEngine::default(), game);
+    let mut engine = FakeEngine::default();
+    engine.files.insert(b"vm/qagame.qvm".to_vec(), qvm);
+    let mut host = TestHost::qvm(engine);
     host.server_mut().resize(8, 1024);
     host.server_mut().resize_snapshot_entities(8, true);
     host.server_mut().clear_world(&space).ok()?;
     host.set_space(space);
     host.set_entity_parse(entity_text);
-    host.set_trap_facts(runtime::server_host::TrapFacts {
+    host.set_trap_facts(runtime::engine::server::TrapFacts {
         max_clients: 8,
         live: true,
         loading: true,
         dedicated: true,
         trig: |angle| (angle.sin(), angle.cos()),
-        ..runtime::server_host::TrapFacts::default()
+        ..runtime::engine::server::TrapFacts::default()
     });
     Some(host)
 }
@@ -915,7 +1104,7 @@ fn dry_run_spawn_restart_map_change_shutdown_real_qvm() {
     };
     // Drive one lifecycle outcome as the shim does.
     fn drive(
-        host: &mut ServerHost<FakeEngine, runtime::server_host::QvmGame>,
+        host: &mut TestHost,
         mut outcome: LifecycleOutcome,
         entity_text: &[u8],
     ) -> LifecycleOutcome {
@@ -987,7 +1176,7 @@ fn dry_run_drop_inside_a_trap() {
     };
     game.guest.write_bytes(100, b"kicked");
     game.guest.set_byte(106, 0);
-    let mut host = ServerHost::new(FakeEngine::default(), game);
+    let mut host = TestHost::new(FakeEngine::default(), game);
     host.server_mut().resize(4, 64);
     host.server_mut().seats_mut()[1].state = SeatState::Active;
     host.server_mut().seats_mut()[1].name = b"Grunt".to_vec();
@@ -1081,12 +1270,12 @@ fn move_message(times: &[i32]) -> Vec<u8> {
 }
 
 /// A host with seat 1 primed and named, as after a gamestate.
-fn primed_host(script: Vec<GameCall>) -> ServerHost<FakeEngine, FakeGame> {
+fn primed_host(script: Vec<GameCall>) -> TestHost {
     let game = FakeGame {
         script,
         ..FakeGame::default()
     };
-    let mut host = ServerHost::new(FakeEngine::default(), game);
+    let mut host = TestHost::new(FakeEngine::default(), game);
     host.server_mut().resize(4, 1024);
     let slot = &mut host.server_mut().seats_mut()[1];
     slot.state = SeatState::Primed;
@@ -1099,8 +1288,8 @@ fn primed_host(script: Vec<GameCall>) -> ServerHost<FakeEngine, FakeGame> {
 fn packet_facts<'a>(
     connect: &'a ConnectFacts<'a>,
     intake: &'a server::IntakeFacts,
-) -> runtime::server_host::PacketFacts<'a> {
-    runtime::server_host::PacketFacts {
+) -> runtime::engine::server::PacketFacts<'a> {
+    runtime::engine::server::PacketFacts {
         clock: server::lobby::Clock {
             ms: 10_000,
             server_time: 10_000,
@@ -1159,8 +1348,8 @@ fn snapshot_facts() -> server::SnapshotFacts<'static> {
     }
 }
 
-fn snapshot_context() -> runtime::server_host::SnapshotContext<'static, 'static, 'static> {
-    runtime::server_host::SnapshotContext {
+fn snapshot_context() -> runtime::engine::server::SnapshotContext<'static, 'static, 'static> {
+    runtime::engine::server::SnapshotContext {
         facts: snapshot_facts(),
         world: Some(snapshot_world()),
     }
@@ -1297,7 +1486,7 @@ fn dry_run_packet_event_answers_connectionless_and_routes_seat_traffic() {
 
 #[test]
 fn dry_run_gamestate_transmits_and_primes_the_seat() {
-    let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
+    let mut host = TestHost::new(FakeEngine::default(), FakeGame::default());
     host.server_mut().resize(4, 1024);
     {
         let slot = &mut host.server_mut().seats_mut()[1];
@@ -1465,7 +1654,7 @@ fn dry_run_reliable_overflow_drops_with_pending_list() {
         ],
         ..FakeGame::default()
     };
-    let mut host = ServerHost::new(FakeEngine::default(), game);
+    let mut host = TestHost::new(FakeEngine::default(), game);
     host.server_mut().resize(4, 0);
     for seat in [1, 2] {
         let slot = &mut host.server_mut().seats_mut()[seat];
@@ -1497,7 +1686,7 @@ fn dry_run_reliable_overflow_drops_with_pending_list() {
 
 #[test]
 fn dry_run_queued_message_waits_behind_fragments() {
-    let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
+    let mut host = TestHost::new(FakeEngine::default(), FakeGame::default());
     host.server_mut().resize(4, 0);
     host.server_mut().seats_mut()[1].state = SeatState::Primed;
     // A long message fragments; the next one queues behind it.
@@ -1529,7 +1718,7 @@ fn dry_run_queued_message_waits_behind_fragments() {
         .expect("transmit");
     assert_eq!(
         step,
-        Step::Request(runtime::server_host::EngineRequest::RaiseDrop(format!(
+        Step::Request(runtime::engine::server::EngineRequest::RaiseDrop(format!(
             "Netchan_Transmit: length = {}",
             server::MAX_MESSAGE + 1
         )))
@@ -1924,7 +2113,7 @@ fn dry_run_voice_packet_relays_and_speex_is_skipped() {
 // the fill; assertions are the acceptance shape.
 #[test]
 fn operator_commands_register_and_dispatch() {
-    let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
+    let mut host = TestHost::new(FakeEngine::default(), FakeGame::default());
     host.register_operator_commands(true, false);
     host.register_operator_commands(true, false); // idempotent
     let facts = OperatorHostFacts {
@@ -1954,7 +2143,7 @@ fn status_address_column_spells_bot_for_a_bot_seat() {
     // C: NET_AdrToString answers "bot" for NA_BOT
     // (net_ip.c:469-470) and SV_Status_f prints it in the
     // address column; M4.2's screenshot found Rust blank.
-    let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
+    let mut host = TestHost::new(FakeEngine::default(), FakeGame::default());
     host.server_mut().resize(4, 0);
     let bot = host.server_mut().allocate_bot(1000).expect("free slot");
     host.server_mut().seats_mut()[bot].name = b"Angelyss".to_vec();
@@ -1992,7 +2181,7 @@ fn status_address_column_spells_bot_for_a_bot_seat() {
 
 #[test]
 fn operator_chat_names_register_only_when_dedicated() {
-    let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
+    let mut host = TestHost::new(FakeEngine::default(), FakeGame::default());
     host.register_operator_commands(false, false);
     let facts = OperatorHostFacts {
         scores: &[],
@@ -2014,7 +2203,7 @@ fn unclaimed_lines_fall_through_to_the_game() {
         script: vec![GameCall::ConsoleCommand],
         ..FakeGame::default()
     };
-    let mut host = ServerHost::new(FakeEngine::default(), game);
+    let mut host = TestHost::new(FakeEngine::default(), game);
     host.register_operator_commands(true, false);
     // The server is running; the line is no operator
     // command, so the game sees it exactly once.
@@ -2038,7 +2227,7 @@ fn unclaimed_lines_fall_through_to_the_game() {
 // dispatch to spawn/restart requests.
 #[test]
 fn operator_order_names_register_and_dispatch() {
-    let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
+    let mut host = TestHost::new(FakeEngine::default(), FakeGame::default());
     host.register_operator_commands(true, false);
     host.register_operator_commands(true, false); // idempotent
     let facts = OperatorHostFacts {
@@ -2065,7 +2254,7 @@ fn operator_order_names_register_and_dispatch() {
 
 #[test]
 fn operator_ban_names_skip_standalone() {
-    let mut host = ServerHost::new(FakeEngine::default(), FakeGame::default());
+    let mut host = TestHost::new(FakeEngine::default(), FakeGame::default());
     host.register_operator_commands(true, true);
     let facts = OperatorHostFacts {
         scores: &[],
@@ -2084,4 +2273,110 @@ fn operator_ban_names_skip_standalone() {
     // kicknum is registered either way.
     let outcome = host.console_command(b"kicknum 1", &facts).expect("kicknum");
     assert_eq!(outcome.console[0].text, b"Server is not running.\n");
+}
+
+/// The qagame adapter over the real QVM, registered through the
+/// composition and driven only through the typed host's entry
+/// points: the image loads through `Vfs`, `GAME_INIT` locates the
+/// guest arrays, and the store mirrors them after the call.
+#[test]
+fn runs_qagame_init_through_the_typed_host() {
+    let Some(mut host) = real_qvm_host() else {
+        eprintln!("runs_qagame_init_through_the_typed_host: dist assets absent, skipping");
+        return;
+    };
+    host.spawn_game(InitInfo {
+        level_time: 0,
+        random_seed: 1337,
+        restart: false,
+    })
+    .expect("GAME_INIT through the adapter");
+    assert!(host.located().is_some(), "the guest located its arrays");
+    let count = host.state().entity_count();
+    assert!(count > 64, "the store mirrors level.num_entities ({count})");
+    let linked = (0..count)
+        .filter_map(|n| {
+            host.state()
+                .entity(contracts::EntityNum::new(n as i32, 1024)?)
+        })
+        .filter(|entity| entity.shared.linked)
+        .count();
+    assert!(linked > 0, "spawned entities are linked in the store");
+    for tick in 1..=5 {
+        host.frame_step(FrameStep::Tick { time: tick * 50 })
+            .expect("GAME_RUN_FRAME through the adapter");
+    }
+    host.shutdown_game(false).expect("GAME_SHUTDOWN");
+    assert!(!host.game_loaded());
+    assert!(host.located().is_none(), "the store forgot the layout");
+}
+
+/// Host writes between calls land in the guest before the next
+/// call (the store's copy-in), and guest writes inside a call
+/// reach the store after it (copy-out).
+#[test]
+fn store_copies_in_host_writes_and_mirrors_guest_writes() {
+    let game = FakeGame {
+        script: vec![
+            GameCall::RunFrame { time: 50 },
+            GameCall::RunFrame { time: 100 },
+            GameCall::RunFrame { time: 150 },
+        ],
+        // Locate: entities at 4096, 64 of stride 1024; players
+        // at 32768, stride 512.
+        traps_on_next_call: vec![Trap::new(15, &[4096, 64, 1024, 32768, 512])],
+        ..FakeGame::default()
+    };
+    let mut host = TestHost::new(FakeEngine::default(), game);
+    host.server_mut().resize(4, 64);
+    // Entity 2's s.number, seat 1's ping (playerState byte 452).
+    host.game_mut().peeks = vec![4096 + 2 * 1024, 32768 + 512 + 452];
+    host.call_game(GameCall::RunFrame { time: 50 }).unwrap();
+    assert!(host.located().is_some());
+    // A host write between calls: dirty store, copied in.
+    host.state_mut()
+        .store
+        .set_entity_word(2, |fields| fields.number, 2);
+    host.call_game(GameCall::RunFrame { time: 100 }).unwrap();
+    // A clean store is not copied in again: nothing changes.
+    host.call_game(GameCall::RunFrame { time: 150 }).unwrap();
+    assert_eq!(
+        host.game().peeked,
+        vec![vec![0, 0], vec![2, 0], vec![2, 0]],
+        "the host write reached the guest before the next call"
+    );
+    let stored = host
+        .state()
+        .entity(contracts::EntityNum::new(2, 1024).unwrap())
+        .unwrap();
+    assert_eq!(stored.state.word(0).map(contracts::Word::as_i32), Some(2));
+}
+
+/// `G_ERROR` inside a call is a `Drop` at the host entry; the
+/// work the call scheduled dies with it, and the guest's state is
+/// still mirrored, as C left guest memory as the game wrote it.
+#[test]
+fn a_guest_error_unwinds_to_the_host_entry() {
+    let mut game = FakeGame {
+        script: vec![GameCall::RunFrame { time: 50 }],
+        traps_on_next_call: vec![
+            Trap::new(15, &[4096, 64, 1024, 32768, 512]),
+            Trap::new(17, &[-1, 100]), // G_SEND_SERVER_COMMAND broadcast
+            Trap::new(1, &[200]),      // G_ERROR
+        ],
+        ..FakeGame::default()
+    };
+    game.guest.write_bytes(100, b"print \"before\"\0");
+    game.guest.write_bytes(200, b"game error\0");
+    let mut host = TestHost::new(FakeEngine::default(), game);
+    host.server_mut().resize(4, 64);
+    host.server_mut().seats_mut()[1].state = SeatState::Active;
+    assert_eq!(
+        host.call_game(GameCall::RunFrame { time: 50 }),
+        Err(Fault::Drop(String::from("game error")))
+    );
+    // The post before the error stands, as C's did.
+    assert_eq!(host.server().outbox().read(1, 1), b"print \"before\"");
+    assert!(host.located().is_some(), "mirrored despite the fault");
+    assert!(host.state().core.overflow_drops.is_empty());
 }

@@ -23,6 +23,8 @@ harness = []
 [dependencies]
 abi = { package = "idt3-abi", path = "../abi" }
 cbot = { package = "idt3-cbot", path = "../cbot", optional = true }
+contracts = { package = "idt3-contracts", path = "../contracts" }
+engine = { package = "idt3-engine", path = "../engine" }
 collision = { package = "idt3-collision", path = "../collision" }
 qvm = { package = "idt3-qvm", path = "../qvm" }
 script = { package = "idt3-script", path = "../script" }

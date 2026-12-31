@@ -30,8 +30,8 @@ use script::{FileLoader, SourceSet};
 use super::{FrameArgs, Request, RetainedServices};
 use crate::cinematics::{CinRequest, Cinematics};
 use crate::console_ui::{ConsoleUi, KEYCATCH_CONSOLE};
+use crate::guest::{BufferFill, GuestAccess, Trap};
 use crate::output::Fault;
-use crate::server_host::{BufferFill, GuestAccess, Trap};
 
 /// One entry into the UI module (`uiExport_t`, ui_public.h).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1222,7 +1222,7 @@ const KEYNAMES: &[(i32, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::server_host::GuestBytes;
+    use crate::guest::GuestBytes;
     use client::{Effect, Step};
 
     #[derive(Default)]

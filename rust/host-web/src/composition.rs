@@ -36,21 +36,29 @@ use runtime::client_host::ui::UiFileLoader;
 use runtime::client_host::{
     FrameArgs, QvmCgame, Request as ClientRequest, UiCall, key_for_name, keynum_to_string,
 };
+use runtime::engine::server::{
+    EngineRequest, FrameExternal, LifecycleFacts, LifecycleOutcome, PacketExternal, ResumeResult,
+    ServerHost, SpawnKind, Step as ServerStep,
+};
 use runtime::engine_step::{EngineFault, StepFacts, StepLeg, TimingConfig};
 use runtime::engine_wiring::Subsystems;
 use runtime::mumble::MumbleLink;
 use runtime::render::gpu::Gpu;
 use runtime::render::host::{Host as RenderHost, LogLevel};
 use runtime::render::renderer::{RenderConfig, Renderer};
-use runtime::server_host::{
-    EngineRequest, FrameExternal, GameAnswer, GameCall, LifecycleFacts, LifecycleOutcome,
-    PacketExternal, QvmGame, ResumeResult, SpawnKind, Step as ServerStep,
-};
 use runtime::shim::{AviHandle, AviLeg, AviSession};
 use runtime::vfs::{Candidate, Directory, Listing, MountId, Mounts, Pack, Progress, Query};
-use runtime::{ClientHost, EngineWiring, Fault, ServerHost};
+use runtime::{ClientHost, EngineWiring, Fault};
 
 use crate::CallbackTransport;
+
+/// The platform services the composition lent the server host.
+fn composition_engine(host: &mut ServerHost) -> &mut CompositionEngine {
+    host.engine_mut()
+        .as_any_mut()
+        .downcast_mut::<CompositionEngine>()
+        .expect("the server host runs on the composition's services")
+}
 use crate::guests::{CompositionEngine, GuestServices, NoInput};
 use crate::instrument::{self, Drained, Instrument, NS_CLIENT, NS_SERVER};
 use crate::settings::Settings;
@@ -366,8 +374,8 @@ impl CompositionHost {
 
     /// PakChecksums from the mount table: loaded and
     /// referenced lists publish_info and the cp judge read.
-    pub fn pak_checksums(&self) -> runtime::server_host::PakChecksums {
-        runtime::server_host::PakChecksums {
+    pub fn pak_checksums(&self) -> runtime::engine::server::PakChecksums {
+        runtime::engine::server::PakChecksums {
             loaded: self.mounts.loaded_checksums(),
             referenced: self.mounts.needed_checksums(b"baseoa"),
             loaded_names: self.mounts.loaded_names(),
@@ -695,7 +703,7 @@ pub struct EngineComposition<G: Gpu> {
     pub client_host: Box<ClientHost<CallbackTransport, QvmCgame, GuestServices<G>, NoInput>>,
     /// Server guest host: game QVM trap dispatch and bot
     /// dispatch over the composition engine services.
-    pub server_host: Box<ServerHost<CompositionEngine, QvmGame>>,
+    pub server_host: Box<ServerHost>,
     pub voip_capture: Option<Box<VoipCapture>>,
     pub voip_settings: VoipSettings,
     pub voip_packets: Vec<VoipPacket>,
@@ -1005,8 +1013,12 @@ impl<G: Gpu> EngineComposition<G> {
                 NoInput,
             )),
             server_host: Box::new(ServerHost::new(
-                CompositionEngine::with_instruments(alloc::rc::Rc::clone(&instruments)),
-                QvmGame::empty(),
+                runtime::engine::Composition {
+                    server: runtime::qagame::new,
+                },
+                Box::new(CompositionEngine::with_instruments(alloc::rc::Rc::clone(
+                    &instruments,
+                ))),
             )),
             voip_capture: VoipCapture::new().ok().map(Box::new),
             voip_settings: VoipSettings::default(),
@@ -2503,7 +2515,7 @@ impl<G: Gpu> EngineComposition<G> {
         // Operator commands, non-dedicated set. say/tell
         // are client reliable here, not operator.
         if !matches!(cmd.as_str(), "say" | "tell" | "sayto")
-            && let Some(op) = runtime::server_host::OPERATOR_COMMANDS
+            && let Some(op) = runtime::engine::server::OPERATOR_COMMANDS
                 .iter()
                 .position(|n| *n == cmd.as_bytes())
         {
@@ -2524,10 +2536,10 @@ impl<G: Gpu> EngineComposition<G> {
                 .console_mut()
                 .tokens
                 .split(part.as_bytes(), false);
-            let ext = runtime::server_host::OperatorExternal {
+            let ext = runtime::engine::server::OperatorExternal {
                 same_frame: false,
                 changed: false,
-                authorize: runtime::server_host::AuthorizeAddress::Bad,
+                authorize: runtime::engine::server::AuthorizeAddress::Bad,
             };
             match self.server_host.operator_entry(op, &ext) {
                 Ok(done) => {
@@ -2615,7 +2627,7 @@ impl<G: Gpu> EngineComposition<G> {
         // Server game commands (addbot and friends).
         if self.server_running {
             self.sync_server_files();
-            self.server_host.engine_mut().clock_ms = now_ms;
+            composition_engine(&mut self.server_host).clock_ms = now_ms;
             match self.server_host.game_command(part.as_bytes()) {
                 Ok(true) => return true,
                 Ok(false) => {}
@@ -3187,15 +3199,15 @@ impl<G: Gpu> EngineComposition<G> {
                         .split(|b| b.is_ascii_whitespace())
                         .next()
                         .unwrap_or(&[]);
-                    if let Some(op) = runtime::server_host::OPERATOR_COMMANDS
+                    if let Some(op) = runtime::engine::server::OPERATOR_COMMANDS
                         .iter()
                         .position(|name| *name == word)
                     {
                         self.server_host.console_mut().tokens.split(&command, false);
-                        let ext = runtime::server_host::OperatorExternal {
+                        let ext = runtime::engine::server::OperatorExternal {
                             same_frame: false,
                             changed: false,
-                            authorize: runtime::server_host::AuthorizeAddress::Bad,
+                            authorize: runtime::engine::server::AuthorizeAddress::Bad,
                         };
                         match self.server_host.operator_entry(op, &ext) {
                             Ok(done) => {
@@ -3390,14 +3402,18 @@ impl<G: Gpu> EngineComposition<G> {
             let raw = i32::from_le_bytes(packet[0..4].try_into().unwrap());
             if raw != -1 {
                 let seq = raw & 0x7fff_ffff;
-                for chan in self.server_host.engine_mut().channels.iter_mut().flatten() {
+                for chan in composition_engine(&mut self.server_host)
+                    .channels
+                    .iter_mut()
+                    .flatten()
+                {
                     chan.receiving.sequence = seq - 1;
                     break;
                 }
             }
         }
         self.sync_server_files();
-        self.server_host.engine_mut().clock_ms = now_ms;
+        composition_engine(&mut self.server_host).clock_ms = now_ms;
         let ext = PacketExternal {
             clock_ms: now_ms,
             from_text: b"localhost".to_vec(),
@@ -3406,7 +3422,7 @@ impl<G: Gpu> EngineComposition<G> {
             dedicated: 0,
             authorize: None,
             purity_game: {
-                let packs = &self.server_host.engine_mut().packs;
+                let packs = &composition_engine(&mut self.server_host).packs;
                 match (
                     packs.mounts.pure_checksum_of(b"vm/cgame.qvm"),
                     packs.mounts.pure_checksum_of(b"vm/ui.qvm"),
@@ -3476,7 +3492,7 @@ impl<G: Gpu> EngineComposition<G> {
 
     fn collect_server_packets(&mut self, now_ms: i32, requests: &mut Vec<HostRequest>) {
         let datagrams: Vec<Vec<u8>> =
-            core::mem::take(&mut self.server_host.engine_mut().loopback_outbox);
+            core::mem::take(&mut composition_engine(&mut self.server_host).loopback_outbox);
         for packet in datagrams {
             if self.tap_loopback_packet(NS_SERVER, &packet, now_ms, requests) {
                 self.loopback_to_client.push_back(packet);
@@ -3905,7 +3921,7 @@ impl<G: Gpu> EngineComposition<G> {
             // client usercmd before this tick; the snapshot
             // this frame sends delivers in EventLoop2.
             self.refresh_client_net();
-            self.server_host.engine_mut().clock_ms = now_ms;
+            composition_engine(&mut self.server_host).clock_ms = now_ms;
             let ext = FrameExternal {
                 dedicated: 0,
                 cl_paused: self.client_host.services.cvars.integer(b"cl_paused") != 0,
@@ -4272,7 +4288,7 @@ impl<G: Gpu> EngineComposition<G> {
             None => frame.now_ms as i32,
         };
         self.client_host.services.host.clock_ms = now_ms;
-        self.server_host.engine_mut().clock_ms = now_ms;
+        composition_engine(&mut self.server_host).clock_ms = now_ms;
         self.real_now_ms = frame.now_ms;
         self.settle_storage(frame);
         self.settle_flip_page(&mut requests);
@@ -4282,7 +4298,7 @@ impl<G: Gpu> EngineComposition<G> {
                 now_ms = virtual_ms;
                 self.vclock_started = true;
                 self.client_host.services.host.clock_ms = now_ms;
-                self.server_host.engine_mut().clock_ms = now_ms;
+                composition_engine(&mut self.server_host).clock_ms = now_ms;
             }
         }
         // Host events settle against owning subsystems
@@ -4494,7 +4510,7 @@ impl<G: Gpu> EngineComposition<G> {
             // EventLoop1: rate-paced fragments queued by
             // the last tick send now and the client reader
             // drains them in this loop.
-            self.server_host.engine_mut().clock_ms = now_ms;
+            composition_engine(&mut self.server_host).clock_ms = now_ms;
             if let Err(fault) = self.server_host.send_queued_entry() {
                 Self::log_req(
                     &mut requests,
@@ -4800,7 +4816,8 @@ impl<G: Gpu> EngineComposition<G> {
             h
         };
         if stamp == self.server_files_stamp && self.server_files_stamp != 0 {
-            self.server_host.engine_mut().clock_ms = self.client_host.services.host.clock_ms;
+            composition_engine(&mut self.server_host).clock_ms =
+                self.client_host.services.host.clock_ms;
             return;
         }
         self.server_files_stamp = stamp;
@@ -4813,7 +4830,7 @@ impl<G: Gpu> EngineComposition<G> {
         // checksums differ across the loopback seat.
         let packs = host.pack_snapshot(host.mounts.feed());
         let checksums = packs.pak_checksums();
-        let engine = self.server_host.engine_mut();
+        let engine = composition_engine(&mut self.server_host);
         engine.c_backend.files = files
             .iter()
             .filter(|(name, bytes)| !name.ends_with(".pk3") && bytes.len() <= 1048576)
@@ -4979,28 +4996,6 @@ impl<G: Gpu> EngineComposition<G> {
             }
         }
         value
-    }
-
-    /// Load the game guest (`vm/qagame.qvm`) into the
-    /// server host and run one game entry; trap dispatch
-    /// and bot dispatch settle inside ServerHost.
-    pub fn load_game(&mut self) -> Result<(), Fault> {
-        self.sync_server_files();
-        let image = self
-            .client_host
-            .services
-            .host
-            .read_named("vm/qagame.qvm")
-            .ok_or_else(|| Fault::Drop(String::from("VM_Create on game failed")))?;
-        let game = QvmGame::load(&image)
-            .map_err(|_| Fault::Drop(String::from("VM_Create on game failed")))?;
-        *self.server_host.game_mut() = game;
-        Ok(())
-    }
-
-    pub fn call_game(&mut self, call: GameCall) -> Result<GameAnswer, Fault> {
-        self.sync_server_files();
-        self.server_host.call_game(call)
     }
 }
 
@@ -5588,7 +5583,7 @@ mod tests {
     #[test]
     fn guest_service_traps_settle_scene_and_cvars() {
         use runtime::client_host::RetainedServices as _;
-        use runtime::server_host::{GuestAccess, Trap};
+        use runtime::guest::{GuestAccess, Trap};
         #[derive(Default)]
         struct Guest(Vec<u8>);
         impl GuestAccess for Guest {
@@ -5712,7 +5707,7 @@ mod tests {
     #[test]
     fn pc_traps_and_background_stream_settle() {
         use runtime::client_host::RetainedServices as _;
-        use runtime::server_host::{GuestAccess, Trap};
+        use runtime::guest::{GuestAccess, Trap};
         #[derive(Default)]
         struct Guest(Vec<u8>);
         impl GuestAccess for Guest {
@@ -6085,16 +6080,12 @@ mod tests {
         let mut requests = Vec::new();
         let gamestate = b"\xff\xff\xff\xffprint\ngamestate".to_vec();
         let snapshot = b"\xff\xff\xff\xffprint\nsnap".to_vec();
-        engine
-            .server_host
-            .engine_mut()
+        composition_engine(&mut engine.server_host)
             .loopback_outbox
             .push(gamestate.clone());
         engine.collect_server_packets(1000, &mut requests);
         assert!(requests.is_empty(), "collect must not deliver");
-        engine
-            .server_host
-            .engine_mut()
+        composition_engine(&mut engine.server_host)
             .loopback_outbox
             .push(snapshot.clone());
         engine.collect_server_packets(1000, &mut requests);

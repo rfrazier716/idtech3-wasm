@@ -1,0 +1,19 @@
+[package]
+name = "idt3-engine"
+version = "0.0.0"
+description = "Typed hosts: drive games only through the contracts, implement their capabilities over core, and hold the composition games register with; also the console they share"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "engine"
+
+[dependencies]
+abi = { package = "idt3-abi", path = "../abi" }
+collision = { package = "idt3-collision", path = "../collision" }
+contracts = { package = "idt3-contracts", path = "../contracts" }
+formats = { package = "idt3-formats", path = "../formats" }
+netcode = { package = "idt3-netcode", path = "../netcode" }
+server = { package = "idt3-server", path = "../server" }
+vfs = { package = "idt3-vfs", path = "../vfs" }

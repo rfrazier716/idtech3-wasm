@@ -80,7 +80,8 @@ edition = "2024"
 name = "drive"
 path = "{HERE / 'drive.rs'}"
 [dependencies]
-runtime = {{ package = "idt3-runtime", path = "{ROOT / 'rust' / 'runtime'}" }}
+contracts = {{ package = "idt3-contracts", path = "{ROOT / 'rust' / 'contracts'}" }}
+runtime = {{ package = "idt3-runtime", path = "{ROOT / 'rust' / 'runtime'}", features = ["harness"] }}
 client = {{ package = "idt3-client", path = "{ROOT / 'rust' / 'client'}" }}
 server = {{ package = "idt3-server", path = "{ROOT / 'rust' / 'server'}" }}
 netcode = {{ package = "idt3-netcode", path = "{ROOT / 'rust' / 'netcode'}" }}

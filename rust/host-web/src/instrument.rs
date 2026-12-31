@@ -21,7 +21,8 @@ use core::cell::RefCell;
 use runtime::ClientCore;
 use runtime::bots::dispatch::BotDispatch;
 use runtime::client_host::{CgameCall, UiCall};
-use runtime::server_host::{GameCall, GuestAccess, HarnessTick, Trap};
+use runtime::engine::server::{HarnessTick, VmExport};
+use runtime::guest::{GuestAccess, Trap};
 
 use crate::settings::Settings;
 
@@ -145,7 +146,7 @@ pub trait Instrument: Default {
     fn game_call(
         &mut self,
         _after: bool,
-        _call: GameCall,
+        _call: VmExport,
         _depth: usize,
         _memory: &[u8],
         _value: i32,

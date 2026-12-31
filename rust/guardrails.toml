@@ -20,8 +20,12 @@
 #   deterministic = true  no_std plus alloc, forbid(unsafe_code), no
 #                         statics, nothing from [dependencies]
 #                         nondeterministic in the resolved graph.
+# Contracts may name other contracts crates (contracts -> abi for the
+# stock wire layout), nothing else. S2 decision: the game contracts
+# live in their own crate rather than in abi, which also carries QVM
+# trap numbering; duplicating the wire types instead would fork them.
 [tier.contracts]
-deps = []
+deps = ["contracts"]
 deterministic = true
 
 [tier.core]
@@ -50,6 +54,13 @@ deps = ["contracts", "core", "legacy", "sdk", "game", "app"]
 path = "rust/abi"
 tier = "contracts"
 deps = []
+
+# Game contracts (S2): ServerGame, ServerCtx, capability traits, ids,
+# GameFault. Names abi for the stock wire layout only.
+[crate.contracts]
+path = "rust/contracts"
+tier = "contracts"
+deps = ["abi"]
 
 [crate.formats]
 path = "rust/formats"
@@ -116,6 +127,14 @@ path = "rust/client"
 tier = "core"
 deps = ["abi", "formats", "netcode", "script"]
 
+# Typed hosts and composition (S2): drives games only through
+# contracts, implements their capabilities over core. Core has no
+# other composition root: runtime is legacy.
+[crate.engine]
+path = "rust/engine"
+tier = "core"
+deps = ["abi", "collision", "contracts", "formats", "netcode", "server", "vfs"]
+
 # Legacy, not core: runtime routes QVM traps and depends on qvm, and
 # core may not depend on legacy. The console, frame order and
 # composition it also holds are core by the tier table and cannot be
@@ -123,7 +142,7 @@ deps = ["abi", "formats", "netcode", "script"]
 [crate.runtime]
 path = "rust/runtime"
 tier = "legacy"
-deps = ["abi", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "cbot", "script"]
+deps = ["abi", "contracts", "engine", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "cbot", "script"]
 std = true
 
 [crate.host-web]
@@ -144,7 +163,7 @@ std = true
 [crate.bot-dry-run]
 path = "harness/bot-dry-run"
 tier = "app"
-deps = ["runtime", "server", "collision", "vfs"]
+deps = ["contracts", "runtime", "server", "collision", "vfs"]
 std = true
 unsafe = true
 

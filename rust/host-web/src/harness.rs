@@ -20,7 +20,8 @@ use alloc::vec::Vec;
 use runtime::ClientCore;
 use runtime::bots::dispatch::BotDispatch;
 use runtime::client_host::{CgameCall, UiCall};
-use runtime::server_host::{GameCall, GuestAccess, HarnessTick, Trap};
+use runtime::engine::server::{HarnessTick, VmExport};
+use runtime::guest::{GuestAccess, Trap};
 
 use crate::instrument::{Drained, FileChunk, Guest, Instrument};
 use crate::settings::Settings;
@@ -1559,15 +1560,19 @@ impl Instrument for Harness {
         }
     }
 
-    fn game_call(&mut self, after: bool, call: GameCall, depth: usize, memory: &[u8], value: i32) {
+    fn game_call(&mut self, after: bool, call: VmExport, depth: usize, memory: &[u8], value: i32) {
         let depth = depth.saturating_sub(1);
         if after {
             self.transcript
                 .after_call(VmKind::Game, value, depth, memory);
         } else {
-            let (id, args, arity) = call.export();
-            self.transcript
-                .before_call(VmKind::Game, id, &args[..arity], depth, memory);
+            self.transcript.before_call(
+                VmKind::Game,
+                call.id,
+                &call.args[..call.arity],
+                depth,
+                memory,
+            );
         }
     }
 
