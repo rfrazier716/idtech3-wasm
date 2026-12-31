@@ -20,6 +20,8 @@ pub const SLIDE_PLANES: usize = 5;
 /// never drops one.
 pub const TOUCH_CAPACITY: usize = 16;
 
+const _: () = assert!(TOUCH_CAPACITY >= 10);
+
 /// Mechanism knobs for [`slide_move`]; game-owned tuning.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SlideParams {
@@ -43,12 +45,13 @@ pub struct StepParams {
     /// Lowest `normal · up_normal` that counts as floor (stock 0.7).
     pub min_walk_normal: f32,
     /// Lookahead guard: before stepping, sweep down from the start by
-    /// `step_height`; if the body is moving up (`velocity · up > 0`)
+    /// `step_height`; if the plain slide left the body moving up
+    /// (`velocity · up > 0`, checked after that slide, as stock does)
     /// and that sweep finds no walkable floor, keep the plain slide and
     /// do not step. Stops a jump from being turned into a step over a
     /// ledge. Stock behavior; on in [`StepParams::STOCK`].
     pub lookahead: bool,
-    /// Phantom-lift guard: on top of the stock farther-progress
+    /// Phantom-lift guard: on top of the farther-progress
     /// selection, keep the stepped result only if its final down sweep
     /// lands on walkable floor; otherwise keep the plain slide. Stops
     /// degenerate stairs (a ledge edge, a sliver, a ceiling just above)
@@ -320,12 +323,14 @@ where
 
 /// [`slide_move`], and if that was blocked, the step: sweep up by
 /// `step_height` along `body.up_normal`, slide from there, sweep back
-/// down, and clip velocity to the floor landed on. Stock selection:
-/// the stepped result is kept only when it got farther than the plain
-/// slide perpendicular to up, so a ledge above `step_height` refuses
-/// the step instead of lifting the body against it; the guards in
-/// `params` can only refuse it further. `step_delta` reports the
-/// height gained.
+/// down by the height actually climbed, and clip velocity to the
+/// floor landed on. Selection is the Quake 2 rule, not stock id
+/// Tech 3 (stock `PM_StepSlideMove` always keeps the stepped
+/// result): here the stepped result is kept only when it got farther
+/// than the plain slide perpendicular to up, so a ledge above
+/// `step_height` refuses the step instead of lifting the body
+/// against it; the guards in `params` can only refuse it further.
+/// `step_delta` reports the height gained.
 ///
 /// Works for any unit `up_normal`, so a wall-walking body steps along
 /// its own up. `body` changes only when the result is `Ok`.
@@ -351,7 +356,7 @@ where
         return Ok(plain_report);
     }
 
-    if params.lookahead && dot(start_velocity, up) > 0.0 {
+    if params.lookahead && dot(plain_body.velocity, up) > 0.0 {
         // Rising with no walkable floor under the start: this is a
         // jump, not a step. Keep the plain slide.
         let down = trace(Sweep {
@@ -383,6 +388,7 @@ where
     if up_hit.fraction < 1.0 {
         report.touch(up_hit.entity_num);
     }
+    let climbed = dot(crate::math::sub(up_hit.end_pos, start_origin), up).max(0.0);
     stepped_body.origin = up_hit.end_pos;
     stepped_body.velocity = start_velocity;
     let slide_report = slide_move(&mut stepped_body, ground, gravity, dt, &params.slide, trace)?;
@@ -390,7 +396,7 @@ where
 
     let down_hit = trace(Sweep {
         start: stepped_body.origin,
-        end: ma(stepped_body.origin, -params.step_height, up),
+        end: ma(stepped_body.origin, -climbed, up),
         mins: body.mins,
         maxs: body.maxs,
     })?;
@@ -408,7 +414,8 @@ where
         report.clipped = true;
     }
 
-    // Stock selection: keep the stepped result only if it got farther
+    // Quake 2 selection (not stock id Tech 3): keep the stepped
+    // result only if it got farther
     // perpendicular to up than the plain slide. The phantom-lift guard
     // additionally requires a walkable landing.
     let plain_progress = length(reject(
@@ -457,7 +464,6 @@ mod tests {
     fn report_capacity_covers_worst_case_step() {
         // Two slides of four bumps plus the up and down sweeps make at
         // most ten hits; all ten distinct numbers must be reported.
-        assert!(TOUCH_CAPACITY >= 10);
         let mut report = SlideReport::EMPTY;
         for entity in 0..10 {
             report.touch(entity);

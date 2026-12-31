@@ -34,11 +34,11 @@ struct Brush {
 fn plane(normal: Vec3, dist: f32) -> Plane {
     let mut kind = 3u8;
     let mut signbits = 0u8;
-    for i in 0..3 {
-        if normal[i] < 0.0 {
+    for (i, component) in normal.iter().enumerate() {
+        if *component < 0.0 {
             signbits |= 1 << i;
         }
-        if normal[i].abs() == 1.0 {
+        if component.abs() == 1.0 {
             kind = i as u8;
         }
     }
@@ -740,7 +740,7 @@ fn lookahead_refuses_step_while_rising() {
 fn phantom_lift_guard_keeps_plain_slide_on_degenerate_stair() {
     // A 16-high sliver with a pit behind it: the stepped slide clears
     // the sliver and its down sweep finds no floor. The guard keeps
-    // the plain slide; STOCK (guard off) takes the stepped result.
+    // the plain slide; with the guard off the stepped result is kept.
     let build = || {
         let mut world = FakeWorld::default();
         world.add_box([-500.0, -500.0, -100.0], [64.0, 500.0, 0.0]); // floor ends at the sliver
@@ -783,8 +783,52 @@ fn phantom_lift_guard_keeps_plain_slide_on_degenerate_stair() {
         &mut tracer(&mut world, 0),
     )
     .unwrap();
-    assert!(report.step_delta > 0.0, "stock takes the stepped result");
+    assert!(
+        report.step_delta > 0.0,
+        "guard off takes the stepped result"
+    );
     assert!(who.body.origin[0] > 49.0);
+}
+
+#[test]
+fn step_pushes_down_only_by_height_actually_climbed() {
+    // Low ceiling caps the climb at 5 of the 18 step height. Past a
+    // 4-high sliver the floor drops 10; pushing down the full
+    // step_height would land the body 10 below its start without
+    // falling. Pushing down only the climbed 5 leaves it at the
+    // climbed height, still above the start.
+    let mut world = FakeWorld::default();
+    world.add_box([-500.0, -500.0, -100.0], [64.0, 500.0, 0.0]); // start floor
+    world.add_box([64.0, -500.0, -100.0], [66.0, 500.0, 4.0]); // sliver
+    world.add_box([66.0, -500.0, -100.0], [500.0, 500.0, -10.0]); // dropped floor
+    world.add_box([-500.0, -500.0, 61.0], [500.0, 500.0, 200.0]); // ceiling
+    let mut who = character_at([0.0, 0.0, 24.0]);
+    who.body.velocity = [320.0, 0.0, 0.0];
+    let report = movement::step_slide_move(
+        &mut who.body,
+        &walking_ground(),
+        [0.0; 3],
+        0.3,
+        &StepParams::STOCK,
+        &mut tracer(&mut world, 0),
+    )
+    .unwrap();
+    assert!(
+        who.body.origin[0] > 49.0,
+        "past the sliver: {:?}",
+        who.body.origin
+    );
+    assert!(
+        who.body.origin[2] >= 24.0,
+        "never pushed below the start height: {:?}",
+        who.body.origin
+    );
+    assert!(
+        (who.body.origin[2] - 29.0).abs() < 0.1,
+        "down sweep is the climbed 5, finding no floor: {:?}",
+        who.body.origin
+    );
+    assert!((report.step_delta - 5.0).abs() < 0.1);
 }
 
 #[test]

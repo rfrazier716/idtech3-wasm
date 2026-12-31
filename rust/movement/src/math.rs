@@ -63,7 +63,7 @@ pub fn sqrt(x: f32) -> f32 {
         s >>= 1;
         result_exp += 1;
     }
-    debug_assert!((1 << 23) <= s && s < (1 << 24));
+    debug_assert!(((1 << 23)..(1 << 24)).contains(&s));
     debug_assert!((0..0xff).contains(&result_exp));
     f32::from_bits(((result_exp as u32) << 23) | ((s as u32) & 0x007f_ffff))
 }
