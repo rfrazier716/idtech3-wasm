@@ -2423,6 +2423,8 @@ export function attachBrowserHost(canvas, options = {}) {
   // papered over with an invented variant.
   let gl = null;
   let glLost = false;
+  const canvasIsOffscreen =
+    typeof OffscreenCanvas === "function" && canvas instanceof OffscreenCanvas;
   listen(canvas, "webglcontextlost", (event) => {
     // preventDefault is what allows the browser to restore.
     event.preventDefault?.();
@@ -2540,8 +2542,19 @@ export function attachBrowserHost(canvas, options = {}) {
         return true;
       case "Present":
         // Swap as Present: the step drew, the browser
-        // composites. No SDL_GL_SwapWindow, no glFinish.
+        // composites. No SDL_GL_SwapWindow.
         presentCount++;
+        // A worker's OffscreenCanvas context queues its GL
+        // commands to another thread and nothing waits for
+        // them. When frames cost more than the pace they are
+        // issued at (large canvas, software rendering), the
+        // queue grows and the canvas never reaches the
+        // screen. Finishing the frame bounds it to one frame
+        // in flight; the worker has nothing else to do while
+        // it waits. A flush does not bound it.
+        if (gl && !glLost && canvasIsOffscreen && typeof gl.finish === "function") {
+          gl.finish();
+        }
         options.onPresent?.();
         return true;
       case "MumbleValues":

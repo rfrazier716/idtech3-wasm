@@ -1048,6 +1048,37 @@ test("queue overflow drops oldest and synthesizes releases", () => {
   host.detach();
 });
 
+test("Present finishes the frame on a worker's OffscreenCanvas only", async () => {
+  // A worker context queues GL commands to another thread; a
+  // frame heavier than the pace it is issued at grows the queue
+  // until the canvas never shows. finish() bounds it to one frame.
+  const finishesOver = async (makeCanvas) => {
+    const canvas = makeCanvas();
+    const finishes = [];
+    canvas.gl.finish = () => finishes.push("finish");
+    const { host } = makeHost({ canvas });
+    await host.execute({ type: "Present" });
+    const beforeContext = finishes.length;
+    await host.execute({ type: "CreateGlContext", attributes: {} });
+    await host.execute({ type: "Present" });
+    await host.execute({ type: "Present" });
+    host.detach();
+    return { beforeContext, total: finishes.length };
+  };
+  const saved = globalThis.OffscreenCanvas;
+  class FakeOffscreen extends FakeCanvas {}
+  globalThis.OffscreenCanvas = FakeOffscreen;
+  try {
+    assert.deepEqual(await finishesOver(() => new FakeOffscreen()),
+      { beforeContext: 0, total: 2 }, "one finish per Present once a context exists");
+    assert.deepEqual(await finishesOver(() => new FakeCanvas()),
+      { beforeContext: 0, total: 0 }, "a page canvas is not finished");
+  } finally {
+    if (saved === undefined) delete globalThis.OffscreenCanvas;
+    else globalThis.OffscreenCanvas = saved;
+  }
+});
+
 test("capabilities, presentation requests, unknown types", async () => {
   const seen = [];
   const { host } = makeHost({
