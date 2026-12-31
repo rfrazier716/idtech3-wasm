@@ -51,7 +51,7 @@ try {
       }
       // The status line is for loading; in the game it would
       // cover the HUD.
-      if (message.lastLog.includes("main menu active")) status.hidden = true;
+      if (message.menuActive) status.hidden = true;
       if (message.frames % 30 === 0 && message.frames !== lastFrames) {
         status.textContent =
           `raw host frame ${message.frames} presents ${message.presents} ${message.lastLog}`;

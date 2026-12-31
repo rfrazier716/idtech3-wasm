@@ -78,6 +78,7 @@ export function startEngineWorker(extension = null) {
   let frames = 0;
   let presents = 0;
   let lastLog = "";
+  let menuActive = false;
   let stopped = false;
 
   const fail = (error) => {
@@ -162,7 +163,12 @@ export function startEngineWorker(extension = null) {
     const requests = engine.host.takeRequests();
     let fatal = null;
     for (const request of requests) {
-      if (request.type === "Log") lastLog = request.text;
+      if (request.type === "Log") {
+        lastLog = request.text;
+        // The page hides its loading line from here on; a frame
+        // can carry more logs after this one, so it is a flag.
+        if (request.text.includes("main menu active")) menuActive = true;
+      }
       if (request.type === "Fatal") fatal = request.fault;
     }
     extension?.observe?.(requests, engine);
@@ -180,6 +186,7 @@ export function startEngineWorker(extension = null) {
       frames,
       presents,
       lastLog,
+      menuActive,
       requests: outbox.splice(0),
       fatal,
       extra: extension?.takeExtra?.() ?? null,

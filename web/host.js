@@ -929,7 +929,7 @@ function createStorageExecutor(backend, options = {}) {
             ? null
             : Math.max(0, quota.quotaBytes - quota.usageBytes);
         }
-        console.error(`pack ${key} cannot be stored: ${JSON.stringify(result)}`);
+        console.error(`pack ${key} cannot be stored: ${JSON.stringify(result)} (${err?.name}: ${err?.message})`);
       }
       return { id: request.id, result };
     } finally {
