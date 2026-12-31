@@ -91,8 +91,8 @@ root="$(pwd)"
 (cd rust && RUSTFLAGS="-C link-arg=-Map=$root/dist-host/host_web.map" cargo build -p idt3-host-web --target wasm32-unknown-unknown --release $no_default $features)
 
 cp rust/target/wasm32-unknown-unknown/release/host_web.wasm dist-host/host_web.wasm
-cp web/host.js dist-host/
+cp web/host.js web/jank.js dist-host/
 bytes=$(wc -c < dist-host/host_web.wasm)
 echo "host_web.wasm: $bytes bytes (report-only)"
 
-IDT3_HOST_WASM="$PWD/dist-host/host_web.wasm" node --test web/host.test.mjs
+IDT3_HOST_WASM="$PWD/dist-host/host_web.wasm" node --test web/host.test.mjs web/jank.test.mjs

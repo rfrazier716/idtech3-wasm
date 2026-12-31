@@ -22,6 +22,7 @@
 // globals: test hooks live only in the debug build page
 // (web/raw-debug.html, tools/build.sh --debug).
 import { loadHost, attachBrowserHost } from "./host.js";
+import { createJankMonitor, formatJankEvent } from "./jank.js";
 
 const status = document.getElementById("status");
 const canvas = document.getElementById("game");
@@ -37,9 +38,17 @@ status.textContent = "raw host running, fetching packs";
 
 let frames = 0;
 let lastLog = "";
+// Frame jank detection (#219): one structured console line
+// per hitch episode, with phase and storage-read attribution.
+const jank = createJankMonitor({
+  onEvent: (event) => console.log(formatJankEvent(event)),
+});
 
 async function frame(now) {
-  host.queueFrame(browserHost.drainFrame(Math.floor(now)));
+  jank.beginFrame(now, browserHost.pending());
+  const input = browserHost.drainFrame(Math.floor(now));
+  jank.markPhase("drain");
+  host.queueFrame(input);
   frames++;
   const requests = host.takeRequests();
   for (const request of requests) {
@@ -55,13 +64,16 @@ async function frame(now) {
       status.hidden = false;
     }
   }
+  jank.markPhase("step");
   await browserHost.executeRequests(requests);
+  jank.markPhase("execute");
   const audio = browserHost.audioOutput?.();
   if (audio?.dmaPosition) host.noteDma(audio.dmaPosition(16384).dmaPos);
   if (frames % 30 === 0) {
     status.textContent =
       `raw host frame ${frames} presents ${browserHost.presentCount()} ${lastLog}`;
   }
+  jank.endFrame();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

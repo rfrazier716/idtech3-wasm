@@ -20,6 +20,7 @@
 // window.__rawHost (logs, captured files and screenshots,
 // exec). Never deploy it; the product page is web/raw.html.
 import { loadHost, attachBrowserHost } from "./host.js";
+import { createJankMonitor, formatJankEvent } from "./jank.js";
 
 const status = document.getElementById("status");
 const canvas = document.getElementById("game");
@@ -63,6 +64,15 @@ const harnessGate = params.get("harness") === "1" ||
 let frames = 0;
 let lastLog = "";
 const logs = [];
+// Frame jank detection (#219), same wiring as the product
+// page; events also land in logs for the driver to read.
+const jank = createJankMonitor({
+  onEvent: (event) => {
+    const line = formatJankEvent(event);
+    logs.push(line);
+    console.log(line);
+  },
+});
 const shotBytes = {};
 // Storage writes captured by path as base64, beside the
 // screenshot leg: match and transcript JSONL reach the
@@ -101,7 +111,7 @@ function captureFile(request) {
   // whole ledger on every append was quadratic in match
   // length and dominated raw harness wall time.
 }
-window.__rawHost = { host, browserHost, logs,
+window.__rawHost = { host, browserHost, logs, jank,
   get shots() {
     return Object.fromEntries(
       Object.entries(shotBytes).map(([k, v]) => [k, bytesToB64(concatChunks(v))]));
@@ -170,10 +180,13 @@ function mergeHeld(input) {
 // One frame: drain input, settle a composed step, run its
 // requests. Returns false while the boot gate holds.
 async function runFrame(now) {
+  jank.beginFrame(now, browserHost.pending());
   mergeHeld(browserHost.drainFrame(Math.floor(now)));
+  jank.markPhase("drain");
   if (!gateReleased && stepped && pendingFetches.size > 0) {
     const settled = new Set(heldInput.storage.map((c) => c.id));
     if ([...pendingFetches].some((id) => !settled.has(id))) {
+      jank.endFrame();
       return false;
     }
     gateReleased = true;
@@ -213,13 +226,16 @@ async function runFrame(now) {
       status.hidden = false;
     }
   }
+  jank.markPhase("step");
   await browserHost.executeRequests(requests);
+  jank.markPhase("execute");
   const audio = browserHost.audioOutput?.();
   if (audio?.dmaPosition) host.noteDma(audio.dmaPosition(16384).dmaPos);
   if (frames % 30 === 0) {
     status.textContent =
       `raw host frame ${frames} presents ${browserHost.presentCount()} ${lastLog}`;
   }
+  jank.endFrame();
   return true;
 }
 

@@ -150,6 +150,7 @@ jobs:
             dist/index.html
             dist/raw.html
             dist/host.js
+            dist/jank.js
             dist/host_web.wasm
           if-no-files-found: error
   deletability-game-tier-removed:

@@ -58,6 +58,7 @@ mkdir -p "$out" build
 cp dist-host/host_web.wasm "$out/host_web.wasm"
 cp dist-host/host_web.map "$map"
 cp web/host.js "$out/host.js"
+cp web/jank.js "$out/jank.js"
 cp "$page" "$out/raw.html"
 cp web/index.html "$out/index.html"
 if [ "$mode" = debug ] || [ "$mode" = push-cube ]; then
