@@ -59,6 +59,7 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | `pushcube-server` | Push-cube native proof game, server side (game tier): authoritative cube and movement, contracts only |
 | `pushcube-client` | Push-cube native proof game, client side (game tier): application-lifetime shell and session, contracts only |
 | `pushcube-shared` | Push-cube shared game code (game tier, side `shared`): movement step and wire indices both sides use, contracts only |
+| `movement` | SDK (sdk tier): swept character kinematics over game-owned state and a caller trace closure: velocity clipping, slide and step movement along any up direction, ground contact, friction, acceleration, fluid sampling, command slicing. Contracts only; no game policy |
 | `pushcube-app` | Push-cube composition (app tier): registers the native constructors, names `fs_game` and packs; `host-web` composes it only behind its optional `push-cube` feature (`tools/build.sh --push-cube`, which also turns `legacy-qvm` off) |
 
 A crate is created
@@ -76,7 +77,7 @@ have.
 | contracts | Types every tier shares: the QVM ABI, the stock wire layout, the game contracts | contracts | `abi`, `contracts` |
 | core | Engine mechanism, typed hosts, capability implementations, composition | contracts, core | `engine`, `formats`, `vfs`, `collision`, `netcode`, `audio`, `render`, `script`, `bots`, `cbot`, `server`, `client` |
 | legacy | The QVM: interpreter, trap routing, QVM guest crates | contracts, core, legacy | `qvm`, `runtime`, the `guest/` crates, the generated guest trap bindings |
-| sdk | Reserved: the name and rules exist, no crate may be in it | contracts, sdk | none |
+| sdk | Reusable mechanism over game-owned state, deletable, no game policy (below, "Engine and SDK") | contracts, sdk | `movement` |
 | game | Native games | contracts, sdk, crates of its own game | `pushcube-server`, `pushcube-client`, `pushcube-shared` |
 | app | Composition and embedding: the hosts, and the never-shipped runners and check shims | everything | `host-web`, `host-native`, `pushcube-app`, `harness/` runners and shims, `guest-runner` |
 
@@ -94,7 +95,7 @@ fails before a manifest uses it.
   `shared`) in `guardrails.toml`; no other crate may. It cannot name
   another game's crates, and a game's server side cannot name its own
   client side, directly or through its own `shared` crates.
-- `contracts` and `game` crates are `#![no_std]` plus `alloc` (no
+- `contracts`, `sdk` and `game` crates are `#![no_std]` plus `alloc` (no
   `extern crate` but `alloc` and `core`) and
   `#![forbid(unsafe_code)]`, have no `static` at all, immutable ones
   included, and resolve no crate in `[dependencies] nondeterministic`
@@ -187,11 +188,14 @@ parameterized friction and acceleration, or animation clip sampling
 and blending. It owns nothing, runs only when the game calls it,
 and a game may delete or replace it without the engine noticing.
 SDK code has no contract status and can change or fork per game.
-The `sdk` tier is currently reserved and empty, and no SDK crate
-is created speculatively: an extraction is pulled into existence
-by a second consumer that needs the same mechanism, because a
-mechanism abstracted from one game is that game's design with the
-names filed off. Game rules are never SDK content. Whether a
+The `sdk` tier holds `movement`. SDK crates are deterministic like
+`contracts` and `game` (no_std plus alloc, no unsafe, no statics,
+nothing nondeterministic in their graph), take plain descriptive
+names with no `idt3-` prefix, and are not linked into the product
+until a game names them. Each is extracted from mechanism that
+several existing id Tech 3 games share under different policies,
+never from one game's design with the names filed off. Game rules
+are never SDK content. Whether a
 character may double jump or jump while crouched is policy the
 game decides before calling any primitive; the SDK applies
 impulses and integrates state the game hands it, and it never sees
@@ -251,6 +255,7 @@ contracts -> abi
 engine -> contracts, server (runtime -> engine)
 pushcube-server, pushcube-client -> contracts, pushcube-shared (game tier; server cannot name client)
 pushcube-shared -> contracts (game tier, side shared)
+movement -> contracts (sdk tier)
 pushcube-app -> engine, pushcube-server, pushcube-client (composition only)
 host-web -> pushcube-app (optional, feature push-cube only; default product does not link the game)
 runtime -> qvm (optional, feature legacy-qvm only, default on; hosts forward it)

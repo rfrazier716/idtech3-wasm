@@ -807,7 +807,7 @@ def check_game_sides(repo: Repo):
 
 
 def check_deterministic_tiers(repo: Repo):
-    """Crates in a deterministic tier (contracts, game) are no_std
+    """Crates in a deterministic tier (contracts, sdk, game) are no_std
     plus alloc, forbid(unsafe_code), have no statics at all, and
     resolve no [dependencies] nondeterministic crate.
 

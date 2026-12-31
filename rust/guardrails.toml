@@ -35,9 +35,11 @@ deps = ["contracts", "core"]
 [tier.legacy]
 deps = ["contracts", "core", "legacy"]
 
+# SDK: reusable mechanism over game-owned state, deletable; no
+# engine authority, no game policy (rust/README.md, "Engine and SDK").
 [tier.sdk]
 deps = ["contracts", "sdk"]
-reserved = true
+deterministic = true
 
 # Game -> game is narrowed to the crate's own game by the game-isolation
 # rule, and a server side may not name its own client side.
@@ -144,6 +146,14 @@ path = "rust/runtime"
 tier = "legacy"
 deps = ["abi", "contracts", "engine", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "cbot", "script"]
 std = true
+
+# SDK movement (#205): swept character kinematics over game-owned
+# state and a caller trace closure. Contracts only, for Vec3 and the
+# trace result; never linked into the product until a game names it.
+[crate.movement]
+path = "rust/movement"
+tier = "sdk"
+deps = ["contracts"]
 
 # Native proof game (S4, #203): push-cube server and client in
 # the game tier, separate crates so the server side cannot name
@@ -343,7 +353,7 @@ banned = [
     "slotmap", "generational-arena", "thunderdome",
 ]
 # Banned from the resolved dependency graph of deterministic tiers
-# (contracts, game): entropy, wall clocks, threads, seeded-per-process
+# (contracts, sdk, game): entropy, wall clocks, threads, seeded-per-process
 # hashing. Time and randomness are inputs (rust/README.md, Interfaces).
 nondeterministic = [
     "getrandom", "rand", "fastrand", "ahash",
