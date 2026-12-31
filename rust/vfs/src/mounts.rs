@@ -1,5 +1,5 @@
 //! The search order over packs and directories.
-use alloc::{borrow::ToOwned, vec::Vec};
+use alloc::{borrow::ToOwned, rc::Rc, vec::Vec};
 use core::cmp::Ordering;
 
 use crate::listing::Listing;
@@ -66,7 +66,7 @@ impl References {
 }
 
 pub(crate) struct MountedPack {
-    pub pack: Pack,
+    pub pack: Rc<Pack>,
     /// Without extension.
     pub name: Vec<u8>,
     pub game: Vec<u8>,
@@ -144,10 +144,10 @@ impl Mounts {
     /// Adds a pack to the game directory that [`mount_game`](Self::mount_game)
     /// will complete. The order of these calls does not matter: within a game
     /// directory later names are searched first.
-    pub fn mount_pack(&mut self, id: MountId, game: &[u8], file: &[u8], pack: Pack) {
+    pub fn mount_pack(&mut self, id: MountId, game: &[u8], file: &[u8], pack: impl Into<Rc<Pack>>) {
         let short = file.len() > 4 && path::ends_with(file, b".pk3");
         let mounted = MountedPack {
-            pack,
+            pack: pack.into(),
             name: file[..file.len() - if short { 4 } else { 0 }].to_owned(),
             game: game.to_owned(),
             references: References::default(),
@@ -322,7 +322,7 @@ impl Mounts {
         };
         let (position, _) = self.candidates(query).next()?;
         match &self.order[position].source {
-            Source::Pack(mounted) => Some(mounted.pack.pure_checksum()),
+            Source::Pack(mounted) => Some(mounted.pack.pure_checksum_for(self.feed)),
             Source::Directory => None,
         }
     }

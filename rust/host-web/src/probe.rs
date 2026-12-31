@@ -74,7 +74,7 @@ pub fn probe<G: Gpu>(engine: &EngineComposition<G>, steps: u32, heap_bytes: u64)
         heap_bytes,
         crate::composition::client_services_ref::<G>(&engine.client_host)
             .host
-            .pack_bytes
+            .pack_sources
             .len(),
         engine.ui_menu_active,
         engine.ui_menu_failed,

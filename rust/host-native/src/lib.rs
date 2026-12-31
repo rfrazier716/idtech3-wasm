@@ -3,6 +3,10 @@
 //! code do not know which adapter carries their bytes.
 #![forbid(unsafe_code)]
 
+mod packs;
+
+pub use packs::FsPackStore;
+
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
