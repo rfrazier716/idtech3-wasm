@@ -538,6 +538,11 @@ class Journey:
             "() => document.pointerLockElement === document.getElementById('game')")
         self.record("pointer locked after a click", locked)
 
+    def check_pointer_free(self, step):
+        locked = self.page.evaluate(
+            "() => !!document.pointerLockElement")
+        self.record("a menu leaves the mouse free", not locked)
+
     def check_probe(self, step):
         if self.manual is None:
             return

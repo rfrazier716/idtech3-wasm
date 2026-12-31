@@ -94,7 +94,7 @@
       "frames": 60
     },
     {
-      "check": "pointer_locked"
+      "check": "pointer_free"
     },
     {
       "do": "ui_click",

@@ -26,6 +26,7 @@ class Player:
         self.out = out
         self.marks: dict[str, int] = {}
         self._takes = 0
+        self._lock_at = self._pointer = (0, 0)
 
     # Live state, for steering only.
     def live(self) -> dict:
@@ -86,6 +87,61 @@ class Player:
                 self.hold(self.keys[key], frames=1)
             self.wait(8)  # come to rest
         raise Failed(f"never reached {x},{y}; at {self.position()}")
+
+    # The mouse as a desktop browser treats it.
+    def mouse_captured(self) -> bool:
+        return self.page.evaluate("() => !!document.pointerLockElement")
+
+    def capture_mouse(self):
+        """Click high on the canvas, where no menu has an item."""
+        box = self.page.locator("#game").bounding_box()
+        self._lock_at = self._pointer = (box["x"] + box["width"] / 2,
+                                         box["y"] + box["height"] * 0.08)
+        self.page.mouse.move(*self._lock_at)
+        self.page.mouse.down()
+        self.wait(2)
+        self.page.mouse.up()
+        self.wait(10)
+
+    def press_escape(self, frames: int = 10):
+        """While the mouse is captured the browser keeps Escape for
+        itself: it releases the lock and the page gets no key.
+        Playwright's key press skips that, so do as the browser."""
+        if self.mouse_captured():
+            self.page.evaluate("() => document.exitPointerLock()")
+        else:
+            self.page.locator("#game").focus()
+            self.page.keyboard.press("Escape")
+        self.wait(frames)
+
+    def mouse_right(self, pixels: int, stroke: int = 200):
+        """Move the mouse right, a stroke a frame. A captured mouse
+        has no edge; a free pointer stops at the window's.
+        Playwright reports a captured move as the offset from the
+        window's centre and now and then as nothing, so captured
+        strokes count by what the page received."""
+        width = self.page.viewport_size["width"]
+        self.page.evaluate("""() => {
+            if (window.__travel === undefined)
+                addEventListener("mousemove",
+                                 e => { window.__travel += e.movementX; });
+            window.__travel = 0;
+        }""")
+        moved = 0
+        for _ in range(2 * -(-pixels // stroke)):
+            if moved >= pixels:
+                break
+            x, y = self._lock_at
+            if self.mouse_captured():
+                self.page.mouse.move(x + stroke, y)
+                self.wait(1)
+                moved = self.page.evaluate("() => window.__travel")
+            else:
+                self._pointer = (min(width - 1, self._pointer[0] + stroke), y)
+                self.page.mouse.move(*self._pointer)
+                self.wait(1)
+                moved += stroke
+        self.wait(5)
 
     def screenshot(self, name: str) -> bytes:
         png = self.page.locator("#game").screenshot()

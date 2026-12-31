@@ -963,7 +963,7 @@ pub struct EngineComposition<G: Gpu + 'static> {
     pub vclock_started: bool,
     /// Mouse grab last asked of the host (IN_Frame's
     /// activate/deactivate), None before the first decision.
-    pub mouse_grabbed: Option<bool>,
+    pub mouse_grabbed: Option<(bool, bool)>,
     /// Storage completions handed over by `step_owned`.
     incoming_storage: Vec<crate::contract::StorageCompletion>,
     pub demo_first_snapshot: bool,
@@ -5019,15 +5019,16 @@ impl<G: Gpu + 'static> EngineComposition<G> {
         (outcome.settled.len(), requests)
     }
 
-    /// IN_Frame (sdl_input.c) in windowed mode: the mouse is
-    /// grabbed (relative motion, cursor hidden) unless the
-    /// console is down or a map is loading (neither
-    /// disconnected nor active). Before the UI loads nothing
-    /// takes input, so nothing is grabbed. A change asks the
-    /// host for pointer lock and the cursor shape; the browser
-    /// grants the lock only inside a user gesture, so the
-    /// shell holds the request until the next press on the
-    /// canvas.
+    /// IN_Frame (sdl_input.c) in windowed mode: the cursor is
+    /// hidden unless the console is down or a map is loading
+    /// (neither disconnected nor active). Before the UI loads
+    /// nothing takes input, so nothing changes. Unlike it, a
+    /// menu does not take the mouse (pointer lock): the menu
+    /// cursor follows the pointer, and a browser's Escape,
+    /// which ends a lock, then reaches the menu at once. A
+    /// change asks the host for both; the browser grants the
+    /// lock only inside a user gesture, so the shell holds the
+    /// request until the next press on the canvas.
     fn settle_mouse_grab(&mut self, requests: &mut Vec<HostRequest>) {
         use runtime::client::SessionState;
         const KEYCATCH_CONSOLE: i32 = 1;
@@ -5037,19 +5038,20 @@ impl<G: Gpu + 'static> EngineComposition<G> {
             SessionState::Disconnected | SessionState::Active | SessionState::Demo
         );
         let started = self.ui_menu_active || core.state != SessionState::Disconnected;
-        let grab = started && core.input.catcher & KEYCATCH_CONSOLE == 0 && !loading;
-        if self.mouse_grabbed == Some(grab) {
+        let hide = started && core.input.catcher & KEYCATCH_CONSOLE == 0 && !loading;
+        let lock = hide && core.input.catcher & KEYCATCH_UI == 0;
+        if self.mouse_grabbed == Some((hide, lock)) {
             return;
         }
-        self.mouse_grabbed = Some(grab);
+        self.mouse_grabbed = Some((hide, lock));
         requests.push(HostRequest::SetCursor {
-            cursor: if grab {
+            cursor: if hide {
                 CursorShape::None
             } else {
                 CursorShape::Default
             },
         });
-        requests.push(HostRequest::SetPointerLock { locked: grab });
+        requests.push(HostRequest::SetPointerLock { locked: lock });
     }
 
     /// Host DMA position report (played frames folded by

@@ -37,7 +37,7 @@
       "frames": 60
     },
     {
-      "check": "pointer_locked"
+      "check": "pointer_free"
     },
     {
       "do": "phase",
@@ -72,7 +72,7 @@
       ]
     },
     {
-      "check": "pointer_locked"
+      "check": "pointer_free"
     },
     {
       "do": "key",

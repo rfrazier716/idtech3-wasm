@@ -202,7 +202,7 @@ takes well over ten minutes in the software renderer.
 
 | Tier | Build | Scenarios | Verdict from |
 |---|---|---|---|
-| mechanics | `dist-debug/`, fixed frames, test maps | jump, move, health, quad, pickup, fire, death, frag, match-end, pause | a demo recorded around the play |
+| mechanics | `dist-debug/`, fixed frames, test maps | jump, move, health, quad, pickup, fire, death, frag, match-end, pause, menu-capture, free-mouse | a demo recorded around the play |
 | graphics | `dist-debug/` | gallery, menus, in-game-menu | golden screenshots from the C reference build |
 | journeys | `dist/`, real time, fresh profile | boot, start-match, map-load, menu-mouse, leave-and-replay, preferences, game-speed, chat | canvas pixels, console, page errors, pointer lock |
 

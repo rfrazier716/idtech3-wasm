@@ -40,12 +40,14 @@ def boot(run):
         "() => getComputedStyle(document.getElementById('game')).cursor")
     run.check("the system cursor is hidden", cursor == "none", cursor)
     player.click_canvas()
-    run.check("a click takes the mouse", player.pointer_locked())
+    run.check("a click in the menu leaves the mouse free",
+              not player.pointer_locked())
     run.ui.click(player, "setup")
     moved = pictures.changed(run.ui.part(menu), run.ui.part(player.screenshot("setup")))
     run.check("a menu click opens the submenu", moved >= 0.15,
               f"changed {moved:.3f}")
-    run.check("the mouse stays taken", player.pointer_locked())
+    run.check("the mouse stays free in the submenu",
+              not player.pointer_locked())
 
 
 @scenario("start-match", build="shipped")

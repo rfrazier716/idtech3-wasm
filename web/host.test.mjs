@@ -567,6 +567,9 @@ test("pointer lock outcomes: granted, revoked, requested exit", async () => {
   assert.deepEqual(host.drainFrame(1016).events, [
     { type: "PointerLockChanged", locked: true, outcome: "Granted" },
     { type: "PointerLockChanged", locked: false, outcome: "RevokedByUser" },
+    // The browser kept the Escape that did it.
+    { type: "Key", key: 27, down: true, repeat: false, timeMs: 1000 },
+    { type: "Key", key: 27, down: false, repeat: false, timeMs: 1000 },
   ]);
   // Requested exit reports Granted.
   await host.execute({ type: "SetPointerLock", locked: true });
@@ -581,6 +584,37 @@ test("pointer lock outcomes: granted, revoked, requested exit", async () => {
   // Unlock when not locked is a quiet no-op.
   assert.equal(await host.execute({ type: "SetPointerLock", locked: false }), true);
   assert.deepEqual(host.drainFrame(1064).events, []);
+  host.detach();
+});
+
+test("a wanted but unheld pointer lock shows the cursor and drops motion", async () => {
+  const { host, canvas, doc, win } = makeHost();
+  host.drainFrame(1000);
+  const move = () => win.dispatch("mousemove", { movementX: 5, movementY: 0, clientX: 10, clientY: 10 });
+  const moved = () => host.drainFrame(1016).events.some((e) => e.type === "MouseMotion");
+  await host.execute({ type: "SetCursor", cursor: "None" });
+  // A menu: no lock wanted, the engine draws the cursor.
+  move();
+  assert.equal(moved(), true);
+  assert.equal(canvas.style.cursor, "none");
+  // In a match without the lock.
+  await host.execute({ type: "SetPointerLock", locked: true });
+  move();
+  assert.equal(moved(), false);
+  assert.equal(canvas.style.cursor, "default");
+  doc.pointerLockElement = canvas;
+  doc.dispatch("pointerlockchange", {});
+  host.drainFrame(1016);
+  move();
+  assert.equal(moved(), true);
+  assert.equal(canvas.style.cursor, "none");
+  // The browser's Escape.
+  doc.pointerLockElement = null;
+  doc.dispatch("pointerlockchange", {});
+  host.drainFrame(1016);
+  move();
+  assert.equal(moved(), false);
+  assert.equal(canvas.style.cursor, "default");
   host.detach();
 });
 
@@ -2289,4 +2323,20 @@ test("the module instantiates with the default storage import and with a server"
   });
   served.destroy();
   assert.deepEqual(seen, []);
+});
+
+test("browser shortcuts work only while the mouse is free", () => {
+  const { host, canvas, doc, win } = makeHost();
+  host.drainFrame(1000);
+  const taken = (code, key, ctrlKey = false) =>
+    win.dispatch("keydown", { code, key, ctrlKey }).defaultPrevented;
+  const chords = () => [
+    taken("KeyR", "r", true), taken("F5", "F5"), taken("F11", "F11"),
+  ];
+  assert.deepEqual(chords(), [false, false, false]);
+  assert.equal(taken("Tab", "Tab"), true);
+  doc.pointerLockElement = canvas;
+  doc.dispatch("pointerlockchange", {});
+  assert.deepEqual(chords(), [true, true, true]);
+  host.detach();
 });
