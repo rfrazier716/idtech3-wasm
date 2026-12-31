@@ -164,6 +164,16 @@ path = "rust/sync"
 tier = "sdk"
 deps = ["contracts"]
 
+# SDK antilag (#207): per-slot entity history, sandwich interpolation,
+# range and corridor culling, and scoped rewind with guaranteed
+# restore over game-owned state. Contracts only, for Vec3; no movement
+# or sync edge (no trig or square roots needed, and the game's own
+# closures apply and restore entities).
+[crate.antilag]
+path = "rust/antilag"
+tier = "sdk"
+deps = ["contracts"]
+
 # Native proof game (S4, #203): push-cube server and client in
 # the game tier, separate crates so the server side cannot name
 # the client side (game-sides rule). Each depends on contracts

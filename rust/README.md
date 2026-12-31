@@ -61,6 +61,7 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | `pushcube-shared` | Push-cube shared game code (game tier, side `shared`): movement step and wire indices both sides use, contracts only |
 | `movement` | SDK (sdk tier): swept character kinematics over game-owned state and a caller trace closure: velocity clipping, slide and step movement along any up direction, ground contact, friction, acceleration, fluid sampling, command slicing. Contracts only; no game policy |
 | `sync` | SDK (sdk tier): replication mechanism over game-owned state: trajectory position and velocity with caller gravity, predictable event rings, a two-snapshot interpolation timeline over `Snapshots` with PVS enter/leave and discontinuity events, and prediction replay of unacknowledged usercmds through a game step closure with a saved-state cache and error decay. Contracts only; entity identity comes from game closures, never wire-word offsets |
+| `antilag` | SDK (sdk tier): server-side backward reconciliation over game-owned state: per-slot history rings of game samples with epoch-checked reset, sandwich search and interpolation through the game's `Interpolate`, range and ray-corridor culling and a contact exclusion list, and a scoped rewind that backs up present state once per slot and restores every touched slot through game closures however the query ends. Contracts only; target time, candidates and hits are game policy |
 | `pushcube-app` | Push-cube composition (app tier): registers the native constructors, names `fs_game` and packs; `host-web` composes it only behind its optional `push-cube` feature (`tools/build.sh --push-cube`, which also turns `legacy-qvm` off) |
 
 A crate is created
@@ -78,7 +79,7 @@ have.
 | contracts | Types every tier shares: the QVM ABI, the stock wire layout, the game contracts | contracts | `abi`, `contracts` |
 | core | Engine mechanism, typed hosts, capability implementations, composition | contracts, core | `engine`, `formats`, `vfs`, `collision`, `netcode`, `audio`, `render`, `script`, `bots`, `cbot`, `server`, `client` |
 | legacy | The QVM: interpreter, trap routing, QVM guest crates | contracts, core, legacy | `qvm`, `runtime`, the `guest/` crates, the generated guest trap bindings |
-| sdk | Reusable mechanism over game-owned state, deletable, no game policy (below, "Engine and SDK") | contracts, sdk | `movement`, `sync` |
+| sdk | Reusable mechanism over game-owned state, deletable, no game policy (below, "Engine and SDK") | contracts, sdk | `movement`, `sync`, `antilag` |
 | game | Native games | contracts, sdk, crates of its own game | `pushcube-server`, `pushcube-client`, `pushcube-shared` |
 | app | Composition and embedding: the hosts, and the never-shipped runners and check shims | everything | `host-web`, `host-native`, `pushcube-app`, `harness/` runners and shims, `guest-runner` |
 
@@ -189,7 +190,7 @@ parameterized friction and acceleration, or animation clip sampling
 and blending. It owns nothing, runs only when the game calls it,
 and a game may delete or replace it without the engine noticing.
 SDK code has no contract status and can change or fork per game.
-The `sdk` tier holds `movement` and `sync`. SDK crates are deterministic like
+The `sdk` tier holds `movement`, `sync` and `antilag`. SDK crates are deterministic like
 `contracts` and `game` (no_std plus alloc, no unsafe, no statics,
 nothing nondeterministic in their graph), take plain descriptive
 names with no `idt3-` prefix, and are not linked into the product
@@ -258,6 +259,7 @@ pushcube-server, pushcube-client -> contracts, pushcube-shared (game tier; serve
 pushcube-shared -> contracts (game tier, side shared)
 movement -> contracts (sdk tier)
 sync -> contracts (sdk tier)
+antilag -> contracts (sdk tier)
 pushcube-app -> engine, pushcube-server, pushcube-client (composition only)
 host-web -> pushcube-app (optional, feature push-cube only; default product does not link the game)
 runtime -> qvm (optional, feature legacy-qvm only, default on; hosts forward it)

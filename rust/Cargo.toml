@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["abi", "audio", "bots", "cbot", "client", "collision", "contracts", "engine", "formats", "host-native", "host-web", "movement", "netcode", "pushcube-app", "pushcube-client", "pushcube-server", "pushcube-shared", "qvm", "render", "script", "server", "runtime", "sync", "vfs"]
+members = ["abi", "antilag", "audio", "bots", "cbot", "client", "collision", "contracts", "engine", "formats", "host-native", "host-web", "movement", "netcode", "pushcube-app", "pushcube-client", "pushcube-server", "pushcube-shared", "qvm", "render", "script", "server", "runtime", "sync", "vfs"]
 
 [workspace.package]
 edition = "2024"
