@@ -227,7 +227,7 @@ mod tests {
     fn off_is_zero_sized_and_inert() {
         assert_eq!(core::mem::size_of::<Off>(), 0);
         let mut off = Off;
-        assert!(!Off::ON);
+        const { assert!(!Off::ON) };
         assert_eq!(off.clock(true), None);
         assert!(off.loopback_send(&Settings::default(), 0, &[1, 2, 3], 0));
         assert_eq!(off.loopback_due(0, 0), None);

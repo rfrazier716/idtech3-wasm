@@ -9,21 +9,33 @@
 //! nested activation below the suspended trap, exactly as
 //! VM_Call recursion lays it out in C.
 //!
-//! Domain traps (print/error/time/argv/snapshot/usercmd/server
-//! command/configstring/key/catcher/memory/math) are answered here
-//! from client state. Service traps route to RetainedServices with
-//! guest memory: cvars/commands/console/UI/cinematics 8.1, botlib
-//! PC 8.2, sound/renderer/collision/filesystem Phase 9 retained
-//! glue. A service that does not implement a trap drops with the
-//! C bad-trap wording; nothing returns a silent zero.
+//! Campaign #127 review 1 (B1): every trap in a capability family
+//! (log, clock, cvars, commands, snapshots, assets, scene, draw2d,
+//! sound, input, vfs) is decoded here from guest memory into a call
+//! on the capability context a native game gets, around the same
+//! host state; the one capability body in core answers it. The
+//! legacy set keeps what no capability names: nested screen
+//! refresh, client collision, file handles, the PC parser,
+//! cinematics, entity tokens and the host math, served through
+//! `RetainedServices::cgame_trap`; the module plumbing (memory
+//! copies, the `glconfig_t` image, vector snapping, test prints)
+//! is answered here. A trap no family claims drops with the C
+//! bad-trap wording; nothing returns a silent zero.
 
 use alloc::{format, string::String, vec::Vec};
-use client::{ClientCore, Effect, ScreenCall, ScreenFacts, StereoFrame};
+use client::{Effect, ScreenCall, ScreenFacts, StereoFrame};
+use contracts::{
+    ClientCtx, CvarFlags, KeyCatcher, ModelHandle, SessionCtx, ShaderHandle, SoundHandle,
+};
 use qvm::{Activation, Exit, Module, ModuleError};
 
-use engine::client::services::{FrameArgs, HostAction, Request, RetainedServices};
+use engine::client::ClientState;
+use engine::client::services::{FrameArgs, HostAction};
+use engine::cvars::GuestCopy;
 use engine::guest::{BufferFill, GuestAccess, Trap};
 use engine::output::Fault;
+
+use super::guestio;
 
 /// One entry into the cgame module (`cgameExport_t`, cg_public.h).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -455,45 +467,48 @@ pub fn trap_name(number: i32) -> &'static str {
     }
 }
 
-/// Service-owned trap numbers. Everything else is domain or bad.
-pub(crate) fn is_service_trap(number: i32) -> bool {
+/// Legacy-set trap numbers: the families no capability names,
+/// served by `RetainedServices::cgame_trap`. Every other trap is
+/// decoded here, onto a capability context or the module plumbing,
+/// or is a bad trap.
+pub(crate) fn is_legacy_trap(number: i32) -> bool {
     matches!(
         number,
-        2                // CG_MILLISECONDS: Sys_Milliseconds (cl_cgame.c:502)
-        | 3..=6          // cvars, 8.1
-        | 10..=13 | 89   // filesystem, Phase 9
-        | 18..=20 | 22..=27 | 82..=84 | 88 // collision, Phase 9
-        | 28..=48 | 57 | 59 | 73 | 79 | 85..=87 // sound/renderer, Phase 9
+        10..=13 | 89     // file handles (FS_FOpenFileByMode and kin)
+        | 18..=20 | 22..=27 | 82..=84 // client collision (CG_CM_*)
         | 58             // CG_MEMORY_REMAINING: Hunk_MemoryRemaining (cl_cgame.c:696)
-        | 64..=68        // botlib PC, 8.2
-        | 69 | 80 | 81   // sound, Phase 9
-        | 70             // real time, platform Phase 9
-        | 74..=78        // cinematics, 8.1
-        | 103..=108 | 111 // math: libm sin/cos/atan2/sqrt/floor/ceil/acos (cl_cgame.c:720)
+        | 64..=68        // botlib PC parser
+        | 74..=78        // cinematics
+        | 86             // CG_GET_ENTITY_TOKEN: the renderer's entity string
+        | 103..=108 | 111 // math: the host's sin/cos/atan2/sqrt/floor/ceil/acos
     )
 }
 
-const GLCONFIG_SIZE: usize = 1024 * 3 + 8192 + 17 * 4;
-const GAMESTATE_SIZE: usize = 1024 * 4 + 16000 + 4;
-const SNAPSHOT_SIZE: usize = 12 + 32 + 117 * 4 + 4 + 256 * 52 * 4 + 8;
-
-/// Host trap dispatch sink: split borrows, ordered effects.
-pub struct Dispatch<'a, S: RetainedServices + ?Sized> {
-    pub core: &'a mut ClientCore,
-    pub services: &'a mut S,
-    pub effects: &'a mut Vec<Effect>,
-    pub requests: &'a mut Vec<Request>,
+/// Host trap dispatch sink over the typed host's state. Capability
+/// families decode onto the contexts a native game gets
+/// ([`ClientCtx`] / [`SessionCtx`] around the same state), so the
+/// one capability body serves both; the legacy set and the module
+/// plumbing reach the state directly. Effects, requests and
+/// actions queue on the state in trap order.
+pub struct Dispatch<'a> {
+    pub state: &'a mut ClientState,
     pub transcript: &'a mut engine::observe::Record<CgameEvent>,
     pub frame: FrameArgs,
     pub screen_facts: ScreenFacts,
     /// Screen calls after the nested cgame draw (CG_UPDATESCREEN).
     pub pending_screen: Vec<ScreenCall>,
     pub pending_trap: Option<Trap>,
-    pub actions: &'a mut Vec<HostAction>,
-    pub defer: bool,
 }
 
-impl<S: RetainedServices + ?Sized> Dispatch<'_, S> {
+impl Dispatch<'_> {
+    /// The context a native game gets, around this state.
+    fn ctx(&mut self) -> ClientCtx<'_> {
+        ClientCtx::new(&mut *self.state)
+    }
+    /// The session view: the only path to `Snapshots`.
+    fn session(&mut self) -> SessionCtx<'_> {
+        SessionCtx::new(&mut *self.state)
+    }
     fn record(&mut self, trap: &Trap, ret: i32) {
         self.transcript.record(|| CgameEvent::Trap {
             number: trap.number,
@@ -508,30 +523,32 @@ impl<S: RetainedServices + ?Sized> Dispatch<'_, S> {
     fn perform_screen(&mut self, calls: &[ScreenCall]) {
         for call in calls {
             self.transcript.record(|| CgameEvent::Screen(*call));
-            if self.defer {
+            if self.state.defer_host_actions {
                 if let ScreenCall::CgameDrawActiveFrame(stereo) = *call {
-                    self.actions.push(HostAction::DrawCgame {
+                    self.state.pending_actions.push(HostAction::DrawCgame {
                         stereo,
-                        server_time_ms: self.core.server_time_ms,
+                        server_time_ms: self.state.core.server_time_ms,
                     });
                 } else {
-                    self.actions.push(HostAction::Screen(*call, self.frame));
+                    self.state
+                        .pending_actions
+                        .push(HostAction::Screen(*call, self.frame));
                 }
                 continue;
             }
             if *call == ScreenCall::UiIsFullscreen {
-                self.screen_facts.ui_fullscreen = self.services.ui_is_fullscreen();
+                self.screen_facts.ui_fullscreen = self.state.services.ui_is_fullscreen();
             }
-            self.services.screen_call(*call, self.frame);
+            self.state.services.screen_call(*call, self.frame);
         }
     }
     /// SCR_UpdateScreen performance. Returns the nested cgame call
     /// when the field order reaches the draw, with the remaining
     /// calls pending for nested_done.
     fn update_screen(&mut self) -> Option<CgameCall> {
-        let (calls, effects) = self.core.update_screen(&self.screen_facts);
-        self.effects.extend(effects.effects);
-        if self.defer {
+        let (calls, effects) = self.state.core.update_screen(&self.screen_facts);
+        self.state.pending_effects.extend(effects.effects);
+        if self.state.defer_host_actions {
             self.perform_screen(&calls);
             return None;
         }
@@ -549,9 +566,9 @@ impl<S: RetainedServices + ?Sized> Dispatch<'_, S> {
                     .record(|| CgameEvent::Screen(ScreenCall::CgameDrawActiveFrame(stereo)));
                 self.pending_screen = calls[index + 1..].to_vec();
                 Some(CgameCall::DrawActiveFrame {
-                    server_time_ms: self.core.server_time_ms,
+                    server_time_ms: self.state.core.server_time_ms,
                     stereo,
-                    demo_playing: self.core.demo_playing,
+                    demo_playing: self.state.core.demo_playing,
                 })
             }
             None => {
@@ -562,28 +579,32 @@ impl<S: RetainedServices + ?Sized> Dispatch<'_, S> {
     }
 }
 
-impl<S: RetainedServices + ?Sized> CgameTrapSink for Dispatch<'_, S> {
+impl CgameTrapSink for Dispatch<'_> {
     fn enter(&mut self, call: CgameCall, guest: &dyn GuestAccess) {
         self.transcript.record(|| CgameEvent::Enter(call));
-        self.services
+        self.state
+            .services
             .guest_call_hook(0, false, call.export(), guest, 0);
     }
     fn exit(&mut self, call: CgameCall, value: i32, guest: &dyn GuestAccess) {
         self.transcript.record(|| CgameEvent::Ret { call, value });
-        self.services
+        self.state
+            .services
             .guest_call_hook(0, true, call.export(), guest, value);
     }
     fn nested_done(
         &mut self,
         _call: CgameCall,
         answer: Result<i32, Fault>,
-        _guest: &mut dyn GuestAccess,
+        guest: &mut dyn GuestAccess,
     ) -> Result<CgameTrapStep, Fault> {
         answer?;
         let pending = core::mem::take(&mut self.pending_screen);
         self.perform_screen(&pending);
         let trap = self.pending_trap.take().expect("updatescreen trap pending");
-        self.services.guest_trap_hook(0, true, &trap, _guest, 0);
+        self.state
+            .services
+            .guest_trap_hook(0, true, &trap, guest, 0);
         self.answer(&trap, 0)
     }
     fn dispatch(
@@ -591,16 +612,20 @@ impl<S: RetainedServices + ?Sized> CgameTrapSink for Dispatch<'_, S> {
         trap: &Trap,
         guest: &mut dyn GuestAccess,
     ) -> Result<CgameTrapStep, Fault> {
-        self.services.guest_trap_hook(0, false, trap, guest, 0);
+        self.state
+            .services
+            .guest_trap_hook(0, false, trap, guest, 0);
         let result = self.dispatch_inner(trap, guest);
         if let Ok(CgameTrapStep::Answer(value)) = result {
-            self.services.guest_trap_hook(0, true, trap, guest, value);
+            self.state
+                .services
+                .guest_trap_hook(0, true, trap, guest, value);
         }
         result
     }
 }
 
-impl<S: RetainedServices + ?Sized> Dispatch<'_, S> {
+impl Dispatch<'_> {
     fn dispatch_inner(
         &mut self,
         trap: &Trap,
@@ -609,59 +634,99 @@ impl<S: RetainedServices + ?Sized> Dispatch<'_, S> {
         let arg = |n: usize| trap.arg(n);
         let text = |guest: &dyn GuestAccess, n: usize| guest.string(arg(n) as u32);
         match trap.number {
+            // ---- log, clock, cvars (shared capabilities) ----
             0 => {
                 let line = text(guest, 1);
-                self.effects.push(Effect::Console {
-                    line,
-                    developer: false,
-                });
+                self.ctx().log().print(&line);
                 self.answer(trap, 0)
             }
             1 => Err(Fault::Drop(
                 String::from_utf8_lossy(&text(guest, 1)).into_owned(),
             )),
-            7 => self.answer(trap, self.core.command_argv.len() as i32),
+            2 => {
+                let now = self.ctx().clock().milliseconds();
+                self.answer(trap, now)
+            }
+            3 => {
+                // Cvar_Register, then the first copy Cvar_Update
+                // writes (cl_cgame.c:427).
+                let name = text(guest, 2);
+                let default = text(guest, 3);
+                let handle = self
+                    .ctx()
+                    .cvars()
+                    .register(&name, &default, CvarFlags(arg(4)))
+                    .map_err(guestio::fault)?;
+                let handle = handle.0 as i32;
+                let copy =
+                    guestio::cvar_copy(self.ctx().cvars(), handle, -1)?.unwrap_or(GuestCopy {
+                        handle,
+                        modification_count: -1,
+                        ..GuestCopy::default()
+                    });
+                guestio::write_cvar_copy(guest, arg(1), &copy);
+                self.answer(trap, 0)
+            }
+            4 => {
+                let at = arg(1) as u32;
+                let (handle, count) = (guest.word(at), guest.word(at.wrapping_add(4)));
+                if let Some(copy) = guestio::cvar_copy(self.ctx().cvars(), handle, count)? {
+                    guestio::write_cvar_copy(guest, arg(1), &copy);
+                }
+                self.answer(trap, 0)
+            }
+            5 => {
+                let name = text(guest, 1);
+                let value = text(guest, 2);
+                self.ctx()
+                    .cvars()
+                    .set(&name, Some(&value))
+                    .map_err(guestio::fault)?;
+                self.answer(trap, 0)
+            }
+            6 => {
+                let name = text(guest, 1);
+                let value = self.ctx().cvars().string(&name).unwrap_or(&[]).to_vec();
+                guest.write_buffer(arg(2) as u32, arg(3), &value, BufferFill::Strncpyz);
+                self.answer(trap, 0)
+            }
+            // ---- commands ----
+            7 => {
+                let argc = self.ctx().commands().argc() as i32;
+                self.answer(trap, argc)
+            }
             8 => {
-                let value = self
-                    .core
-                    .command_argv
-                    .get(arg(1) as usize)
-                    .cloned()
-                    .unwrap_or_default();
+                let value = self.ctx().commands().argv(arg(1) as usize).to_vec();
                 guest.write_buffer(arg(2) as u32, arg(3), &value, BufferFill::Strncpyz);
                 self.answer(trap, 0)
             }
             9 => {
-                let value = if self.core.command_argv.len() > 1 {
-                    self.core.command_argv[1..].join(&b' ')
-                } else {
-                    Vec::new()
-                };
+                let value = self.ctx().commands().args();
                 guest.write_buffer(arg(1) as u32, arg(2), &value, BufferFill::Strncpyz);
                 self.answer(trap, 0)
             }
             14 => {
-                // Cbuf_AddText: queued console command, 8.1 performs.
-                self.requests.push(Request::RunCommand {
-                    command: text(guest, 1),
-                    redirect: client::RedirectTarget::None,
-                    capture: false,
-                    execute_now: false,
-                    insert: false,
-                });
+                // Cbuf_AddText: cgame has no exec mode.
+                let command = text(guest, 1);
+                self.ctx().commands().queue(&command);
                 self.answer(trap, 0)
             }
             15 => {
                 let name = text(guest, 1);
-                self.core.add_cgame_command(&name);
+                self.ctx().commands().add(&name);
                 self.answer(trap, 0)
             }
             16 => {
                 let cmd = text(guest, 1);
-                let effects = self.core.add_reliable_command(&cmd, false);
-                self.effects.extend(effects.effects);
+                self.ctx().commands().send_to_server(&cmd);
                 self.answer(trap, 0)
             }
+            72 => {
+                let name = text(guest, 1);
+                self.ctx().commands().remove(&name);
+                self.answer(trap, 0)
+            }
+            // ---- legacy set: nested screen refresh ----
             17 => match self.update_screen() {
                 Some(call) => {
                     self.pending_trap = Some(*trap);
@@ -669,129 +734,314 @@ impl<S: RetainedServices + ?Sized> Dispatch<'_, S> {
                 }
                 None => self.answer(trap, 0),
             },
+            // ---- sound ----
+            28 => {
+                let origin = (arg(1) != 0).then(|| guestio::vec3(guest, arg(1)));
+                self.ctx()
+                    .sound()
+                    .start_sound(origin, arg(2), arg(3), SoundHandle(arg(4)));
+                self.answer(trap, 0)
+            }
+            29 => {
+                self.ctx()
+                    .sound()
+                    .start_local_sound(SoundHandle(arg(1)), arg(2));
+                self.answer(trap, 0)
+            }
+            30 => {
+                self.ctx().sound().clear_looping(arg(1) != 0);
+                self.answer(trap, 0)
+            }
+            31 | 80 => {
+                let origin = guestio::vec3(guest, arg(2));
+                let velocity = guestio::vec3(guest, arg(3));
+                self.ctx().sound().add_looping(
+                    arg(1),
+                    origin,
+                    velocity,
+                    SoundHandle(arg(4)),
+                    trap.number == 80,
+                );
+                self.answer(trap, 0)
+            }
+            32 => {
+                let origin = guestio::vec3(guest, arg(2));
+                self.ctx().sound().update_entity_position(arg(1), origin);
+                self.answer(trap, 0)
+            }
+            33 => {
+                // Respatialize(entity, origin, axis, inwater)
+                let origin = guestio::vec3(guest, arg(2));
+                let at = arg(3) as u32;
+                let axis = [guest.vec3(at), guest.vec3(at + 12), guest.vec3(at + 24)];
+                self.ctx().sound().respatialize(arg(1), origin, axis);
+                self.answer(trap, 0)
+            }
+            34 => {
+                let name = text(guest, 1);
+                let handle = self.ctx().assets().register_sound(&name);
+                self.answer(trap, handle.0)
+            }
+            35 => {
+                let intro = text(guest, 1);
+                let loop_track = text(guest, 2);
+                self.ctx()
+                    .sound()
+                    .start_background_track(&intro, &loop_track);
+                self.answer(trap, 0)
+            }
+            69 => {
+                self.ctx().sound().stop_background_track();
+                self.answer(trap, 0)
+            }
+            81 => {
+                self.ctx().sound().stop_looping(arg(1));
+                self.answer(trap, 0)
+            }
+            // ---- assets ----
+            36 => {
+                let name = text(guest, 1);
+                self.ctx()
+                    .assets()
+                    .load_world(&name)
+                    .map_err(guestio::fault)?;
+                self.answer(trap, 0)
+            }
+            37 => {
+                let name = text(guest, 1);
+                let handle = self.ctx().assets().register_model(&name);
+                self.answer(trap, handle.0)
+            }
+            38 => {
+                let name = text(guest, 1);
+                let handle = self.ctx().assets().register_skin(&name);
+                self.answer(trap, handle.0)
+            }
+            39 | 57 => {
+                let name = text(guest, 1);
+                let handle = self
+                    .ctx()
+                    .assets()
+                    .register_shader(&name, trap.number == 57)
+                    .map_err(guestio::fault)?;
+                self.answer(trap, handle.0)
+            }
+            47 => {
+                if let Some((mins, maxs)) = self.ctx().assets().model_bounds(ModelHandle(arg(1))) {
+                    guest.write_bytes(arg(2) as u32, &guestio::vec3_bytes(mins));
+                    guest.write_bytes(arg(3) as u32, &guestio::vec3_bytes(maxs));
+                }
+                self.answer(trap, 0)
+            }
+            48 => {
+                // LerpTag(tag, handle, start, end, frac, name)
+                let name = text(guest, 6);
+                let placed = self.ctx().assets().tag_transform(
+                    ModelHandle(arg(2)),
+                    arg(3),
+                    arg(4),
+                    trap.float_arg(5),
+                    &name,
+                );
+                match placed {
+                    Some((axis, origin)) => {
+                        guestio::write_orientation(guest, arg(1) as u32, &axis, origin);
+                        self.answer(trap, 1)
+                    }
+                    None => self.answer(trap, 0),
+                }
+            }
+            59 => {
+                // RegisterFont(name, pointSize, fontInfo)
+                let name = text(guest, 1);
+                if let Some(font) = self.ctx().assets().register_font(&name, arg(2)) {
+                    guestio::write_font(guest, arg(3) as u32, &font);
+                }
+                self.answer(trap, 0)
+            }
+            79 => {
+                let old = text(guest, 1);
+                let new = text(guest, 2);
+                let offset = text(guest, 3);
+                self.ctx()
+                    .assets()
+                    .remap_shader(&old, &new, &offset)
+                    .map_err(guestio::fault)?;
+                self.answer(trap, 0)
+            }
+            // ---- scene and 2D ----
+            40 => {
+                self.ctx().scene().clear();
+                self.answer(trap, 0)
+            }
+            41 => {
+                let entity = guestio::read_ref_entity(guest, arg(1) as u32);
+                self.ctx().scene().add_entity(&entity);
+                self.answer(trap, 0)
+            }
+            42 | 87 => {
+                let num_verts = arg(2).max(0) as usize;
+                let num_polys = if trap.number == 42 {
+                    1
+                } else {
+                    arg(4).max(0) as usize
+                };
+                for poly in 0..num_polys {
+                    let verts = guestio::read_poly(guest, arg(3) as u32, poly, num_verts);
+                    self.ctx().scene().add_poly(ShaderHandle(arg(1)), &verts);
+                }
+                self.answer(trap, 0)
+            }
+            43 | 85 => {
+                let origin = guestio::vec3(guest, arg(1));
+                self.ctx().scene().add_light(
+                    origin,
+                    trap.float_arg(2),
+                    [trap.float_arg(3), trap.float_arg(4), trap.float_arg(5)],
+                    trap.number == 85,
+                );
+                self.answer(trap, 0)
+            }
+            44 => {
+                let view = guestio::read_ref_def(guest, arg(1) as u32);
+                self.ctx().scene().render(&view).map_err(guestio::fault)?;
+                self.answer(trap, 0)
+            }
+            73 => {
+                let point = guestio::vec3(guest, arg(1));
+                match self.ctx().scene().light_for_point(point) {
+                    Some(light) => {
+                        guestio::write_light(guest, [arg(2), arg(3), arg(4)], &light);
+                        self.answer(trap, 1)
+                    }
+                    None => self.answer(trap, 0),
+                }
+            }
+            88 => {
+                let a = guestio::vec3(guest, arg(1));
+                let b = guestio::vec3(guest, arg(2));
+                let visible = self.ctx().scene().in_pvs(a, b);
+                self.answer(trap, visible as i32)
+            }
+            45 => {
+                let color = (arg(1) != 0).then(|| {
+                    let at = arg(1) as u32;
+                    [
+                        guest.float(at),
+                        guest.float(at + 4),
+                        guest.float(at + 8),
+                        guest.float(at + 12),
+                    ]
+                });
+                self.ctx().draw2d().set_color(color);
+                self.answer(trap, 0)
+            }
+            46 => {
+                self.ctx().draw2d().draw_pic(
+                    trap.float_arg(1),
+                    trap.float_arg(2),
+                    trap.float_arg(3),
+                    trap.float_arg(4),
+                    [
+                        trap.float_arg(5),
+                        trap.float_arg(6),
+                        trap.float_arg(7),
+                        trap.float_arg(8),
+                    ],
+                    ShaderHandle(arg(9)),
+                );
+                self.answer(trap, 0)
+            }
+            // ---- module plumbing: the glconfig_t image ----
             49 => {
-                let mut bytes = alloc::vec![0u8; GLCONFIG_SIZE];
-                let n = self.core.glconfig.len().min(GLCONFIG_SIZE);
-                bytes[..n].copy_from_slice(&self.core.glconfig[..n]);
+                let mut bytes = alloc::vec![0u8; guestio::GLCONFIG_SIZE];
+                let n = self.state.core.glconfig.len().min(guestio::GLCONFIG_SIZE);
+                bytes[..n].copy_from_slice(&self.state.core.glconfig[..n]);
                 guest.write_bytes(arg(1) as u32, &bytes);
                 self.answer(trap, 0)
             }
+            // ---- snapshots ----
             50 => {
-                guest.write_bytes(arg(1) as u32, &gamestate_bytes(self.core));
+                let mut session = self.session();
+                let snapshots = session.snapshots();
+                let bytes = guestio::gamestate_bytes(|i| snapshots.configstring(i).to_vec());
+                guest.write_bytes(arg(1) as u32, &bytes);
                 self.answer(trap, 0)
             }
             51 => {
-                let (num, time) = self.core.current_snapshot_number();
-                guest.set_word(arg(1) as u32, num);
-                guest.set_word(arg(2) as u32, time);
+                let cursor = self.session().snapshots().cursor();
+                guest.set_word(arg(1) as u32, cursor.number);
+                guest.set_word(arg(2) as u32, cursor.server_time_ms);
                 self.answer(trap, 0)
             }
             52 => {
-                let (snap, effects) = self.core.cgame_snapshot(arg(1));
-                self.effects.extend(effects.effects);
-                match snap {
-                    Some(snap) => {
-                        guest.write_bytes(arg(2) as u32, &snapshot_bytes(&snap));
+                let bytes = self
+                    .session()
+                    .snapshots()
+                    .get(arg(1))
+                    .map(|view| guestio::snapshot_bytes(&view));
+                match bytes {
+                    Some(bytes) => {
+                        guest.write_bytes(arg(2) as u32, &bytes);
                         self.answer(trap, 1)
                     }
                     None => self.answer(trap, 0),
                 }
             }
             53 => {
-                let (cmd, effects) = self.core.get_server_command(arg(1));
-                self.effects.extend(effects.effects);
-                match cmd {
-                    Some(cmd) => {
-                        if cmd.starts_with(b"map_restart") {
-                            // Con_ClearNotify + cmds cleared (cl_cgame.c:428).
-                            // C memsets cl.cmds only; cmdNumber
-                            // keeps counting (cl_cgame.c:424).
-                            for cmd in &mut self.core.cmds {
-                                *cmd = Default::default();
-                            }
-                            if self.defer {
-                                self.actions
-                                    .push(HostAction::Screen(ScreenCall::ConsoleDraw, self.frame));
-                            } else {
-                                self.services
-                                    .screen_call(ScreenCall::ConsoleDraw, self.frame);
-                            }
-                        }
-                        if cmd.starts_with(b"clientLevelShot") && self.core.settings.local_server {
-                            self.requests.push(Request::RunCommand {
-                                command: b"wait ; wait ; wait ; wait ; screenshot levelshot\n"
-                                    .to_vec(),
-                                redirect: client::RedirectTarget::None,
-                                capture: false,
-                                execute_now: false,
-                                insert: false,
-                            });
-                        }
-                        self.core.set_command_argv(tokenize(&cmd));
-                        self.answer(trap, 1)
-                    }
-                    None => self.answer(trap, 0),
-                }
+                let cmd = self.session().snapshots().server_command(arg(1));
+                self.answer(trap, cmd.is_some() as i32)
             }
-            54 => self.answer(trap, self.core.current_cmd_number()),
-            55 => {
-                let (cmd, effects) = self.core.get_usercmd(arg(1));
-                self.effects.extend(effects.effects);
-                match cmd {
-                    Some(cmd) => {
-                        guest.write_bytes(arg(2) as u32, &usercmd_bytes(&cmd));
-                        self.answer(trap, 1)
-                    }
-                    None => self.answer(trap, 0),
-                }
+            54 => {
+                let number = self.session().snapshots().current_cmd_number();
+                self.answer(trap, number)
             }
+            55 => match self.session().snapshots().usercmd(arg(1)) {
+                Some(cmd) => {
+                    guest.write_bytes(arg(2) as u32, &guestio::usercmd_bytes(&cmd));
+                    self.answer(trap, 1)
+                }
+                None => self.answer(trap, 0),
+            },
+            // ---- input ----
             56 => {
-                self.core
+                self.ctx()
+                    .input()
                     .set_usercmd_value(arg(1), f32::from_bits(arg(2) as u32));
                 self.answer(trap, 0)
             }
-            // E4.6: key readers answer from the Rust owner,
-            // not the retained keys[]/keyCatchers mirror.
-            60 => self.answer(trap, self.core.key_is_down(arg(1)) as i32),
-            61 => self.answer(trap, self.core.input.catcher),
-            63 => {
-                let binding = text(guest, 1);
-                self.answer(trap, self.core.key_for_binding(&binding))
+            60 => {
+                let down = self.ctx().input().is_down(arg(1));
+                self.answer(trap, down as i32)
+            }
+            61 => {
+                let catcher = self.ctx().input().catcher();
+                self.answer(trap, catcher.0)
             }
             62 => {
-                // Don't allow the cgame module to close the console.
-                let catcher = arg(1) | (self.core.input.catcher & client::KEYCATCH_CONSOLE);
-                let effects = self
-                    .core
-                    .set_key_catcher(catcher, self.core.realtime_ms as u32);
-                self.effects.extend(effects.effects);
-                // Retained Key_SetCatcher leg (cl_cgame.c:702-705):
-                // in defer mode it rides as an ordered action,
-                // because Key_ClearStates re-enters CL_KeyEvent,
-                // which re-enters the Rust host; calling it here
-                // would alias this dispatch borrow. Settle performs
-                // it after the trap answer returns to C.
-                if self.defer {
-                    self.actions
-                        .push(HostAction::Effect(client::Effect::Lifecycle {
-                            call: client::LifecycleCall::SetKeyCatcher { catcher },
-                        }));
-                } else {
-                    self.services.cgame_trap(trap, guest)?;
-                }
+                // Don't allow the cgame module to close the console
+                // (cl_cgame.c:702).
+                let console = self.ctx().input().catcher().0 & client::KEYCATCH_CONSOLE;
+                self.ctx().input().set_catcher(KeyCatcher(arg(1) | console));
                 self.answer(trap, 0)
             }
+            63 => {
+                let binding = text(guest, 1);
+                let key = self.ctx().input().key_for_binding(&binding).unwrap_or(-1);
+                self.answer(trap, key)
+            }
+            70 => {
+                let time = self.ctx().clock().real_time();
+                let seconds = guestio::write_real_time(guest, arg(1), &time);
+                self.answer(trap, seconds)
+            }
+            // ---- module plumbing: vector snap, memory, prints ----
             71 => {
                 for i in 0..3 {
                     let at = (arg(1) as u32).wrapping_add(4 * i);
                     let value = guest.float(at);
                     guest.set_float(at, floor_f32(value + 0.5));
                 }
-                self.answer(trap, 0)
-            }
-            72 => {
-                let name = text(guest, 1);
-                self.core.remove_cgame_command(&name);
                 self.answer(trap, 0)
             }
             100 => {
@@ -825,118 +1075,27 @@ impl<S: RetainedServices + ?Sized> Dispatch<'_, S> {
                 self.answer(trap, arg(1))
             }
             109 => {
-                self.effects.push(Effect::Console {
+                self.state.pending_effects.push(Effect::Console {
                     line: format!("{}\n", arg(1)).into_bytes(),
                     developer: true,
                 });
                 self.answer(trap, 0)
             }
             110 => {
-                self.effects.push(Effect::Console {
+                self.state.pending_effects.push(Effect::Console {
                     line: format!("{}\n", f32::from_bits(arg(1) as u32)).into_bytes(),
                     developer: true,
                 });
                 self.answer(trap, 0)
             }
-            n if is_service_trap(n) => {
-                let ret = self.services.cgame_trap(trap, guest)?;
+            // ---- legacy set ----
+            n if is_legacy_trap(n) => {
+                let ret = self.state.services.cgame_trap(trap, guest)?;
                 self.answer(trap, ret)
             }
             n => Err(Fault::Drop(format!("Bad cgame system trap: {n}"))),
         }
     }
-}
-
-fn tokenize(s: &[u8]) -> Vec<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < s.len() {
-        while i < s.len() && s[i] <= b' ' {
-            i += 1;
-        }
-        if i >= s.len() {
-            break;
-        }
-        if s[i] == b'"' {
-            i += 1;
-            let start = i;
-            while i < s.len() && s[i] != b'"' {
-                i += 1;
-            }
-            out.push(s[start..i].to_vec());
-            if i < s.len() {
-                i += 1;
-            }
-        } else {
-            let start = i;
-            while i < s.len() && s[i] > b' ' {
-                i += 1;
-            }
-            out.push(s[start..i].to_vec());
-        }
-    }
-    out
-}
-
-/// gameState_t guest image: offsets, packed strings (first byte
-/// reserved for empty), dataCount. Rebuilt from domain
-/// configstrings exactly as CL_ConfigstringModified packs it.
-fn gamestate_bytes(core: &ClientCore) -> Vec<u8> {
-    let mut out = alloc::vec![0u8; GAMESTATE_SIZE];
-    let mut data_count = 1usize;
-    for (i, value) in core.configstrings.iter().enumerate().take(1024) {
-        if value.is_empty() {
-            continue;
-        }
-        out[i * 4..i * 4 + 4].copy_from_slice(&(data_count as i32).to_le_bytes());
-        let at = 4096 + data_count;
-        out[at..at + value.len()].copy_from_slice(value);
-        data_count += value.len() + 1;
-    }
-    let at = GAMESTATE_SIZE - 4;
-    out[at..].copy_from_slice(&(data_count as i32).to_le_bytes());
-    out
-}
-
-fn snapshot_bytes(snap: &client::Snapshot) -> Vec<u8> {
-    let mut out = alloc::vec![0u8; SNAPSHOT_SIZE];
-    fn put(out: &mut [u8], at: usize, value: i32) {
-        out[at..at + 4].copy_from_slice(&value.to_le_bytes());
-    }
-    put(&mut out, 0, snap.snap_flags);
-    put(&mut out, 4, snap.ping);
-    put(&mut out, 8, snap.summary.server_time_ms);
-    out[12..44].copy_from_slice(&snap.areamask);
-    for (i, word) in snap.player.iter().enumerate() {
-        put(&mut out, 44 + i * 4, word.as_i32());
-    }
-    let entities_at = 44 + 117 * 4;
-    put(&mut out, entities_at, snap.entities.len().min(256) as i32);
-    for (e, entity) in snap.entities.iter().take(256).enumerate() {
-        for (i, word) in entity.iter().enumerate() {
-            put(&mut out, entities_at + 4 + (e * 52 + i) * 4, word.as_i32());
-        }
-    }
-    let tail = SNAPSHOT_SIZE - 8;
-    // numServerCommands is not tracked separately in C either:
-    // snapshot_t carries it but CL_GetSnapshot never writes it.
-    put(&mut out, tail, 0);
-    put(&mut out, tail + 4, snap.server_command_num);
-    out
-}
-
-fn usercmd_bytes(cmd: &client::UserCmd) -> Vec<u8> {
-    let mut out = alloc::vec![0u8; 24];
-    out[0..4].copy_from_slice(&cmd.server_time_ms.to_le_bytes());
-    for (i, angle) in cmd.angles.iter().enumerate() {
-        out[4 + i * 4..8 + i * 4].copy_from_slice(&angle.to_le_bytes());
-    }
-    out[16..20].copy_from_slice(&(cmd.buttons as i32).to_le_bytes());
-    out[20] = cmd.weapon;
-    out[21] = cmd.forward as u8;
-    out[22] = cmd.right as u8;
-    out[23] = cmd.up as u8;
-    out
 }
 
 // no_std float math for the CG_SIN family. Range-reduced Taylor /

@@ -32,88 +32,6 @@
 
 use alloc::{string::String, vec::Vec};
 
-#[cfg(feature = "legacy-qvm")]
-use crate::client_game::ui::{UiTrapRoute, classify as classify_ui_trap};
-
-/// Rust subsystem that answers one retained service trap
-/// after the shim deletes, with the settlement it needs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ServiceOwner {
-    /// Console cvar store (`runtime::cvars`), direct answer.
-    Cvars,
-    /// VFS plus storage contract (E4.2), file legs as values.
-    Filesystem,
-    /// Renderer scene and registration (`rust/render`).
-    Renderer,
-    /// Collision model (`rust/collision`), direct answer.
-    Collision,
-    /// Sound bank and background track (`rust/audio`).
-    Sound,
-    /// Cinematic player (`runtime::cinematics`).
-    Cinematics,
-    /// Host clock, clipboard, and real-time values.
-    Host,
-    /// Client session state values (`rust/client`).
-    ClientState,
-    /// Arena accounting (`runtime::engine_step` policy).
-    Arena,
-    /// Platform math facts, injected like the server trap
-    /// facts so guest float bits match the C libm exactly.
-    Math,
-    /// Browser cache values, already Rust in the binder;
-    /// only the storage leg remains.
-    BrowserCache,
-    /// PC parser (`rust/script`), already Rust for UI
-    /// traps; cgame PC traps join it at deletion.
-    PcParser,
-}
-
-/// Owner of one UI service trap, or `None` when dispatch
-/// does not route it to the retained handler.
-#[cfg(feature = "legacy-qvm")]
-pub fn ui_service_owner(number: i32) -> Option<ServiceOwner> {
-    use ServiceOwner as O;
-    let (_, route) = classify_ui_trap(number)?;
-    if route != UiTrapRoute::Service {
-        return None;
-    }
-    Some(match number {
-        2 | 42 | 64 => O::Host,
-        3..=9 | 50 | 51 => O::Cvars,
-        13..=17 | 86 => O::Filesystem,
-        18..=29 | 55 | 56 | 80 => O::Renderer,
-        31 | 32 | 62 | 63 => O::Sound,
-        44 => O::ClientState,
-        52 => O::Arena,
-        71 | 72 => O::BrowserCache,
-        103..=108 => O::Math,
-        _ => return None,
-    })
-}
-
-/// Owner of one cgame service trap, or `None` when dispatch
-/// answers it in the domain or drops it as a bad trap.
-#[cfg(feature = "legacy-qvm")]
-pub fn cgame_service_owner(number: i32) -> Option<ServiceOwner> {
-    use ServiceOwner as O;
-    if !crate::client_game::cgame::is_service_trap(number) {
-        return None;
-    }
-    Some(match number {
-        2 | 70 => O::Host,
-        3..=6 => O::Cvars,
-        10..=13 | 89 => O::Filesystem,
-        18..=20 | 22..=27 | 82..=84 | 88 => O::Collision,
-        28..=35 | 69 | 80 | 81 => O::Sound,
-        36..=48 | 57 | 59 | 73 | 79 | 85..=87 => O::Renderer,
-        58 => O::Arena,
-        64..=68 => O::PcParser,
-        74..=78 => O::Cinematics,
-        103..=108 | 111 => O::Math,
-        _ => return None,
-    })
-}
-
 /// Provisional cinematic handles start here, as in the C
 /// shim, so a provisional handle never collides with a
 /// player handle.
@@ -953,38 +871,6 @@ pub mod shared {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(feature = "legacy-qvm")]
-    #[test]
-    fn ui_service_owners_cover_every_service_trap() {
-        for number in -1..=120 {
-            let service = matches!(classify_ui_trap(number), Some((_, UiTrapRoute::Service)));
-            assert_eq!(
-                service,
-                ui_service_owner(number).is_some(),
-                "ui trap {number}"
-            );
-        }
-        // Key and argv traps left the retained handler.
-        for number in [10, 11, 34, 35, 36, 39] {
-            assert_eq!(ui_service_owner(number), None, "ui trap {number}");
-        }
-    }
-
-    #[cfg(feature = "legacy-qvm")]
-    #[test]
-    fn cgame_service_owners_cover_every_service_trap() {
-        for number in -1..=120 {
-            assert_eq!(
-                crate::client_game::cgame::is_service_trap(number),
-                cgame_service_owner(number).is_some(),
-                "cgame trap {number}"
-            );
-        }
-        for number in [60, 61, 63] {
-            assert_eq!(cgame_service_owner(number), None, "cgame trap {number}");
-        }
-    }
 
     #[test]
     fn cin_queue_provisional_lifecycle() {

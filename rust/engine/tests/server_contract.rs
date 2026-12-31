@@ -98,6 +98,7 @@ fn probe() -> Box<dyn ServerGame> {
 fn host_with(server: fn() -> Box<dyn ServerGame>) -> ServerHost {
     let mut host = ServerHost::new(
         Composition {
+            name: "test",
             server: Some(server),
             client: None,
         },
@@ -547,6 +548,7 @@ fn frame_runs_begin_once_then_one_tick_per_due_tick() {
 fn no_game_registered_spawn_faults() {
     let mut host = ServerHost::new(
         Composition {
+            name: "test",
             server: None,
             client: None,
         },
@@ -557,5 +559,179 @@ fn no_game_registered_spawn_faults() {
     assert!(
         matches!(&fault, Fault::Drop(message) if message == "no game registered"),
         "{fault:?}"
+    );
+}
+
+/// Calls `World::set_brush_model` from a console command and prints
+/// what came back, bounds or the fault text (#127 review 1,
+/// advisory g).
+struct Brusher;
+
+fn brusher() -> Box<dyn ServerGame> {
+    Box::new(Brusher)
+}
+
+impl ServerGame for Brusher {
+    fn init(&mut self, ctx: &mut ServerCtx<'_>, _info: InitInfo) -> Result<(), GameFault> {
+        ctx.world().set_entity_count(3)?;
+        Ok(())
+    }
+    fn frame(&mut self, _ctx: &mut ServerCtx<'_>, _step: FrameStep) -> Result<(), GameFault> {
+        Ok(())
+    }
+    fn client_connect(
+        &mut self,
+        _ctx: &mut ServerCtx<'_>,
+        _seat: Seat,
+        _info: ConnectInfo,
+    ) -> Result<Admission, GameFault> {
+        Ok(Admission::Admit)
+    }
+    fn client_begin(&mut self, _ctx: &mut ServerCtx<'_>, _seat: Seat) -> Result<(), GameFault> {
+        Ok(())
+    }
+    fn client_command(&mut self, _ctx: &mut ServerCtx<'_>, _seat: Seat) -> Result<(), GameFault> {
+        Ok(())
+    }
+    fn client_think(&mut self, _ctx: &mut ServerCtx<'_>, _seat: Seat) -> Result<(), GameFault> {
+        Ok(())
+    }
+    fn client_disconnect(
+        &mut self,
+        _ctx: &mut ServerCtx<'_>,
+        _seat: Seat,
+    ) -> Result<(), GameFault> {
+        Ok(())
+    }
+    fn console_command(&mut self, ctx: &mut ServerCtx<'_>) -> Result<bool, GameFault> {
+        if ctx.commands().argv(0) != b"brush" {
+            return Ok(false);
+        }
+        let entity: i32 = String::from_utf8_lossy(ctx.commands().argv(1))
+            .parse()
+            .unwrap();
+        let name = ctx.commands().argv(2).to_vec();
+        let line = match ctx
+            .world()
+            .set_brush_model(EntityNum::new(entity, 1024).unwrap(), &name)
+        {
+            Ok((mins, maxs)) => format!("bounds {mins:?} {maxs:?}"),
+            Err(GameFault::Drop(text)) => format!("drop {text}"),
+            Err(GameFault::Fatal(text)) => format!("fatal {text}"),
+        };
+        ctx.log().print(line.as_bytes());
+        Ok(true)
+    }
+    fn shutdown(&mut self, _ctx: &mut ServerCtx<'_>, _restart: bool) -> Result<(), GameFault> {
+        Ok(())
+    }
+}
+
+#[test]
+fn set_brush_model_returns_bounds_and_drops_bad_models_before_writing() {
+    let mut host = host_with(brusher);
+    let space = box_world();
+    host.server_mut().clear_world(&space).unwrap();
+    host.set_space(space);
+    host.spawn_game(SPAWN).unwrap();
+    host.state_mut().take_printed();
+
+    // The box world's one inline model is the world, *0: its
+    // bounds come back (CM_LoadSubmodels spreads them a unit past
+    // the lump's +-4096), and the entity is linked with them.
+    assert_eq!(
+        host.console_command_game(&[b"brush", b"1", b"*0"]),
+        Ok(true)
+    );
+    assert_eq!(
+        host.state_mut().take_printed(),
+        vec![b"bounds [-4097.0, -4097.0, -4097.0] [4097.0, 4097.0, 4097.0]".to_vec()]
+    );
+    let stored = host
+        .state()
+        .entity(EntityNum::new(1, 1024).unwrap())
+        .unwrap();
+    assert!(stored.shared.linked);
+    // SV_LinkEntity's abs box is the bounds plus one more unit.
+    assert_eq!(stored.shared.absmin[0], -4098.0, "linked with the bounds");
+
+    // A number the map lacks is CM_InlineModel's drop, raised
+    // before anything is written: entity 2 stays unlinked.
+    assert_eq!(
+        host.console_command_game(&[b"brush", b"2", b"*1"]),
+        Ok(true)
+    );
+    assert_eq!(
+        host.state_mut().take_printed(),
+        vec![b"drop CM_InlineModel: bad number".to_vec()]
+    );
+    let stored = host
+        .state()
+        .entity(EntityNum::new(2, 1024).unwrap())
+        .unwrap();
+    assert!(!stored.shared.linked, "a bad model writes nothing");
+
+    // A name that is not "*N" is SV_SetBrushModel's own drop.
+    assert_eq!(
+        host.console_command_game(&[b"brush", b"2", b"models/box.md3"]),
+        Ok(true)
+    );
+    assert_eq!(
+        host.state_mut().take_printed(),
+        vec![b"drop SV_SetBrushModel: models/box.md3 isn't a brush model".to_vec()]
+    );
+}
+
+#[test]
+fn frame_sends_begin_only_while_bot_enable_is_set() {
+    // FrameStep::Begin is the bot frame (`SV_BotFrame`): the
+    // contract documents it as sent only with bot_enable set.
+    STEPS.with(|steps| steps.borrow_mut().clear());
+    let mut host = host_with(stepper);
+    host.spawn_game(SPAWN).unwrap();
+    host.server_mut().clocks_mut().server_time = 10_000;
+    host.server_mut().clocks_mut().map_time = 5_000;
+    let facts = server::FrameFacts {
+        snapshot: server::SnapshotFacts {
+            now_ms: 10_000,
+            pad_packets: 0,
+            server_flags: 0,
+            no_areas: false,
+            game_running: true,
+            rate: server::RateFacts {
+                max_rate: 0,
+                min_rate: 0,
+                timescale: 1.0,
+                lan_force_rate: true,
+            },
+            lan: &[],
+        },
+        killserver: false,
+        running: true,
+        cl_paused: false,
+        sv_paused: false,
+        fps: 20,
+        fps_value: 20.0,
+        dedicated: true,
+        bot_enable: false,
+        timeout_secs: 200,
+        zombie_secs: 2,
+        serverinfo: None,
+        systeminfo: None,
+        heartbeat: server::HeartbeatFacts {
+            public: false,
+            masters: &[],
+            master_names: &[],
+            message: b"QuakeArena-1",
+        },
+    };
+    let outcome = host.frame(100, &facts, None).unwrap();
+    assert_eq!(outcome.ticks, 2);
+    assert_eq!(
+        STEPS.with(|steps| steps.borrow().clone()),
+        vec![
+            FrameStep::Tick { time: 5_050 },
+            FrameStep::Tick { time: 5_100 },
+        ]
     );
 }

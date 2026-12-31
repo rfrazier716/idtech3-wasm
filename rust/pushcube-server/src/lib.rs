@@ -80,7 +80,8 @@ struct Cube {
     displacement: Vec3,
     /// Authored center from the map entity's `origin` key.
     center: Vec3,
-    /// Bounds relative to the center, probed at spawn (below).
+    /// Bounds around the displacement, from `set_brush_model` at
+    /// spawn (the inline model's bounds; displacement is zero then).
     mins: Vec3,
     maxs: Vec3,
     fall_velocity: f32,
@@ -198,58 +199,6 @@ impl PushCubeServer {
         ctx.world()
             .set_entity(entity_num(self.cube_num()), &entity)?;
         ctx.world().link(entity_num(self.cube_num()))
-    }
-
-    /// Probe the cube bounds along each axis from its center.
-    /// set_brush_model writes the bounds into the host store but
-    /// the contract returns nothing, and republishing the entity
-    /// would clobber them with zeros, so the game measures them:
-    /// a thin slab at a distance from the displacement (the
-    /// brush geometry is centered there; the origin key is the
-    /// trace center) along the axis contacts the cube
-    /// entity alone while it still overlaps the brush, and binary
-    /// search finds each face. Flagged on #203 as a contract gap
-    /// worth a look at review.
-    fn probe_cube_bounds(&mut self, ctx: &mut ServerCtx<'_>) -> Result<(), GameFault> {
-        for axis in 0..3 {
-            for sign in [-1.0f32, 1.0] {
-                let mut lo = 0.0f32;
-                let mut hi = 512.0f32;
-                for _ in 0..24 {
-                    let mid = 0.5 * (lo + hi);
-                    let mut mins = self.cube.displacement;
-                    let mut maxs = self.cube.displacement;
-                    for i in 0..3 {
-                        mins[i] -= 1.0;
-                        maxs[i] += 1.0;
-                    }
-                    if sign > 0.0 {
-                        mins[axis] = self.cube.displacement[axis] + mid;
-                        maxs[axis] = self.cube.displacement[axis] + mid + 2.0;
-                    } else {
-                        mins[axis] = self.cube.displacement[axis] - mid - 2.0;
-                        maxs[axis] = self.cube.displacement[axis] - mid;
-                    }
-                    let contact = ctx.world().entity_contact(
-                        mins,
-                        maxs,
-                        entity_num(self.cube_num()),
-                        false,
-                    )?;
-                    if contact {
-                        lo = mid;
-                    } else {
-                        hi = mid;
-                    }
-                }
-                if sign < 0.0 {
-                    self.cube.mins[axis] = -lo;
-                } else {
-                    self.cube.maxs[axis] = lo;
-                }
-            }
-        }
-        Ok(())
     }
 
     /// Trace the cube's shrunk box by `delta` from its center.
@@ -635,12 +584,15 @@ impl ServerGame for PushCubeServer {
             self.cube.center = cube_origin;
             self.cube.model_index = cube_model[1..].parse().unwrap_or(1);
             // Publish first, then let the brush model write its
-            // bounds into the store and link; probe the bounds
-            // before republishing with them.
+            // bounds into the store and link; republish with the
+            // bounds it answers, since publishing writes the
+            // entity whole.
             self.publish_cube(ctx)?;
-            ctx.world()
+            let (mins, maxs) = ctx
+                .world()
                 .set_brush_model(entity_num(self.cube_num()), cube_model.as_bytes())?;
-            self.probe_cube_bounds(ctx)?;
+            self.cube.mins = mins;
+            self.cube.maxs = maxs;
             self.publish_cube(ctx)?;
             ctx.log().print(
                 format!(

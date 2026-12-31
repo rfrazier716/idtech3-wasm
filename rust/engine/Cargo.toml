@@ -13,6 +13,13 @@ name = "engine"
 # Test observation records (src/observe.rs), forwarded by
 # runtime's harness feature. Never a default feature.
 harness = []
+# The client legacy capability set's core half (#127 review 1,
+# B2): guest memory and trap words (`guest`), the trap-shaped
+# `RetainedServices` methods and transcript hooks, the client
+# `legacy` mechanism, and the adapter-only state counters.
+# Forwarded by runtime's `legacy-qvm`; off, core carries none of
+# it and no host can implement it. Never a default feature here.
+legacy-qvm = []
 
 [dependencies]
 abi = { package = "idt3-abi", path = "../abi" }

@@ -71,7 +71,7 @@ pub use engine_step::{
 };
 pub use engine_wiring::{ArenaTokens, EngineWiring, Subsystems, WiringOutcome, listing_candidates};
 pub use output::{Fault, Output};
-pub use shim::{AviHandle, AviLeg, AviSession, CinPlayRequest, CinQueue, ServiceOwner};
+pub use shim::{AviHandle, AviLeg, AviSession, CinPlayRequest, CinQueue};
 #[cfg(feature = "legacy-qvm")]
 pub use vm_lifecycle::{VmCall, VmHandle, VmRegistry, VmTranscriptEvent};
 

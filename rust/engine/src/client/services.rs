@@ -1,12 +1,14 @@
 //! Platform services the typed client host is composed with, and
 //! the ordered step/request values mechanism returns to the app.
-//! Moved from the legacy `runtime::ClientHost` leg in the S3 fill
-//! (#199): the app (host-web) implements [`RetainedServices`] over
-//! renderer/audio/packs/console; the cgame+ui adapter reaches the
-//! trap-shaped methods through the legacy set, and native games
-//! reach the typed `native_*` methods through the capability
-//! contexts in `state.rs`. One implementation serves both, so a
-//! native registration and a QVM registration are the same call.
+//! The app (host-web) implements [`RetainedServices`] over
+//! renderer/audio/packs/console. The typed `native_*` methods are
+//! the only bodies behind the client capabilities (`state.rs`
+//! forwards to them); native games and the cgame+ui adapter's
+//! decoded traps both arrive there, so a native registration and a
+//! QVM registration are one call (#127 review 1, B1). The trap-
+//! shaped methods (`cgame_trap`, `ui_trap`, the guest transcript
+//! hooks) serve only the adapter's legacy set and exist only with
+//! the `legacy-qvm` feature (#127 review 1, B2).
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -16,11 +18,11 @@ use client::{
     ClientCore, Effect, Effects, LifecycleCall, PakFacts, RedirectTarget, ScreenCall, Step,
 };
 use contracts::{
-    DisplayConfig, ModelHandle, PointLight, SceneEntity, SceneVertex, SceneView, ShaderHandle,
-    SkinHandle, SoundHandle, Vec3,
+    CvarRead, DisplayConfig, Font, ModelHandle, PointLight, SceneEntity, SceneVertex, SceneView,
+    ShaderHandle, SkinHandle, SoundHandle, Vec3,
 };
 
-use super::cinematics::CinRequest;
+#[cfg(feature = "legacy-qvm")]
 use crate::guest::{GuestAccess, Trap};
 use crate::output::Fault;
 
@@ -124,21 +126,24 @@ pub trait RetainedServices {
     fn voice_frame(&mut self, args: FrameArgs) -> Step;
     /// AVI capture. Owner: 8.4.
     fn avi_frame(&mut self, args: FrameArgs) -> Step;
-    /// One retained-service cgame trap (cvar/fs/collision/sound/
-    /// renderer/cinematic/botlib-PC by number; owners in
-    /// docs/architecture.md, Retained services). Domain traps never reach
-    /// here. Default is the C bad-trap drop, so a service that does
-    /// not implement a trap fails loudly, never silently.
+    /// One legacy-set cgame trap: the families no capability
+    /// names (file handles, client collision, the PC parser,
+    /// cinematics, entity tokens, module math and memory), by
+    /// stock number. Capability families never reach here: the
+    /// adapter decodes them onto the contexts. Default is the C
+    /// bad-trap drop, so a service that does not implement a trap
+    /// fails loudly, never silently.
+    #[cfg(feature = "legacy-qvm")]
     fn cgame_trap(&mut self, trap: &Trap, _guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
         Err(Fault::Drop(alloc::format!(
             "Bad cgame system trap: {}",
             trap.number
         )))
     }
-    /// One retained-service UI trap (cvar/fs/renderer/sound/
-    /// browser/misc by number; groups in client_host::ui).
-    /// Domain, PC, cinematic, and CD-key traps never reach
-    /// here. Default is the C bad-trap drop.
+    /// One legacy-set UI trap (file handles, clipboard, client
+    /// state image, LAN cache, module math and memory). Default is
+    /// the C bad-trap drop.
+    #[cfg(feature = "legacy-qvm")]
     fn ui_trap(&mut self, trap: &Trap, _guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
         Err(Fault::Drop(alloc::format!(
             "Bad UI system trap: {}",
@@ -155,6 +160,7 @@ pub trait RetainedServices {
     /// guest entry and trap, with guest memory. Entries arrive as
     /// export id/args (the adapter's call enums stay legacy-side);
     /// default inactive.
+    #[cfg(feature = "legacy-qvm")]
     fn guest_call_hook(
         &mut self,
         _kind: i32,
@@ -164,6 +170,7 @@ pub trait RetainedServices {
         _value: i32,
     ) {
     }
+    #[cfg(feature = "legacy-qvm")]
     fn guest_trap_hook(
         &mut self,
         _kind: i32,
@@ -173,6 +180,7 @@ pub trait RetainedServices {
         _value: i32,
     ) {
     }
+    #[cfg(feature = "legacy-qvm")]
     fn guest_load_hook(
         &mut self,
         _kind: i32,
@@ -182,6 +190,7 @@ pub trait RetainedServices {
         _stack: i32,
     ) {
     }
+    #[cfg(feature = "legacy-qvm")]
     fn guest_free_hook(&mut self, _kind: i32, _guest: &[u8]) {}
     /// One ordered screen call (cl_scrn.c order decided in client
     /// domain). CgameDrawActiveFrame is performed by the host guest
@@ -217,10 +226,16 @@ pub trait RetainedServices {
     fn native_register_skin(&mut self, _name: &[u8]) -> SkinHandle {
         SkinHandle(0)
     }
-    fn native_register_shader(&mut self, _name: &[u8], _no_mip: bool) -> ShaderHandle {
-        ShaderHandle(0)
+    fn native_register_shader(
+        &mut self,
+        _name: &[u8],
+        _no_mip: bool,
+    ) -> Result<ShaderHandle, Fault> {
+        Ok(ShaderHandle(0))
     }
-    fn native_register_font(&mut self, _name: &[u8], _point_size: i32) {}
+    fn native_register_font(&mut self, _name: &[u8], _point_size: i32) -> Option<Font> {
+        None
+    }
     fn native_register_sound(&mut self, _name: &[u8]) -> SoundHandle {
         SoundHandle(0)
     }
@@ -237,7 +252,14 @@ pub trait RetainedServices {
     ) -> Option<([Vec3; 3], Vec3)> {
         None
     }
-    fn native_remap_shader(&mut self, _old: &[u8], _new: &[u8], _offset: &[u8]) {}
+    fn native_remap_shader(
+        &mut self,
+        _old: &[u8],
+        _new: &[u8],
+        _offset: &[u8],
+    ) -> Result<(), Fault> {
+        Ok(())
+    }
     fn native_load_world(&mut self, _name: &[u8]) -> Result<(), Fault> {
         Ok(())
     }
@@ -252,16 +274,15 @@ pub trait RetainedServices {
         _additive: bool,
     ) {
     }
-    fn native_scene_render(&mut self, _view: &SceneView) {}
-    fn native_light_for_point(&mut self, _point: Vec3) -> PointLight {
-        PointLight {
-            ambient: [0.0; 3],
-            directed: [0.0; 3],
-            direction: [0.0; 3],
-        }
+    fn native_scene_render(&mut self, _view: &SceneView) -> Result<(), Fault> {
+        Ok(())
     }
+    fn native_light_for_point(&mut self, _point: Vec3) -> Option<PointLight> {
+        None
+    }
+    /// No map loaded answers visible, as `CM_InViewPVS` does.
     fn native_in_pvs(&mut self, _a: Vec3, _b: Vec3) -> bool {
-        false
+        true
     }
     fn native_set_color(&mut self, _color: Option<[f32; 4]>) {}
     fn native_draw_pic(
@@ -293,7 +314,7 @@ pub trait RetainedServices {
     ) {
     }
     fn native_start_local_sound(&mut self, _sound: SoundHandle, _channel: i32) {}
-    fn native_clear_looping(&mut self) {}
+    fn native_clear_looping(&mut self, _kill_all: bool) {}
     fn native_add_looping(
         &mut self,
         _entity: i32,
@@ -321,7 +342,9 @@ pub trait RetainedServices {
     }
     /// Cvar table behind the `cvars` capability: register returns
     /// the handle, read answers (modification count, value,
-    /// integer, string) for a handle.
+    /// integer, string) for a handle, `None` for one a
+    /// `cvar_restart` cleared, and the stock `Drop` for one out of
+    /// range.
     fn native_cvar_register(
         &mut self,
         _name: &[u8],
@@ -330,8 +353,8 @@ pub trait RetainedServices {
     ) -> Result<i32, Fault> {
         Ok(0)
     }
-    fn native_cvar_read(&self, _handle: i32) -> Option<(i32, f32, i32, &[u8])> {
-        None
+    fn native_cvar_read(&self, _handle: i32) -> Result<Option<CvarRead<'_>>, Fault> {
+        Ok(None)
     }
     fn native_cvar_set(&mut self, _name: &[u8], _value: Option<&[u8]>) -> Result<(), Fault> {
         Ok(())
@@ -339,13 +362,17 @@ pub trait RetainedServices {
     fn native_cvar_integer(&self, _name: &[u8]) -> i32 {
         0
     }
+    fn native_cvar_value(&self, _name: &[u8]) -> f32 {
+        0.0
+    }
+    fn native_cvar_reset(&mut self, _name: &[u8]) {}
+    /// `Cvar_InfoString(bit)`.
+    fn native_cvar_info(&self, _bit: u32) -> Vec<u8> {
+        Vec::new()
+    }
     fn native_cvar_string(&self, _name: &[u8]) -> Option<&[u8]> {
         None
     }
-    fn native_cvar_serverinfo(&self) -> Vec<u8> {
-        Vec::new()
-    }
-    fn native_log(&mut self, _text: &[u8]) {}
 }
 
 /// Input service intake. SDL/platform input remains Phase 9; gameplay
@@ -389,10 +416,6 @@ pub const EXPECTED_FLIP_CROSSINGS: &[(&str, &str)] = &[
     ("idt3_c_client_now_ms", "Phase 9 binder deletion"),
 ];
 
-/// One external UI trap outcome: value, effects, requests,
-/// cinematic requests, cinematic draw handles.
-pub type UiTrapOutcome = (i32, Vec<Effect>, Vec<Request>, Vec<CinRequest>, Vec<i32>);
-
 /// No platform services: the host console fallback shape and the
 /// engine tests' composition. Every trap drops with the C
 /// bad-trap wording (the trait defaults), typed calls answer the
@@ -421,9 +444,6 @@ impl RetainedServices for NoServices {
     }
     fn avi_frame(&mut self, _args: FrameArgs) -> Step {
         Step::Done
-    }
-    fn native_in_pvs(&mut self, _a: [f32; 3], _b: [f32; 3]) -> bool {
-        true
     }
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self

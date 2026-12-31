@@ -17,7 +17,7 @@ default = ["legacy-qvm"]
 # product is unchanged. Off, runtime carries only core
 # mechanism (console, frame order, wiring, shim values) and a
 # native game composes without any QVM code linked.
-legacy-qvm = ["dep:qvm"]
+legacy-qvm = ["dep:qvm", "engine/legacy-qvm"]
 # The cbot test instrument host (src/cbot_host.rs). Off by default:
 # distribution builds must not carry cbot at all, so the binder only
 # enables this for IDT3_CBOT=1 profiling/harness builds

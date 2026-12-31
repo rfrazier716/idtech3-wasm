@@ -9,6 +9,10 @@ use contracts::{ClientConstructor, ServerConstructor};
 /// The games an app composes the engine with.
 #[derive(Clone, Copy, Debug)]
 pub struct Composition {
+    /// The composed game's short name, for host logs only
+    /// ("raw page: {name} shell active, main menu active"). A host
+    /// never branches on it.
+    pub name: &'static str,
     /// Builds the server game at each spawn: `runtime::qagame::new`
     /// for QVM games, a game crate's constructor for native ones.
     /// `None` registers no server game (S5, #213): a build with
@@ -20,7 +24,6 @@ pub struct Composition {
     /// `runtime::client_game::new` for QVM games, a game crate's
     /// constructor for native ones. `None` registers no client
     /// game; the host console fallback answers instead (host
-    /// behavior, not a third game slot). S3 scaffold: the product
-    /// registers `None` until the fill cuts the client loop over.
+    /// behavior, not a third game slot).
     pub client: Option<ClientConstructor>,
 }

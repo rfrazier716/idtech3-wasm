@@ -1,51 +1,64 @@
 //! The cgame.qvm + ui.qvm adapter: QVM OpenArena's client game as
 //! one application-lifetime [`ClientGame`], so the typed host
 //! (`engine::client::ClientHost`) drives it like any native game.
-//! Legacy tier: it runs the QVMs. S3 fill (#199): the cutover is
-//! complete and the legacy `runtime::ClientHost` leg is deleted;
-//! trap dispatch (`cgame`, `ui`) is the adapter's legacy set,
-//! reached through `ClientCtx::legacy` downcast to core
-//! `ClientState`.
+//! Legacy tier: it runs the QVMs.
 //!
-//! Phase mapping, behavior preserved from the legacy leg:
+//! Trap decode (#127): every capability trap (`cgame`, `ui`) is
+//! decoded onto the same capability contexts a native game gets
+//! (`ClientCtx` / `SessionCtx` around the host's `ClientState`), so
+//! a QVM trap and a native call run one body. The guest layouts
+//! (`vmCvar_t`, `refEntity_t`, `refdef_t`, `snapshot_t`,
+//! `usercmd_t`, `fontInfo_t`, ...) are encoded and decoded in
+//! `guestio`. Only the legacy set reaches the trap-shaped service
+//! methods, through `ClientCtx::legacy` downcast to `ClientState`:
+//! file handles, `CG_CM_*`, the PC parser, cinematics, entity
+//! tokens, memory and math, clipboard, client state, LAN cache.
+//!
+//! Phase mapping:
 //!
 //! - `init` loads `vm/ui.qvm` through `vfs` and drives `UI_INIT`;
 //!   a missing image leaves the shell unloaded (host console
 //!   fallback) instead of faulting, so a session can begin before
-//!   packs land and the shell leg restarts the game when they do.
+//!   packs land. The shell leg's first menu request loads it then;
+//!   a menu request with no module to load is stock CL_InitUI's
+//!   "VM_Create on UI failed".
 //! - `shell_frame` drives `UI_REFRESH` (loading progress rides
 //!   the frame for native games; the UI draws its connect screen
 //!   from its own state, as before). The fullscreen answer is the
 //!   host fact it was: the legacy leg never asked the guest.
 //! - `session_begin` loads `vm/cgame.qvm`, drives `CG_INIT`, then
 //!   the pure-checksum report and three packet writes in stock
-//!   order. It does not re-init the UI: the legacy leg did not,
-//!   and shell state persists across sessions in the ui module.
+//!   order. It does not re-init the UI: shell state persists
+//!   across sessions in the ui module.
 //! - `session_frame` drives `CG_DRAW_ACTIVE_FRAME`;
 //!   `session_end` drives `CG_SHUTDOWN` and unloads cgame while
 //!   the ui module persists.
+//! - `renderer_restarted` is CL_FlushMemory's UI half: `UI_SHUTDOWN`
+//!   then `UI_INIT` on a fresh ui module (its renderer handles are
+//!   stale); cgame is session state and is kept.
 //! - `key_event` / `pointer_event` route to ui when loaded, else
 //!   to cgame under its catcher, as the host legs called them.
 //!   `console_command` routes by the host command table's staged
 //!   route (cgame registered commands vs ui console).
 //! - `query` answers crosshair/last-attacker/event-handling.
 //! - `shutdown` drives `UI_SHUTDOWN` and unloads ui; cgame is
-//!   session state and is not touched (vid-restart in a session
-//!   keeps it, as before).
+//!   session state and is not touched.
 //!
 //! Re-entry stays inside the adapter: `CG_UPDATESCREEN` and
 //! `UI_UPDATESCREEN` run their nested draw/refresh activation
 //! below the suspended trap, and `EXEC_NOW` / `EXEC_INSERT`
 //! console text queues as requests the app runs after the entry
-//! point returns, in stock order. No native capability call
-//! re-enters a module; commands a module issues queue on the
-//! state and drain into the host step after it returns.
+//! point returns, in stock order. No capability call re-enters a
+//! module; commands a module issues queue on the state and drain
+//! into the host step after it returns.
 
 pub mod cgame;
+mod guestio;
 pub mod legacy;
 pub mod ui;
 
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use client::Effect;
@@ -137,41 +150,19 @@ impl QvmClient {
         }
     }
 
-    fn frame_args(state: &ClientState) -> FrameArgs {
-        FrameArgs {
-            now_ms: state.core.realtime_ms,
-            server_time_ms: state.core.server_time_ms,
-            snapshot_num: state.core.snap.summary.message_num,
-            usercmd_time_ms: state.core.cmd_at(state.core.cmd_number).server_time_ms,
-        }
-    }
-
     fn call_cgame(&mut self, state: &mut ClientState, call: CgameCall) -> Result<i32, GameFault> {
         state.cgame_events += 1;
-        let frame = Self::frame_args(state);
-        let mut effects = Vec::new();
-        let mut requests = Vec::new();
-        let mut actions = Vec::new();
-        let result = {
-            let mut dispatch = CgameDispatch {
-                core: &mut state.core,
-                services: &mut *state.services,
-                effects: &mut effects,
-                requests: &mut requests,
-                transcript: &mut self.cgame_transcript,
-                frame,
-                screen_facts: state.screen_facts,
-                pending_screen: Vec::new(),
-                pending_trap: None,
-                actions: &mut actions,
-                defer: state.defer_host_actions,
-            };
-            self.cgame.call(&mut dispatch, call)
+        let frame = state.frame_args();
+        let screen_facts = state.screen_facts;
+        let mut dispatch = CgameDispatch {
+            state,
+            transcript: &mut self.cgame_transcript,
+            frame,
+            screen_facts,
+            pending_screen: Vec::new(),
+            pending_trap: None,
         };
-        state.pending_effects.extend(effects);
-        state.pending_requests.extend(requests);
-        state.pending_actions.extend(actions);
-        result.map_err(Self::fault)
+        self.cgame.call(&mut dispatch, call).map_err(Self::fault)
     }
 
     fn call_ui(&mut self, state: &mut ClientState, call: UiCall) -> Result<i32, GameFault> {
@@ -182,10 +173,6 @@ impl QvmClient {
             snapshot_num: 0,
             usercmd_time_ms: 0,
         };
-        let mut effects = Vec::new();
-        let mut requests = Vec::new();
-        let mut cin_requests = Vec::new();
-        let mut cin_draws = Vec::new();
         // The app stages its cached pack snapshot as the file
         // loader; without one, PC/cinematic loads answer missing
         // rather than cloning pack bytes per trap.
@@ -197,46 +184,20 @@ impl QvmClient {
         };
         let result = {
             let mut dispatch = UiDispatch {
-                core: &mut state.core,
-                transport: &mut *state.transport,
-                services: &mut *state.services,
-                effects: &mut effects,
-                requests: &mut requests,
+                state: &mut *state,
                 transcript: &mut self.ui_transcript,
                 frame,
-                console: &mut state.console,
-                cinematics: &mut state.cinematics,
-                cin_requests: &mut cin_requests,
-                cin_draws: &mut cin_draws,
-                script: &mut state.script,
                 loader,
             };
             self.ui.call(&mut dispatch, call)
         };
         state.file_loader = staged;
-        state.pending_effects.extend(effects);
-        state.pending_requests.extend(requests);
-        state.pending_cin_requests.extend(cin_requests);
-        state.pending_cin_draws.extend(cin_draws);
         result.map_err(Self::fault)
     }
-}
 
-struct EmptyLoader;
-impl script::FileLoader for EmptyLoader {
-    fn load(&mut self, _filename: &str) -> Option<Vec<u8>> {
-        None
-    }
-}
-
-impl Default for QvmClient {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ClientGame for QvmClient {
-    fn init(&mut self, ctx: &mut ShellCtx<'_>) -> Result<(), GameFault> {
+    /// Load `vm/ui.qvm` (staged or through `vfs`) and drive
+    /// `UI_INIT`. A missing image leaves the shell unloaded.
+    fn load_ui(&mut self, ctx: &mut ShellCtx<'_>) -> Result<(), GameFault> {
         if self.ui.loaded() {
             return Ok(());
         }
@@ -245,8 +206,6 @@ impl ClientGame for QvmClient {
             None => ctx.client().vfs().read(UI_MODULE_PATH),
         };
         let Some(image) = image else {
-            // No shell module yet: host console fallback until
-            // the shell leg restarts the game with packs landed.
             return Ok(());
         };
         let state = legacy::reach(ctx.client())?;
@@ -267,6 +226,49 @@ impl ClientGame for QvmClient {
             },
         )?;
         Ok(())
+    }
+
+    /// `UI_SHUTDOWN` and unload the ui module.
+    fn unload_ui(&mut self, ctx: &mut ShellCtx<'_>) -> Result<(), GameFault> {
+        if !self.ui.loaded() {
+            return Ok(());
+        }
+        let state = legacy::reach(ctx.client())?;
+        self.call_ui(state, UiCall::Shutdown)?;
+        let data = self.ui.guest_data().to_vec();
+        state.services.guest_free_hook(1, &data);
+        self.ui.unload();
+        state.ui_loaded = false;
+        Ok(())
+    }
+}
+
+struct EmptyLoader;
+impl script::FileLoader for EmptyLoader {
+    fn load(&mut self, _filename: &str) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+impl Default for QvmClient {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ClientGame for QvmClient {
+    fn init(&mut self, ctx: &mut ShellCtx<'_>) -> Result<(), GameFault> {
+        // No shell module yet: host console fallback; the shell
+        // leg's request loads it once packs land.
+        self.load_ui(ctx)
+    }
+
+    fn renderer_restarted(&mut self, ctx: &mut ShellCtx<'_>) -> Result<(), GameFault> {
+        // Stock vid_restart: CL_ShutdownUI then CL_InitUI. The ui
+        // module reloads (its renderer handles are stale); cgame
+        // is session state and is kept.
+        self.unload_ui(ctx)?;
+        self.load_ui(ctx)
     }
 
     fn shell_frame(
@@ -472,8 +474,12 @@ impl ClientGame for QvmClient {
         ctx: &mut ShellCtx<'_>,
         request: ShellRequest,
     ) -> Result<(), GameFault> {
+        // Packs may land after init: the shell leg's first request
+        // loads the module (the instance and cgame are kept). A
+        // menu with no module to show is stock CL_InitUI's fault.
+        self.load_ui(ctx)?;
         if !self.ui.loaded() {
-            return Ok(());
+            return Err(GameFault::Drop(String::from("VM_Create on UI failed")));
         }
         let ShellRequest::SetActiveMenu(menu) = request;
         let state = legacy::reach(ctx.client())?;
@@ -491,16 +497,7 @@ impl ClientGame for QvmClient {
     }
 
     fn shutdown(&mut self, ctx: &mut ShellCtx<'_>) -> Result<(), GameFault> {
-        if !self.ui.loaded() {
-            return Ok(());
-        }
-        let state = legacy::reach(ctx.client())?;
-        self.call_ui(state, UiCall::Shutdown)?;
-        let data = self.ui.guest_data().to_vec();
-        state.services.guest_free_hook(1, &data);
-        self.ui.unload();
-        state.ui_loaded = false;
-        Ok(())
+        self.unload_ui(ctx)
     }
 
     fn query(

@@ -23,8 +23,14 @@
 //! configstring), `assets` (load_world, register_model,
 //! register_shader, tag_transform), `scene`, `draw2d`, `input`
 //! (is_down, set_catcher, set_cursor_mode), `commands` (queue),
-//! `cvars` (integer), `log` (print). `sound`, `vfs` and `clock`
-//! have no proof caller and are not called just to touch them.
+//! `log` (print). Capabilities it has no use for are not called
+//! just to touch them; the QVM adapter is their caller.
+//!
+//! Renderer restart: the host keeps this one instance across a
+//! renderer reopen and calls `renderer_restarted`; the game
+//! re-registers its shell shaders and, in a session, reloads the
+//! world and its session handles. Nothing is re-registered per
+//! frame.
 //!
 //! Assets come from the OpenArena base packs the host mounts
 //! under the push-cube overlay (charset, crosshair, sarge player
@@ -76,6 +82,9 @@ enum Phase {
 #[derive(Clone, Debug)]
 struct Session {
     client_num: i32,
+    /// The world this session loaded, reloaded on a renderer
+    /// restart.
+    map_path: String,
     inline_models: [ModelHandle; 64],
     player_lower: ModelHandle,
     player_upper: ModelHandle,
@@ -101,6 +110,7 @@ impl Default for Session {
     fn default() -> Self {
         Session {
             client_num: 0,
+            map_path: String::new(),
             inline_models: [ModelHandle(0); 64],
             player_lower: ModelHandle(0),
             player_upper: ModelHandle(0),
@@ -223,13 +233,29 @@ impl PushCubeClient {
         }
     }
 
+    /// The shell's shaders, registered at init and again after a
+    /// renderer restart (the old handles name the old renderer's
+    /// table).
+    fn register_shell(&mut self, ctx: &mut ClientCtx<'_>) -> Result<(), GameFault> {
+        self.charset = ctx.assets().register_shader(b"gfx/2d/bigchars", true)?;
+        self.white = ctx.assets().register_shader(b"white", true)?;
+        Ok(())
+    }
+
+    /// The session's world and handles, at session begin and again
+    /// after a renderer restart. Inline models register lazily.
+    fn register_session(session: &mut Session, ctx: &mut ClientCtx<'_>) -> Result<(), GameFault> {
+        ctx.assets().load_world(session.map_path.as_bytes())?;
+        session.inline_models = [ModelHandle(0); 64];
+        Self::inline_model(session, ctx, 1);
+        session.player_lower = ctx.assets().register_model(PLAYER_LOWER_MODEL);
+        session.player_upper = ctx.assets().register_model(PLAYER_UPPER_MODEL);
+        session.player_head = ctx.assets().register_model(PLAYER_HEAD_MODEL);
+        session.crosshair = ctx.assets().register_shader(b"gfx/2d/crosshaira", true)?;
+        Ok(())
+    }
+
     fn draw_shell(&mut self, ctx: &mut ClientCtx<'_>, loading: bool) {
-        // Re-register every shell draw: a renderer restart
-        // replaces the shader table, and this application-lifetime
-        // game is not rebuilt for it, so cached handles go stale.
-        // Registration is a lookup for a name already present.
-        self.charset = ctx.assets().register_shader(b"gfx/2d/bigchars", true);
-        self.white = ctx.assets().register_shader(b"white", true);
         let display = ctx.draw2d().display();
         ctx.draw2d().set_color(Some([0.08, 0.10, 0.22, 1.0]));
         ctx.draw2d().draw_pic(
@@ -341,10 +367,7 @@ impl PushCubeClient {
 impl ClientGame for PushCubeClient {
     fn init(&mut self, ctx: &mut ShellCtx<'_>) -> Result<(), GameFault> {
         self.session = None;
-        self.charset = ctx
-            .client()
-            .assets()
-            .register_shader(b"gfx/2d/bigchars", true);
+        self.register_shell(ctx.client())?;
         self.enter_shell(ctx.client());
         ctx.client().log().print(b"pushcube client: shell\n");
         Ok(())
@@ -382,32 +405,15 @@ impl ClientGame for PushCubeClient {
             String::from_utf8_lossy(&mapname).into_owned()
         };
         let map_path = format!("maps/{mapname}.bsp");
-        ctx.client().assets().load_world(map_path.as_bytes())?;
-
         let mut session = Session {
             client_num: info.client_num,
+            map_path: map_path.clone(),
             ..Session::default()
         };
-        Self::inline_model(&mut session, ctx.client(), 1);
-        session.player_lower = ctx.client().assets().register_model(PLAYER_LOWER_MODEL);
-        session.player_upper = ctx.client().assets().register_model(PLAYER_UPPER_MODEL);
-        session.player_head = ctx.client().assets().register_model(PLAYER_HEAD_MODEL);
-        session.crosshair = ctx
-            .client()
-            .assets()
-            .register_shader(b"gfx/2d/crosshaira", true);
-        if self.charset.0 == 0 {
-            self.charset = ctx
-                .client()
-                .assets()
-                .register_shader(b"gfx/2d/bigchars", true);
-        }
+        Self::register_session(&mut session, ctx.client())?;
         self.session = Some(session);
         ctx.client().input().set_catcher(KeyCatcher(0));
         ctx.client().input().set_cursor_mode(CursorMode::Locked);
-        // A cvar read the proof makes for real: the HUD scale the
-        // player configured, defaulting through the host.
-        let _cg_fov = ctx.client().cvars().integer(b"cg_fov");
         ctx.client().log().print(
             format!(
                 "pushcube client: session on {map_path}, client {}\n",
@@ -570,7 +576,7 @@ impl ClientGame for PushCubeClient {
             areamask,
             text: [[0; 32]; 8],
         };
-        client.scene().render(&view);
+        client.scene().render(&view)?;
 
         // HUD: crosshair and title, as the QVM cgame drew.
         client.draw2d().set_color(Some([1.0, 1.0, 1.0, 1.0]));
@@ -653,6 +659,19 @@ impl ClientGame for PushCubeClient {
             }
             _ => {}
         }
+        Ok(())
+    }
+
+    fn renderer_restarted(&mut self, ctx: &mut ShellCtx<'_>) -> Result<(), GameFault> {
+        // The same instance, shell state and session kept: only
+        // renderer handles are renewed.
+        self.register_shell(ctx.client())?;
+        if let Some(session) = self.session.as_mut() {
+            Self::register_session(session, ctx.client())?;
+        }
+        ctx.client()
+            .log()
+            .print(b"pushcube client: renderer restarted\n");
         Ok(())
     }
 

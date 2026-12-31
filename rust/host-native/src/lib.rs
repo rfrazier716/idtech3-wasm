@@ -706,6 +706,7 @@ mod tests {
         };
         let mut host = ClientHost::new(
             Composition {
+                name: "test",
                 server: None,
                 client: None,
             },

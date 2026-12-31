@@ -240,6 +240,7 @@ fn make_host<T: Transport + 'static>(
 ) -> ClientHost {
     let mut host = ClientHost::new(
         Composition {
+            name: "test",
             server: None,
             client: None,
         },
@@ -939,24 +940,18 @@ fn m71b_trap_faults_and_catcher_deferred() {
     // External trap dispatch through the adapter sink over
     // the host state, as the deleted legacy leg exposed it.
     let dispatch = |host: &mut ClientHost, trap: &Trap, guest: &mut GuestBytes| {
-        let mut effects = Vec::new();
-        let mut requests = Vec::new();
         let mut transcript = runtime::observe::Record::default();
-        let mut actions = Vec::new();
+        let screen_facts = host.state.screen_facts;
         let mut sink = CgameDispatch {
-            core: &mut host.state.core,
-            services: &mut *host.state.services,
-            effects: &mut effects,
-            requests: &mut requests,
+            state: &mut host.state,
             transcript: &mut transcript,
             frame: FrameArgs::default(),
-            screen_facts: host.state.screen_facts,
+            screen_facts,
             pending_screen: Vec::new(),
             pending_trap: None,
-            actions: &mut actions,
-            defer: host.state.defer_host_actions,
         };
         let step = sink.dispatch(trap, guest);
+        let actions = core::mem::take(&mut host.state.pending_actions);
         (step, actions)
     };
     let (err, _) = dispatch(&mut host, &Trap::new(1, &[100]), &mut guest);

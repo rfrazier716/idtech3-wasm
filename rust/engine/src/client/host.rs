@@ -18,7 +18,6 @@
 //! stay inside the adapter's legacy set.
 
 use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use client::{
@@ -132,7 +131,16 @@ impl ClientHost {
     /// registered constructor and runs `init` in the shell phase.
     /// With no client registered the host stays in the console
     /// fallback (`NoGame`).
+    ///
+    /// Idempotent: with a game already built it does nothing, so
+    /// the one application-lifetime game is never rebuilt by a
+    /// later leg (the shell leg after a session began first, a
+    /// renderer reopen). A game that faulted fatally is gone, and
+    /// a later build constructs its replacement.
     pub fn build_game(&mut self) -> Result<HostStep, Fault> {
+        if self.game.is_some() {
+            return Ok(HostStep::default());
+        }
         let Some(constructor) = self.composition.client else {
             self.phase = ClientPhase::NoGame;
             return Ok(HostStep::default());
@@ -174,26 +182,26 @@ impl ClientHost {
         }
     }
 
-    /// Restarts the client game in place (vid-restart's UI half):
-    /// `shutdown` then a fresh game from the constructor, phase
-    /// preserved, so a session in progress stays a session. The
-    /// adapter's shutdown/init pair is the stock
-    /// `UI_SHUTDOWN`/`UI_INIT` sequence.
-    pub fn restart_game(&mut self) -> Result<HostStep, Fault> {
-        let phase = self.phase;
-        let mut step = self.shutdown_game()?;
-        let built = self.build_game()?;
-        step.effects.effects.extend(built.effects.effects);
-        step.requests.extend(built.requests);
-        step.actions.extend(built.actions);
-        if phase == ClientPhase::Session || phase == ClientPhase::Loading {
-            self.phase = phase;
-        }
-        Ok(step)
+    /// The renderer was replaced (a map load's renderer reopen,
+    /// `vid_restart`): the game re-registers its assets through
+    /// [`ClientGame::renderer_restarted`]. The game is not rebuilt
+    /// and the phase does not change; with no game built this does
+    /// nothing. A fatal fault drops the game to the console
+    /// fallback, as from any entry point.
+    pub fn renderer_restarted(&mut self) -> Result<HostStep, Fault> {
+        let Some(game) = self.game.as_mut() else {
+            return Ok(HostStep::default());
+        };
+        let result = game.renderer_restarted(&mut ShellCtx::new(&mut self.state));
+        self.entry_step(result)
     }
 
-    /// Shuts the game down and drops it (the final shutdown, or
-    /// half of a restart).
+    /// The composed game's name, for host logs only.
+    pub fn game_name(&self) -> &'static str {
+        self.composition.name
+    }
+
+    /// Shuts the game down and drops it (the final shutdown).
     pub fn shutdown_game(&mut self) -> Result<HostStep, Fault> {
         let Some(mut game) = self.game.take() else {
             self.phase = ClientPhase::NoGame;
@@ -359,7 +367,9 @@ impl ClientHost {
         if self.phase != ClientPhase::Session {
             return Err(self.phase_fault("session frame"));
         }
-        let game = self.game.as_mut().expect("session phase holds a game");
+        let Some(game) = self.game.as_mut() else {
+            return Err(self.phase_fault("session frame"));
+        };
         let result = game.session_frame(&mut SessionCtx::new(&mut self.state), frame);
         self.settle(result)
     }
@@ -376,9 +386,10 @@ impl ClientHost {
 
     fn draw_session_frame(&mut self, frame: SessionFrame) -> Result<HostStep, Fault> {
         let Some(game) = self.game.as_mut() else {
-            // The legacy leg faulted drawing with no cgame guest;
-            // keep the wording.
-            return Err(Fault::Drop(String::from("VM_Create on cgame failed")));
+            // No game to draw the session: a phase fault in the
+            // host's own words (a QVM adapter with no cgame module
+            // answers its stock "VM_Create on cgame failed" itself).
+            return Err(Self::fault(self.phase_fault("session draw")));
         };
         let result = game.session_frame(&mut SessionCtx::new(&mut self.state), frame);
         match result {
@@ -408,7 +419,9 @@ impl ClientHost {
         if self.phase != ClientPhase::Session {
             return Err(self.phase_fault("session end"));
         }
-        let game = self.game.as_mut().expect("session phase holds a game");
+        let Some(game) = self.game.as_mut() else {
+            return Err(self.phase_fault("session end"));
+        };
         let result = game.session_end(
             &mut ShellCtx::new(&mut self.state),
             SessionEndInfo { reason },
@@ -526,26 +539,14 @@ impl ClientHost {
         }
     }
 
-    /// Drains adapter-queued outcomes into a step: effects,
-    /// requests and actions in queued order, queued console text
-    /// as append requests (run after the entry point returned),
-    /// reliable text into the core's reliable queue.
+    /// Drains entry-point outcomes into a step: effects, requests
+    /// and actions in queued order. Console text a game queued
+    /// rides the requests as appends (run after the entry point
+    /// returned); reliable text already joined the core's queue.
     pub fn drain_step(&mut self, mut effects: Vec<Effect>) -> HostStep {
         effects.extend(core::mem::take(&mut self.state.pending_effects));
         let mut requests = core::mem::take(&mut self.state.pending_requests);
         requests.extend(core::mem::take(&mut self.state.requests));
-        for text in self.state.take_queued() {
-            requests.push(Request::RunCommand {
-                command: text,
-                redirect: client::RedirectTarget::None,
-                capture: false,
-                execute_now: false,
-                insert: false,
-            });
-        }
-        for text in self.state.take_to_server() {
-            effects.extend(self.state.core.add_reliable_command(&text, false).effects);
-        }
         let actions = core::mem::take(&mut self.state.pending_actions);
         HostStep {
             effects: Effects {

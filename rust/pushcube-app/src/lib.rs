@@ -36,6 +36,7 @@ pub const PACKS: &[&str] = &["pak0.pk3"];
 /// contracts require.
 pub fn composition() -> Composition {
     Composition {
+        name: "pushcube",
         server: Some(pushcube_server::new),
         client: Some(pushcube_client::new),
     }

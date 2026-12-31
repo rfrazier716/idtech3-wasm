@@ -39,7 +39,7 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | Crate | Contents |
 |---|---|
 | `abi` | QVM ABI types and constants shared with guest modules. No behavior, no dependencies |
-| `contracts` | Game contracts: `ServerGame`, `ServerCtx` and the server capability traits, ids, `GameFault`; typed word access to the stock wire layout from `abi` |
+| `contracts` | Game contracts: `ServerGame` and `ClientGame`, their contexts and capability traits, ids, `GameFault`; typed word access to the stock wire layout from `abi` |
 | `qvm` | Guest execution: verifies bytecode at load, interprets it, suspends at every trap |
 | `netcode` | The stock wire format: messages, state deltas, connect packet compression |
 | `formats` | Readers for content-pack file formats: BSP, MD3, shader script, image and sound parsing |
@@ -52,8 +52,8 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | `bots` | AAS, routing, movement and goal services |
 | `script` | Preprocessor script tokenizer behind the `PC_*` host traps; consumed by bots and runtime, depends on nothing |
 | `cbot` | Client-side bot test instrument: snapshot-only decisions, usercmd intent (default off; see `docs/architecture.md`, Cbot instrument) |
-| `engine` | Typed hosts and composition: drives games only through `contracts`, implements their capabilities over core; the composition root core has |
-| `runtime` | Console, frame order, trap routing, and the QVM adapters (`qagame`) with their legacy capability set; the adapters, trap routing and interpreter sit behind the default-on `legacy-qvm` feature |
+| `engine` | Typed hosts and composition: drives games only through `contracts`, implements their capabilities over core; the composition root core has. Its `legacy-qvm` feature (off unless `runtime`'s forwards it) compiles the client legacy mechanism |
+| `runtime` | Console, frame order, trap routing, and the QVM adapters (`qagame`, `client_game`) with their legacy capability set; the adapters, trap routing and interpreter sit behind the default-on `legacy-qvm` feature |
 | `host-web` | Browser host adapters: datagram callback transport and embedding surface |
 | `host-native` | Native host adapters: standalone UDP transport and headless running |
 | `pushcube-server` | Push-cube native proof game, server side (game tier): authoritative cube and movement, contracts only |
@@ -127,56 +127,43 @@ a game.
 on in `runtime`, `host-web` and `host-native`, so the product is
 unchanged) gates the QVM interpreter dependency, the qagame and
 cgame+ui adapters with their legacy capability sets, and the VM
-lifecycle registry. Hosts depend on `runtime` with
-`default-features = false` and forward the feature, so turning it
-off links no QVM code at all; `cargo tree` for the legacy-off
-host graphs names no `idt3-qvm`, and CI asserts that. The
+lifecycle registry. `runtime` forwards it to `engine`, where it
+gates the client legacy mechanism: `engine::client::legacy`, the
+trap-shaped `RetainedServices` methods (`cgame_trap`, `ui_trap`)
+and guest hooks (`guest_call_hook`, `guest_trap_hook`,
+`guest_load_hook`, `guest_free_hook`), and the adapter's module
+bookkeeping on `ClientState`. `host-web` gates its legacy trap
+bodies behind the same feature (file handles, `CG_CM_*` collision,
+PC parser including the botlib PC route, cinematics, math). Hosts
+depend on `runtime` with `default-features = false` and forward the
+feature.
+
+Off, the build links none of that. CI proves it twice: `cargo tree`
+for the legacy-off host graphs names no `idt3-qvm`, and
+`tools/check-legacy-symbols.py` reads each legacy-off build's linker
+map and module and fails on any client legacy trap body or hook
+symbol, adapter or interpreter module path, or legacy-only string
+(its positive control runs on the product, which links them all;
+seeded faults in `tools/tests/test_legacy_symbols.py`). The
 `deletability-legacy-removed` CI job builds core plus the native
 proof (`tools/build.sh --push-cube`, legacy off) and passes the
-push-cube boot, push and shell-session-shell scenarios, and
-builds the no-game variant (`tools/build.sh --no-game`: legacy
-off, nothing composed) whose boot scenario checks the
-`no game registered` log line. A composition with both
-constructors `None` is legal; a server spawn then faults with
-that message. The core mechanism the legacy capability set is
-built on (`engine::server::legacy`, `engine::client::legacy`)
-stays in core: it is unreachable without an adapter, since
-native games cannot name engine types.
+push-cube boot, push and shell-session-shell scenarios, and builds
+the no-game variant (`tools/build.sh --no-game`: legacy off, nothing
+composed) whose boot scenario checks the `no game registered` log
+line. A composition with both constructors `None` is legal; a server
+spawn then faults with that message.
 
-## Dependency direction
-
-```
-host-web, host-native -> runtime -> every system
-audio, server -> abi, formats
-collision, render -> formats
-client, netcode, qvm -> abi
-bots, runtime -> script (depends on nothing)
-cbot -> nothing (runtime names cbot; no cbot -> collision edge)
-contracts -> abi
-engine -> contracts, server (runtime -> engine)
-pushcube-server, pushcube-client -> contracts, pushcube-shared (game tier; server cannot name client)
-pushcube-shared -> contracts (game tier, side shared)
-pushcube-app -> engine, pushcube-server, pushcube-client (composition only)
-host-web -> pushcube-app (optional, feature push-cube only; default product does not link the game)
-runtime -> qvm (optional, feature legacy-qvm only, default on; hosts forward it)
-```
-
-- `abi` depends on nothing; `contracts` only on `abi`.
-- `engine` is the typed host, not a system: it may name systems as its
-  capability implementations need them. Games never name it.
-- A system may depend on `abi` and `formats`. Only three edges go from one
-  system to another: `server -> collision`, `server -> netcode`, and
-  `client -> netcode`. A fourth is an architecture change, not a detail of
-  a slice.
-- Everything else goes through `runtime`. For example, `vfs` reads a file
-  and `runtime` passes the bytes to `collision`, which never learns what a
-  filesystem is.
-- Every crate is `#![no_std]` plus `alloc`, except `runtime`, the hosts,
-  Clocks, files, and threads are then unavailable rather
-  than merely discouraged.
-- Every crate is `#![forbid(unsafe_code)]` except the exemptions
-  declared in `guardrails.toml` (`unsafe = true`: host-web,
-  guest crates, and check shims).
+Not gated: the server side's core mechanism the qagame adapter
+reaches (`engine::server::legacy`: drops, bot seats, guest scope) and
+the `engine::guest` memory views are compiled legacy-off but
+dead-stripped from the link (nothing reaches them without the
+adapter). The botlib raw trap dispatch (`bots::dispatch`, behind
+`Engine::bot_trap` and the other `Engine::bot_*` methods) is linked
+legacy-off, kept alive by the `Engine` vtable; it is reachable only
+from the qagame adapter's botlib traps, since native games cannot
+name engine types. Gating the `Engine` bot methods is the server-side
+cutover that removes it. The `vm/cgame.qvm` and `vm/ui.qvm` names also
+stay: the sv_pure protocol checksums the packs holding them.
 
 ## Interfaces
 

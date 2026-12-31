@@ -225,8 +225,11 @@ struct Script {
     peeked: Vec<Vec<i32>>,
 }
 
+/// The installed script and the guest image it serves.
+type ScriptSlot = (Rc<RefCell<Script>>, Option<GuestBytes>);
+
 std::thread_local! {
-    static SCRIPT: RefCell<Option<(Rc<RefCell<Script>>, Option<GuestBytes>)>> =
+    static SCRIPT: RefCell<Option<ScriptSlot>> =
         const { RefCell::new(None) };
 }
 
@@ -337,6 +340,7 @@ impl TestHost {
             .or_insert_with(|| b"fake image".to_vec());
         let mut host = ServerHost::new(
             Composition {
+                name: "test",
                 server: Some(server),
                 client: None,
             },
