@@ -28,6 +28,16 @@ pub trait Grow {
 /// reuse: prefix waste and suffix remainders are whole blocks
 /// or nothing.
 const BLOCK_GRANULARITY: usize = 16;
+/// Smallest reserve a growth asks the host for. Growth is the
+/// expensive step (a `memory.grow` call, and mid-frame once
+/// gameplay passes the high-water mark), and a map load climbs
+/// from ~18 MB at the menu to ~70 MB in a map, which at exact-need
+/// growth is hundreds of calls. 16 MiB keeps that to a handful
+/// while the committed-but-unused tail at the menu stays under
+/// one chunk. When the host refuses a chunk the heap retries with
+/// the exact need, so a nearly full address space still serves
+/// what fits.
+pub const MIN_GROW_CHUNK: usize = 16 << 20;
 
 /// Free blocks tracked at once. The table lives in the `Heap`
 /// value itself, never in heap memory: the native tests run
@@ -58,6 +68,7 @@ pub struct Heap<G: Grow> {
     grow: G,
     free: [FreeBlock; MAX_FREE_BLOCKS],
     free_count: usize,
+    grow_calls: usize,
 }
 
 fn align_up(addr: usize, align: usize) -> Option<usize> {
@@ -78,6 +89,7 @@ impl<G: Grow> Heap<G> {
             grow,
             free: [FreeBlock { addr: 0, size: 0 }; MAX_FREE_BLOCKS],
             free_count: 0,
+            grow_calls: 0,
         }
     }
 
@@ -123,7 +135,15 @@ impl<G: Grow> Heap<G> {
         // returned beyond the block, become free blocks.
         let addr = align_up(self.end, align)?;
         let block_end = addr.checked_add(need)?;
-        let new_end = self.grow.grow(block_end - self.end)?;
+        let exact = block_end - self.end;
+        // Reserve a chunk beyond the need; fall back to the exact
+        // need when the host refuses it (the excess lands on the
+        // free list below).
+        let new_end = match self.grow.grow(exact.max(MIN_GROW_CHUNK)) {
+            Some(end) => end,
+            None => self.grow.grow(exact)?,
+        };
+        self.grow_calls += 1;
         if new_end < block_end {
             return None;
         }
@@ -207,6 +227,11 @@ impl<G: Grow> Heap<G> {
     /// Current heap end. Grows monotonically; never shrinks.
     pub fn end(&self) -> usize {
         self.end
+    }
+
+    /// Number of successful growths served to the host so far.
+    pub fn grow_calls(&self) -> usize {
+        self.grow_calls
     }
 
     pub fn base(&self) -> usize {
@@ -299,6 +324,49 @@ mod tests {
         let big = heap.alloc(layout(512, 8)).expect("alloc big");
         assert_eq!(heap.end(), end, "coalesced reuse must not grow");
         assert!(big == a || big == b, "big block reuses freed space");
+    }
+
+    #[test]
+    fn growth_reserves_a_chunk_beyond_the_need() {
+        let mut heap = heap(4 * MIN_GROW_CHUNK);
+        let start = heap.end();
+        heap.alloc(layout(512, 8)).expect("alloc");
+        assert_eq!(heap.end() - start, MIN_GROW_CHUNK);
+        // Further small allocations ride the reserve.
+        for _ in 0..1000 {
+            heap.alloc(layout(512, 8)).expect("alloc");
+        }
+        assert_eq!(heap.grow_calls(), 1);
+    }
+
+    #[test]
+    fn growth_larger_than_chunk_gets_at_least_the_need() {
+        let mut heap = heap(8 * MIN_GROW_CHUNK);
+        let big = 3 * MIN_GROW_CHUNK;
+        let addr = heap.alloc(layout(big, 8)).expect("alloc");
+        assert!(heap.end() >= addr + big);
+    }
+
+    #[test]
+    fn refused_chunk_falls_back_to_exact_need() {
+        // Capacity far under one chunk: the chunk request is
+        // refused, the exact request succeeds.
+        let mut heap = heap(4096);
+        let start = heap.end();
+        heap.alloc(layout(1024, 8)).expect("alloc under chunk");
+        assert_eq!(heap.end() - start, 1024);
+        assert_eq!(heap.grow_calls(), 1);
+    }
+
+    #[test]
+    fn refusal_of_chunk_and_need_fails_cleanly() {
+        let mut heap = heap(1024);
+        let end = heap.end();
+        assert!(heap.alloc(layout(2048, 8)).is_none());
+        assert_eq!(heap.end(), end);
+        assert_eq!(heap.grow_calls(), 0);
+        // Heap still serves what fits afterwards.
+        assert!(heap.alloc(layout(512, 8)).is_some());
     }
 
     #[test]
