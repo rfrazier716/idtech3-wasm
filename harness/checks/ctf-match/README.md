@@ -95,7 +95,7 @@ fails for its specific reason:
 | 6 | Base flag not hidden while away | Clear `EF_NODRAW` / `SVF_NOCLIENT` and set contents on flag entities | `flag_state` |
 | 7 | Flag never back at its base after capture | Keep RED base flag hidden from `first_cap_tick` onward | `flag_state`, `capture` |
 | 8 | Capture not credited to capturer | Zero `PERS_CAPTURES` on all players | `capture`, `events`, `scores` |
-| 9 | Team score configstring stale | Rewrite `CS_SCORES2` (`7:`) to `0` in console dumps | `scores` |
+| 9 | Team score configstring stale | Rewrite the scoring team's `CS_SCORES1`/`CS_SCORES2` (`6:`/`7:`) to `0` in console dumps | `scores` |
 | 10 | Capture announcement missing | Strip `"captured the"` lines from console log | `events`, `scores` |
 | 11 | Flag returns missing | Strip `"returned the"` and `"has returned"` lines from console log | `events` |
 | 12 | Flags not at base at the start | Change first `CS_FLAGSTATUS` dump from `00` to `11` | `flags_at_base` |

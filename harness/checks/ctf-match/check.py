@@ -543,7 +543,12 @@ def negative_tests(dist: Path, out: Path, args, lines: list[str], log: str,
         missing = want - tags
         expect(what, f"expected tags {sorted(want)}, got {sorted(tags)}" if missing else "")
 
-    first_cap_tick = facts["captures"][0][0] if facts["captures"] else 1660
+    first_cap_tick, _, first_flag = (facts["captures"][0] if facts["captures"]
+                                     else (1660, None, "RED"))
+    captured = TEAM_RED if first_flag == "RED" else TEAM_BLUE
+    # The team whose flag was taken does not score: CS_SCORES1 is
+    # red's, CS_SCORES2 blue's.
+    scorer_cs = CS_SCORES2 if captured == TEAM_RED else CS_SCORES1
 
     # Real engine runs.
     # 1. sv_harness.c `entity` fault while a flag is carried, before the capture.
@@ -605,7 +610,7 @@ def negative_tests(dist: Path, out: Path, args, lines: list[str], log: str,
     def never_back(e):
         if e["t"] == "snap" and e["tick"] >= first_cap_tick:
             bases, _ = flag_entities(e)
-            for x in bases[TEAM_RED]:
+            for x in bases[captured]:
                 x["eFlags"] |= EF_NODRAW
                 x["svFlags"] |= SVF_NOCLIENT
                 x["contents"] = 0
@@ -620,8 +625,8 @@ def negative_tests(dist: Path, out: Path, args, lines: list[str], log: str,
                 {"capture", "events", "scores"})
 
     # 9. Team score configstring not updated after a capture.
-    stale = re.sub(r"(?m)^(\s*7: )\d+$", r"\g<1>0", log)
-    expect_tags("CS_SCORES2 not updated", run(new_log=stale), {"scores"})
+    stale = re.sub(rf"(?m)^(\s*{scorer_cs}: )\d+$", r"\g<1>0", log)
+    expect_tags("scoring team's score not updated", run(new_log=stale), {"scores"})
 
     # 10. Capture announcement missing / returns missing.
     no_cap = "\n".join(x for x in log.splitlines() if "captured the" not in x)
