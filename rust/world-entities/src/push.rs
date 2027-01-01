@@ -92,8 +92,21 @@ impl MoverDelta {
         bounds: (Vec3, Vec3),
         abs_bounds: (Vec3, Vec3),
     ) -> Self {
-        let _ = (mover, pos, apos, now_ms, origin, angles, bounds, abs_bounds);
-        todo!("fill: sync position_at for both channels, subtract")
+        // G_MoverTeam: evaluate both trajectories at level.time and
+        // subtract the current origin/angles. stop_on_contact is the
+        // game's flag (EF_MOVER_STOP), set on the result.
+        MoverDelta {
+            mover,
+            origin,
+            angles,
+            translation: deterministic_math::sub(pos.position_at(now_ms), origin),
+            rotation: deterministic_math::sub(apos.position_at(now_ms), angles),
+            mins: bounds.0,
+            maxs: bounds.1,
+            absmin: abs_bounds.0,
+            absmax: abs_bounds.1,
+            stop_on_contact: false,
+        }
     }
 }
 
@@ -111,8 +124,53 @@ pub struct SweepBounds {
 /// local bounds around the moved origin; the others move the absolute
 /// bounds and extend the start bounds along each lane's move.
 pub fn sweep_bounds(part: &MoverDelta) -> SweepBounds {
-    let _ = part;
-    todo!("fill: both G_MoverPush branches, f32, RadiusFromBounds with the leaf length")
+    // G_MoverPush, branch for branch, f32 throughout.
+    let rotated = part
+        .angles
+        .iter()
+        .chain(part.rotation.iter())
+        .any(|lane| *lane != 0.0);
+    let mut dest_mins = [0.0; 3];
+    let mut dest_maxs = [0.0; 3];
+    let mut total_mins = [0.0; 3];
+    let mut total_maxs = [0.0; 3];
+    if rotated {
+        // RadiusFromBounds: corner[i] is the larger of |mins[i]| and
+        // |maxs[i]| (a > b ? a : b), then VectorLength(corner).
+        let mut corner = [0.0; 3];
+        for i in 0..3 {
+            let a = part.mins[i].abs();
+            let b = part.maxs[i].abs();
+            corner[i] = if a > b { a } else { b };
+        }
+        let radius = deterministic_math::length(corner);
+        for i in 0..3 {
+            dest_mins[i] = part.origin[i] + part.translation[i] - radius;
+            dest_maxs[i] = part.origin[i] + part.translation[i] + radius;
+            total_mins[i] = dest_mins[i] - part.translation[i];
+            total_maxs[i] = dest_maxs[i] - part.translation[i];
+        }
+    } else {
+        for i in 0..3 {
+            dest_mins[i] = part.absmin[i] + part.translation[i];
+            dest_maxs[i] = part.absmax[i] + part.translation[i];
+        }
+        total_mins = part.absmin;
+        total_maxs = part.absmax;
+        for i in 0..3 {
+            if part.translation[i] > 0.0 {
+                total_maxs[i] += part.translation[i];
+            } else {
+                total_mins[i] += part.translation[i];
+            }
+        }
+    }
+    SweepBounds {
+        dest_mins,
+        dest_maxs,
+        total_mins,
+        total_maxs,
+    }
 }
 
 /// What the game says about an entity found near a moving part.
@@ -245,14 +303,110 @@ pub fn try_push_mover_team<W: PushWorld>(
     world: &mut W,
     scratch: &mut PushScratch<W::Saved>,
 ) -> Result<(), PushBlocked> {
-    let _ = (
-        parts,
-        world,
-        &mut scratch.listed,
-        &mut scratch.pushed,
-        &mut scratch.placed,
-    );
-    todo!("fill: G_MoverTeam / G_MoverPush / G_TryPushingEntity order with reverse rollback")
+    // G_MoverTeam's part loop with G_MoverPush and
+    // G_TryPushingEntity inlined per part, in stock order. The
+    // pushed list is the whole team's (stock's global pushed[]), so a
+    // block on a later part rolls back earlier parts' pushes too.
+    scratch.listed.clear();
+    scratch.pushed.clear();
+    scratch.placed.clear();
+    for part in parts {
+        let bounds = sweep_bounds(part);
+        scratch.listed.clear();
+        world.entities_in_box(
+            bounds.total_mins,
+            bounds.total_maxs,
+            part.mover,
+            &mut scratch.listed,
+        );
+        // Move the pusher to its final position.
+        let dest_origin = deterministic_math::add(part.origin, part.translation);
+        let dest_angles = deterministic_math::add(part.angles, part.rotation);
+        world.place_mover(part.mover, dest_origin, dest_angles);
+        scratch.placed.push((part.mover, part.origin, part.angles));
+
+        let mut blocked_by = None;
+        for index in 0..scratch.listed.len() {
+            let entity = scratch.listed[index];
+            // Only push what the game says is pushable.
+            let Some(candidate) = world.candidate(entity) else {
+                continue;
+            };
+            let riding = candidate.ground == Some(part.mover);
+            if !riding {
+                // Outside the destination bounds: not tested.
+                if (0..3).any(|i| {
+                    candidate.absmin[i] >= bounds.dest_maxs[i]
+                        || candidate.absmax[i] <= bounds.dest_mins[i]
+                }) {
+                    continue;
+                }
+                // Inside the bounds but not stuck where it stands.
+                if world.test_position(entity).is_none() {
+                    continue;
+                }
+            }
+            // G_TryPushingEntity.
+            let obstacle = if part.stop_on_contact && !riding {
+                // EF_MOVER_STOP: stop on contact, unsaved and unmoved.
+                Some(entity)
+            } else {
+                let saved = world.save(entity);
+                scratch.pushed.push((entity, saved));
+                let delta = crate::mover_rider_delta(
+                    dest_origin,
+                    part.translation,
+                    part.rotation,
+                    candidate.origin,
+                );
+                world.displace(entity, &delta, riding);
+                if world.test_position(entity).is_none() {
+                    world.commit(entity);
+                    None
+                } else {
+                    // Sliding trapdoors: back where it was, if that
+                    // spot is clear it stays and leaves the list.
+                    world.restore_position(entity, saved);
+                    if world.test_position(entity).is_none() {
+                        world.clear_ground(entity);
+                        scratch.pushed.pop();
+                        None
+                    } else {
+                        Some(entity)
+                    }
+                }
+            };
+            if let Some(obstacle) = obstacle {
+                // Sine movers crush and never stop; the game's
+                // blocked() decides, as G_MoverPush's TR_SINE check
+                // and G_MoverTeam's blocked call together.
+                if world.blocked(part.mover, obstacle) == BlockResponse::Ignore {
+                    continue;
+                }
+                blocked_by = Some(obstacle);
+                break;
+            }
+        }
+        if let Some(obstacle) = blocked_by {
+            // Backwards, so an entity pushed twice ends where it
+            // began; then every placed part back, also in reverse.
+            while let Some((entity, saved)) = scratch.pushed.pop() {
+                world.restore(entity, saved);
+            }
+            while let Some((mover, origin, angles)) = scratch.placed.pop() {
+                world.place_mover(mover, origin, angles);
+            }
+            scratch.listed.clear();
+            return Err(PushBlocked {
+                mover: part.mover,
+                obstacle,
+            });
+        }
+    }
+    scratch.listed.clear();
+    scratch.pushed.clear();
+    scratch.placed.clear();
+    Ok(())
 }
 
 /// A blocked part's trajectory held in place for one frame: the same
@@ -260,6 +414,8 @@ pub fn try_push_mover_team<W: PushWorld>(
 /// level.previousTime` on both channels, wrapping), so the part resumes
 /// from where it stopped. The game stores the result on the channel.
 pub fn hold_trajectory(trajectory: Trajectory, frame_ms: i32) -> Trajectory {
-    let _ = (trajectory, frame_ms);
-    todo!("fill: time_ms wrapping_add frame_ms")
+    Trajectory {
+        time_ms: trajectory.time_ms.wrapping_add(frame_ms),
+        ..trajectory
+    }
 }

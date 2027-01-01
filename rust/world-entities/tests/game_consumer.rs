@@ -22,11 +22,15 @@
 
 mod common;
 
+use common::{BoxEnt, BoxWorld};
 use contracts::{
     Entity, EntityNum, GameFault, PlayerWords, Seat, TraceRequest, TraceResult, Vec3, World,
 };
 use world_entities::{
-    LumpFault, TargetIndex, aim_at_apex, angles_stock, movedir_from_angles, parse_entity_lump,
+    Activation, Arrival, BinaryMover, Bobber, LumpFault, MoverChannel, MoverDelta, Pendulum,
+    PushScratch, Rotator, TargetIndex, TrainLeg, TrainMover, Trajectory, aim_at_apex, angles_stock,
+    hold_trajectory, movedir_from_angles, mover_rider_delta, parse_entity_lump,
+    try_push_mover_team,
 };
 
 /// The fake world: only the entity lump is real, because spawning is
@@ -202,14 +206,342 @@ fn malformed_lump_is_a_game_decision() {
     assert!(refuse_map);
 }
 
-#[test]
-#[ignore = "fill 5b: 1200 ticks at 50 ms: doors open and close on use, the train loops its corners, bobber and pendulum swing; arrivals fire the test's target table"]
-fn doors_plat_train_run_for_a_minute() {}
+/// The test game's replicated trajectory store, indexed by entity.
+struct Replicated {
+    pos: Vec<Trajectory>,
+    apos: Vec<Trajectory>,
+}
+
+impl Replicated {
+    fn new(capacity: usize) -> Self {
+        Replicated {
+            pos: vec![Trajectory::stationary([0.0; 3]); capacity],
+            apos: vec![Trajectory::stationary([0.0; 3]); capacity],
+        }
+    }
+    fn apply(&mut self, num: EntityNum, update: world_entities::MoverUpdate) {
+        match update.channel {
+            MoverChannel::Origin => self.pos[num.index()] = update.trajectory,
+            MoverChannel::Angles => self.apos[num.index()] = update.trajectory,
+        }
+    }
+}
+
+fn team_part(world: &BoxWorld, replicated: &Replicated, num: EntityNum, now: i32) -> MoverDelta {
+    let ent = world.ent(num);
+    MoverDelta::from_trajectories(
+        num,
+        &replicated.pos[num.index()],
+        &replicated.apos[num.index()],
+        now,
+        ent.origin,
+        ent.angles,
+        (ent.mins, ent.maxs),
+        (ent.absmin(), ent.absmax()),
+    )
+}
 
 #[test]
-#[ignore = "fill 5b: a box parked in a closing door: PushBlocked, the game holds the team and reverses the door by its own rule"]
-fn blocked_door_reverses_by_game_policy() {}
+fn doors_plat_train_run_for_a_minute() {
+    // Spawned from the fixture's numbers: doors speed 200 wait 2,
+    // plat height 128 speed 150, train speed 120 on its corners,
+    // bobber height 24 period 3 phase 0.25 on x, pendulum swing 40.
+    let mut world = BoxWorld::new(16);
+    let door_a = world.add(
+        1,
+        BoxEnt::new([0.0, 0.0, 32.0], [-32.0, -8.0, -32.0], [32.0, 8.0, 32.0]),
+    );
+    let door_b = world.add(
+        2,
+        BoxEnt::new([128.0, 0.0, 32.0], [-32.0, -8.0, -32.0], [32.0, 8.0, 32.0]),
+    );
+    let plat = world.add(
+        3,
+        BoxEnt::new([256.0, 0.0, 0.0], [-64.0, -64.0, -8.0], [64.0, 64.0, 0.0]),
+    );
+    let train_ent = world.add(4, BoxEnt::new([256.0, 0.0, 64.0], [-32.0; 3], [32.0; 3]));
+    let mut replicated = Replicated::new(16);
+    let mut scratch = PushScratch::new();
+
+    let mut door = BinaryMover::new(
+        MoverChannel::Origin,
+        [0.0, 0.0, 32.0],
+        [0.0, 56.0, 32.0],
+        200.0,
+        2000,
+    );
+    let mut door_member = BinaryMover::new(
+        MoverChannel::Origin,
+        [128.0, 0.0, 32.0],
+        [128.0, -56.0, 32.0],
+        200.0,
+        2000,
+    );
+    let mut plat_mover = BinaryMover::new(
+        MoverChannel::Origin,
+        [256.0, 0.0, 0.0],
+        [256.0, 0.0, 128.0],
+        150.0,
+        1000,
+    );
+    let corners = [
+        TrainLeg {
+            from: [256.0, 0.0, 64.0],
+            to: [512.0, 0.0, 64.0],
+            speed: 0.0,
+            wait_ms: 0,
+        },
+        TrainLeg {
+            from: [512.0, 0.0, 64.0],
+            to: [512.0, 256.0, 64.0],
+            speed: 240.0,
+            wait_ms: 0,
+        },
+        TrainLeg {
+            from: [512.0, 256.0, 64.0],
+            to: [256.0, 0.0, 64.0],
+            speed: 0.0,
+            wait_ms: 1500,
+        },
+    ];
+    let mut train = TrainMover::new(corners[0].from, 120.0);
+    let mut leg = 0usize;
+    let (update, _) = train.start_leg(corners[leg], 0);
+    replicated.apply(train_ent, update);
+    let bobber = Bobber {
+        origin: [0.0; 3],
+        axis: 0,
+        height: 24.0,
+        period_s: 3.0,
+        phase: 0.25,
+    };
+    let pendulum = Pendulum {
+        base_angles: [0.0; 3],
+        swing_deg: 40.0,
+        phase: 0.0,
+        period_ms: Pendulum::period_ms(-64.0, 800.0),
+    };
+    let rotator = Rotator {
+        base_angles: [0.0; 3],
+        axis: world_entities::RotateAxis::Yaw,
+        speed: 90.0,
+    };
+    let bob_traj = bobber.update().trajectory;
+    let swing_traj = pendulum.update().trajectory;
+    let spin_traj = rotator.update(0).trajectory;
+
+    // The game's target table: arrival name -> firings.
+    let mut fired: Vec<(&str, u32)> = Vec::new();
+    let mut fire = |name: &'static str| {
+        if let Some(entry) = fired.iter_mut().find(|(n, _)| *n == name) {
+            entry.1 += 1;
+        } else {
+            fired.push((name, 1));
+        }
+    };
+
+    for tick in 0..1200 {
+        let now = tick * 50;
+        if (tick == 5 || tick == 200)
+            && let Activation::Move {
+                state,
+                at_ms,
+                update,
+            } = door.activate(now)
+        {
+            replicated.apply(door_a, update);
+            let member_update = door_member.set_state(state, at_ms);
+            replicated.apply(door_b, member_update);
+        }
+        if tick == 20
+            && let Activation::Move { update, .. } = plat_mover.activate(now)
+        {
+            replicated.apply(plat, update);
+        }
+        // Door team.
+        let parts = [
+            team_part(&world, &replicated, door_a, now),
+            team_part(&world, &replicated, door_b, now),
+        ];
+        let moved = try_push_mover_team(&parts, &mut world, &mut scratch).is_ok();
+        let step = door.step(now, moved);
+        if let Some(update) = step.update {
+            replicated.apply(door_a, update);
+            // The member follows the leader's state (MatchTeam).
+            let member_update = door_member.set_state(door.state, door.state_time_ms);
+            replicated.apply(door_b, member_update);
+        }
+        match step.arrival {
+            Some(Arrival::Pos2) => fire("gate_doors_open"),
+            Some(Arrival::Pos1) => fire("gate_doors_closed"),
+            _ => {}
+        }
+        // Plat.
+        let parts = [team_part(&world, &replicated, plat, now)];
+        let moved = try_push_mover_team(&parts, &mut world, &mut scratch).is_ok();
+        let step = plat_mover.step(now, moved);
+        if let Some(update) = step.update {
+            replicated.apply(plat, update);
+        }
+        if step.arrival == Some(Arrival::Pos2) {
+            fire("plat_top");
+        }
+        // Train.
+        let parts = [team_part(&world, &replicated, train_ent, now)];
+        let moved = try_push_mover_team(&parts, &mut world, &mut scratch).is_ok();
+        let step = train.step(now, moved);
+        if let Some(update) = step.update {
+            replicated.apply(train_ent, update);
+        }
+        if step.arrival == Some(Arrival::LegEnd) {
+            fire("train_corner");
+            leg = (leg + 1) % corners.len();
+            let (update, _) = train.start_leg(corners[leg], now);
+            replicated.apply(train_ent, update);
+        }
+        // Sine and linear movers just evaluate.
+        assert!(bob_traj.position_at(now)[0].abs() <= 24.0);
+        assert!(swing_traj.position_at(now)[2].abs() <= 40.0);
+    }
+    let count = |name: &str| fired.iter().find(|(n, _)| *n == name).map_or(0, |e| e.1);
+    assert!(count("gate_doors_open") >= 2, "{fired:?}");
+    assert!(count("gate_doors_closed") >= 2, "{fired:?}");
+    assert_eq!(count("plat_top"), 1);
+    assert!(count("train_corner") >= 10, "{fired:?}");
+    assert_eq!(door.state, world_entities::BinaryMoverState::Pos1);
+    assert!(spin_traj.position_at(60000)[1] > 5000.0);
+}
 
 #[test]
-#[ignore = "fill 5b: a player riding the plat: client prediction with apply_combined and the pre-move pivot lands within tolerance of the server's pushed origin each tick"]
-fn client_rider_prediction_agrees_with_server() {}
+fn blocked_door_reverses_by_game_policy() {
+    let mut world = BoxWorld::new(16);
+    let door_ent = world.add(
+        1,
+        BoxEnt::new([0.0, 0.0, 32.0], [-32.0, -8.0, -32.0], [32.0, 8.0, 32.0]),
+    );
+    let mut replicated = Replicated::new(16);
+    let mut scratch = PushScratch::new();
+    let mut door = BinaryMover::new(
+        MoverChannel::Origin,
+        [0.0, 0.0, 32.0],
+        [0.0, 56.0, 32.0],
+        200.0,
+        500,
+    );
+    if let Activation::Move { update, .. } = door.activate(0) {
+        replicated.apply(door_ent, update);
+    }
+    // Open fully.
+    for tick in 0..20 {
+        let now = tick * 50;
+        let parts = [team_part(&world, &replicated, door_ent, now)];
+        let moved = try_push_mover_team(&parts, &mut world, &mut scratch).is_ok();
+        let step = door.step(now, moved);
+        if let Some(update) = step.update {
+            replicated.apply(door_ent, update);
+        }
+        if step.arrival == Some(Arrival::Pos2) {
+            break;
+        }
+    }
+    assert_eq!(door.state, world_entities::BinaryMoverState::Pos2);
+    // Park a box in the doorway with a wall behind it, then let the
+    // return run into it.
+    let mut bx = BoxEnt::new([0.0, 0.0, 16.0], [-16.0; 3], [16.0; 3]);
+    bx.pushable = true;
+    let bx = world.add(2, bx);
+    let _wall = world.add(3, BoxEnt::new([0.0, -40.0, 16.0], [-16.0; 3], [16.0; 3]));
+    let mut blocked = None;
+    for tick in 20..200 {
+        let now = tick * 50;
+        let before = world.ent(door_ent).origin;
+        let parts = [team_part(&world, &replicated, door_ent, now)];
+        match try_push_mover_team(&parts, &mut world, &mut scratch) {
+            Ok(()) => {
+                let step = door.step(now, true);
+                if let Some(update) = step.update {
+                    replicated.apply(door_ent, update);
+                }
+            }
+            Err(e) => {
+                blocked = Some(e);
+                // Rolled back to where the tick began.
+                assert_eq!(world.ent(door_ent).origin, before);
+                // Game policy: hold the team by the frame, then
+                // reverse the door (Blocked_Door's Use_BinaryMover).
+                replicated.pos[door_ent.index()] =
+                    hold_trajectory(replicated.pos[door_ent.index()], 50);
+                replicated.apos[door_ent.index()] =
+                    hold_trajectory(replicated.apos[door_ent.index()], 50);
+                match door.activate(now) {
+                    Activation::Move { state, update, .. } => {
+                        assert_eq!(state, world_entities::BinaryMoverState::Moving1To2);
+                        replicated.apply(door_ent, update);
+                    }
+                    other => panic!("expected reversal, got {other:?}"),
+                }
+                break;
+            }
+        }
+    }
+    let blocked = blocked.expect("door blocks on the parked box");
+    assert_eq!(blocked.mover, door_ent);
+    assert_eq!(blocked.obstacle, bx);
+    assert_eq!(world.ent(bx).origin, [0.0, 0.0, 16.0]);
+}
+
+#[test]
+fn client_rider_prediction_agrees_with_server() {
+    let mut world = BoxWorld::new(16);
+    let plat = world.add(
+        1,
+        BoxEnt::new([0.0, 0.0, 0.0], [-64.0, -64.0, -8.0], [64.0, 64.0, 0.0]),
+    );
+    let mut player = BoxEnt::new([0.0, 0.0, 16.0], [-16.0, -16.0, -16.0], [16.0, 16.0, 16.0]);
+    player.pushable = true;
+    player.ground = Some(plat);
+    let player = world.add(2, player);
+    let mut replicated = Replicated::new(16);
+    let mut scratch = PushScratch::new();
+    let mut plat_mover = BinaryMover::new(
+        MoverChannel::Origin,
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 128.0],
+        150.0,
+        1000,
+    );
+    if let Activation::Move { update, .. } = plat_mover.activate(0) {
+        replicated.apply(plat, update);
+    }
+    for tick in 0..40 {
+        let now = tick * 50;
+        // Client prediction from the replicated trajectory: pre-move
+        // pivot, combined summation (CG_AdjustPositionForMover).
+        let plat_before = world.ent(plat).origin;
+        let player_before = world.ent(player).origin;
+        let predicted_origin = replicated.pos[plat.index()].position_at(now);
+        let translation = [
+            predicted_origin[0] - plat_before[0],
+            predicted_origin[1] - plat_before[1],
+            predicted_origin[2] - plat_before[2],
+        ];
+        let delta = mover_rider_delta(plat_before, translation, [0.0; 3], player_before);
+        let predicted = delta.apply_combined(player_before);
+        // Server push.
+        let parts = [team_part(&world, &replicated, plat, now)];
+        let moved = try_push_mover_team(&parts, &mut world, &mut scratch).is_ok();
+        assert!(moved);
+        let step = plat_mover.step(now, moved);
+        if let Some(update) = step.update {
+            replicated.apply(plat, update);
+        }
+        let server = world.ent(player).origin;
+        for lane in 0..3 {
+            assert!(
+                (predicted[lane] - server[lane]).abs() < 0.001,
+                "tick {tick} lane {lane}: predicted {predicted:?} server {server:?}"
+            );
+        }
+    }
+    assert!(world.ent(player).origin[2] > 100.0);
+}

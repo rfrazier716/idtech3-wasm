@@ -40,7 +40,7 @@
 //! Moving the team through the world is [`crate::try_push_mover_team`].
 
 use crate::Vec3;
-use sync::Trajectory;
+use sync::{Trajectory, TrajectoryKind};
 
 /// Which of an entity's two trajectories an update replaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,16 +137,25 @@ impl BinaryMover {
     /// 100 (`InitMover`). Negative or non-finite inputs follow the same
     /// expression and clamp (the `as i32` saturates, NaN gives 0 then 1).
     pub fn duration_for(pos1: Vec3, pos2: Vec3, speed: f32) -> i32 {
-        let _ = (pos1, pos2, speed);
-        todo!("fill: InitMover duration with the leaf length; speed 0 -> 100; <= 0 -> 1")
+        // InitMover: distance = VectorLength(pos2 - pos1); if (!speed)
+        // speed = 100; trDuration = distance * 1000 / speed; <= 0 -> 1.
+        let distance = deterministic_math::length(deterministic_math::sub(pos2, pos1));
+        let speed = if speed == 0.0 { 100.0 } else { speed };
+        let duration = (distance * 1000.0 / speed) as i32;
+        if duration <= 0 { 1 } else { duration }
     }
 
     /// The stock door travel end: `pos1 + movedir * (dot(|movedir|,
     /// maxs - mins) - lip)` (`SP_func_door`). Plats, buttons and other
     /// games compute pos2 their own way and pass it to [`Self::new`].
     pub fn door_pos2(pos1: Vec3, movedir: Vec3, mins: Vec3, maxs: Vec3, lip: f32) -> Vec3 {
-        let _ = (pos1, movedir, mins, maxs, lip);
-        todo!("fill: SP_func_door distance expression, f32, stock order")
+        // SP_func_door: abs_movedir = fabs(movedir) per lane;
+        // size = maxs - mins; distance = DotProduct(abs_movedir, size)
+        // - lip; pos2 = VectorMA(pos1, distance, movedir).
+        let abs_movedir = [movedir[0].abs(), movedir[1].abs(), movedir[2].abs()];
+        let size = deterministic_math::sub(maxs, mins);
+        let distance = deterministic_math::dot(abs_movedir, size) - lip;
+        deterministic_math::ma(pos1, distance, movedir)
     }
 
     /// A mover at rest at `pos1`, travel time from [`Self::duration_for`],
@@ -170,14 +179,54 @@ impl BinaryMover {
     /// position to the other with `delta = (to - from) * (1000.0 /
     /// duration)` in f32.
     pub fn trajectory(&self) -> Trajectory {
-        todo!("fill: SetMoverState trajectory, f32 expression order as stock")
+        // SetMoverState. Stock leaves trDelta stale on the stationary
+        // states; a sync Stationary ignores delta, so it is zero here
+        // rather than carried. trDuration is the mover's duration in
+        // every state, as stock keeps it.
+        let (kind, base, delta) = match self.state {
+            BinaryMoverState::Pos1 => (TrajectoryKind::Stationary, self.pos1, [0.0; 3]),
+            BinaryMoverState::Pos2 => (TrajectoryKind::Stationary, self.pos2, [0.0; 3]),
+            BinaryMoverState::Moving1To2 => (
+                TrajectoryKind::LinearStop,
+                self.pos1,
+                deterministic_math::scale(
+                    deterministic_math::sub(self.pos2, self.pos1),
+                    1000.0 / self.duration_ms as f32,
+                ),
+            ),
+            BinaryMoverState::Moving2To1 => (
+                TrajectoryKind::LinearStop,
+                self.pos2,
+                deterministic_math::scale(
+                    deterministic_math::sub(self.pos1, self.pos2),
+                    1000.0 / self.duration_ms as f32,
+                ),
+            ),
+        };
+        Trajectory {
+            kind,
+            time_ms: self.state_time_ms,
+            duration_ms: self.duration_ms,
+            base,
+            delta,
+        }
     }
 
     /// Enters `next` at `time_ms` (stock `SetMoverState`) and returns
     /// the new trajectory.
     pub fn set_state(&mut self, next: BinaryMoverState, time_ms: i32) -> MoverUpdate {
-        let _ = (next, time_ms);
-        todo!("fill: state, state_time, trajectory()")
+        self.state = next;
+        self.state_time_ms = time_ms;
+        if next != BinaryMoverState::Pos2 {
+            // Leaving (or never reaching) position 2 cancels a pending
+            // return; entering Pos2 leaves scheduling to the arrival
+            // in step(), as Reached_BinaryMover sets nextthink there.
+            self.return_at_ms = None;
+        }
+        MoverUpdate {
+            channel: self.channel,
+            trajectory: self.trajectory(),
+        }
     }
 
     /// Stock `Use_BinaryMover` for a team leader or a lone mover: from
@@ -186,16 +235,62 @@ impl BinaryMover {
     /// reverse from the current point (`at = now - (duration -
     /// min(now - state_time, duration))`).
     pub fn activate(&mut self, now_ms: i32) -> Activation {
-        let _ = now_ms;
-        todo!("fill: Use_BinaryMover state machine")
+        // Use_BinaryMover, branch for branch. Time adds wrap as the
+        // stock int adds do.
+        match self.state {
+            BinaryMoverState::Pos1 => {
+                let at_ms = now_ms.wrapping_add(self.start_delay_ms);
+                let update = self.set_state(BinaryMoverState::Moving1To2, at_ms);
+                Activation::Move {
+                    state: BinaryMoverState::Moving1To2,
+                    at_ms,
+                    update,
+                }
+            }
+            BinaryMoverState::Pos2 => {
+                // nextthink = level.time + wait; G_RunThink never runs
+                // a think time <= 0, so that cancels the return.
+                let return_at = now_ms.wrapping_add(self.wait_ms);
+                self.return_at_ms = if return_at > 0 { Some(return_at) } else { None };
+                Activation::HoldOpen {
+                    return_at_ms: self.return_at_ms,
+                }
+            }
+            BinaryMoverState::Moving2To1 | BinaryMoverState::Moving1To2 => {
+                let total = self.duration_ms;
+                let mut partial = now_ms.wrapping_sub(self.state_time_ms);
+                if partial > total {
+                    partial = total;
+                }
+                let at_ms = now_ms.wrapping_sub(total.wrapping_sub(partial));
+                let next = if self.state == BinaryMoverState::Moving2To1 {
+                    BinaryMoverState::Moving1To2
+                } else {
+                    BinaryMoverState::Moving2To1
+                };
+                let update = self.set_state(next, at_ms);
+                Activation::Move {
+                    state: next,
+                    at_ms,
+                    update,
+                }
+            }
+        }
     }
 
     /// True when a moving mover's trajectory has run its full duration
     /// at `now_ms` (stock `level.time >= trTime + trDuration` on a
     /// `LinearStop`).
     pub fn has_arrived(&self, now_ms: i32) -> bool {
-        let _ = now_ms;
-        todo!("fill: moving state and now >= state_time + duration")
+        // G_MoverTeam: TR_LINEAR_STOP and level.time >= trTime +
+        // trDuration. A deadline past i32::MAX is never reached.
+        matches!(
+            self.state,
+            BinaryMoverState::Moving1To2 | BinaryMoverState::Moving2To1
+        ) && self
+            .state_time_ms
+            .checked_add(self.duration_ms)
+            .is_some_and(|deadline| now_ms >= deadline)
     }
 
     /// One server tick, after the game pushed this mover's team.
@@ -208,8 +303,37 @@ impl BinaryMover {
     /// (stock `G_RunThink`: a think time `<= 0` never runs, so a
     /// return scheduled at or before time 0 is dropped).
     pub fn step(&mut self, now_ms: i32, team_moved: bool) -> MoverStep {
-        let _ = (now_ms, team_moved);
-        todo!("fill: Reached_BinaryMover then ReturnToPos1 via the think rule")
+        // G_RunMover order: the team move (and Reached_BinaryMover on
+        // success), then G_RunThink for ReturnToPos1.
+        let mut out = MoverStep::default();
+        if team_moved && self.has_arrived(now_ms) {
+            match self.state {
+                BinaryMoverState::Moving1To2 => {
+                    out.update = Some(self.set_state(BinaryMoverState::Pos2, now_ms));
+                    out.arrival = Some(Arrival::Pos2);
+                    // nextthink = level.time + wait, kept even when
+                    // <= 0: the think rule below drops it, and a later
+                    // activate() at Pos2 reschedules it.
+                    self.return_at_ms = Some(now_ms.wrapping_add(self.wait_ms));
+                }
+                BinaryMoverState::Moving2To1 => {
+                    out.update = Some(self.set_state(BinaryMoverState::Pos1, now_ms));
+                    out.arrival = Some(Arrival::Pos1);
+                }
+                _ => {}
+            }
+        }
+        // G_RunThink: thinktime <= 0 never runs; a due think is
+        // cleared before it runs.
+        if self.state == BinaryMoverState::Pos2
+            && let Some(return_at) = self.return_at_ms
+            && return_at > 0
+            && return_at <= now_ms
+        {
+            self.return_at_ms = None;
+            out.update = Some(self.set_state(BinaryMoverState::Moving2To1, now_ms));
+        }
+        out
     }
 }
 
@@ -245,8 +369,11 @@ pub struct TrainMover {
 impl TrainMover {
     /// A train at rest at `origin` with its own `speed`.
     pub fn new(origin: Vec3, speed: f32) -> Self {
-        let _ = (origin, speed);
-        todo!("fill: leg at rest at origin")
+        TrainMover {
+            speed,
+            leg: BinaryMover::new(MoverChannel::Origin, origin, origin, speed, 0),
+            begin_at_ms: None,
+        }
     }
 
     /// Stock `Reached_Train` for the next leg: leg speed (corner's, else
@@ -256,16 +383,75 @@ impl TrainMover {
     /// the game's call). Starts moving at `now_ms`, or, with a corner
     /// wait, holds stationary at `from` until `now + wait`.
     pub fn start_leg(&mut self, leg: TrainLeg, now_ms: i32) -> (MoverUpdate, bool) {
-        let _ = (leg, now_ms);
-        todo!("fill: Reached_Train trajectory and the Think_BeginMoving wait")
+        // Reached_Train: corner speed else the train's, at least 1;
+        // duration = length * 1000 / speed truncated; under 1 becomes
+        // 1 and is instant. SetMoverState(MOVER_1TO2, now), then a
+        // corner wait holds it stationary until Think_BeginMoving.
+        let mut speed = if leg.speed != 0.0 {
+            leg.speed
+        } else {
+            self.speed
+        };
+        if speed < 1.0 {
+            speed = 1.0;
+        }
+        let length = deterministic_math::length(deterministic_math::sub(leg.to, leg.from));
+        let mut duration = (length * 1000.0 / speed) as i32;
+        let instant = duration < 1;
+        if instant {
+            duration = 1;
+        }
+        self.leg.channel = MoverChannel::Origin;
+        self.leg.pos1 = leg.from;
+        self.leg.pos2 = leg.to;
+        self.leg.duration_ms = duration;
+        self.leg.wait_ms = 0;
+        self.begin_at_ms = None;
+        if leg.wait_ms != 0 {
+            // Stationary at the corner (stock sets TR_STATIONARY over
+            // the 1TO2 trajectory; base and duration are the leg's).
+            self.leg.state = BinaryMoverState::Pos1;
+            self.leg.state_time_ms = now_ms;
+            self.leg.return_at_ms = None;
+            self.begin_at_ms = Some(now_ms.wrapping_add(leg.wait_ms));
+            (
+                MoverUpdate {
+                    channel: MoverChannel::Origin,
+                    trajectory: self.leg.trajectory(),
+                },
+                instant,
+            )
+        } else {
+            (
+                self.leg.set_state(BinaryMoverState::Moving1To2, now_ms),
+                instant,
+            )
+        }
     }
 
     /// One server tick after the team push: a due corner wait begins
     /// the move (`LinearStop` from `now_ms`); a successful push past
     /// the leg's duration reports [`Arrival::LegEnd`].
     pub fn step(&mut self, now_ms: i32, team_moved: bool) -> MoverStep {
-        let _ = (now_ms, team_moved);
-        todo!("fill: Think_BeginMoving, then arrival on a successful push")
+        // Team move first (Reached_Train on a successful push past the
+        // duration), then the think: Think_BeginMoving sets trTime =
+        // now and TR_LINEAR_STOP, which is set_state(Moving1To2, now)
+        // over the leg start_leg already stored. A begin time <= 0
+        // never runs, per G_RunThink.
+        let mut out = MoverStep::default();
+        if team_moved && self.begin_at_ms.is_none() && self.leg.has_arrived(now_ms) {
+            out.update = Some(self.leg.set_state(BinaryMoverState::Pos2, now_ms));
+            out.arrival = Some(Arrival::LegEnd);
+            return out;
+        }
+        if let Some(begin_at) = self.begin_at_ms
+            && begin_at > 0
+            && begin_at <= now_ms
+        {
+            self.begin_at_ms = None;
+            out.update = Some(self.leg.set_state(BinaryMoverState::Moving1To2, now_ms));
+        }
+        out
     }
 }
 
@@ -297,8 +483,26 @@ pub struct Rotator {
 impl Rotator {
     /// The angles trajectory starting at `start_ms`.
     pub fn update(&self, start_ms: i32) -> MoverUpdate {
-        let _ = start_ms;
-        todo!("fill: Linear on Angles, delta on the axis lane")
+        // SP_func_rotating: TR_LINEAR on apos, trDelta[axis] = speed,
+        // trBase is the spawn angles, trTime is the spawn time the
+        // game passes (stock leaves it at its zero-initialized value
+        // until InitMover's stationary pos; the game chooses).
+        let mut delta = [0.0; 3];
+        delta[match self.axis {
+            RotateAxis::Pitch => 0,
+            RotateAxis::Yaw => 1,
+            RotateAxis::Roll => 2,
+        }] = self.speed;
+        MoverUpdate {
+            channel: MoverChannel::Angles,
+            trajectory: Trajectory {
+                kind: TrajectoryKind::Linear,
+                time_ms: start_ms,
+                duration_ms: 0,
+                base: self.base_angles,
+                delta,
+            },
+        }
     }
 }
 
@@ -322,7 +526,23 @@ impl Bobber {
     /// duration of 0 or less is stationary in `sync` (stock divides by
     /// zero there).
     pub fn update(&self) -> MoverUpdate {
-        todo!("fill: SP_func_bobbing trajectory")
+        // SP_func_bobbing: trDuration = speed * 1000; trTime =
+        // trDuration * phase; TR_SINE; trDelta[axis] = height.
+        let duration_ms = (self.period_s * 1000.0) as i32;
+        let mut delta = [0.0; 3];
+        if let Some(lane) = delta.get_mut(self.axis) {
+            *lane = self.height;
+        }
+        MoverUpdate {
+            channel: MoverChannel::Origin,
+            trajectory: Trajectory {
+                kind: TrajectoryKind::Sine,
+                time_ms: (duration_ms as f32 * self.phase) as i32,
+                duration_ms,
+                base: self.origin,
+                delta,
+            },
+        }
     }
 }
 
@@ -348,13 +568,32 @@ impl Pendulum {
     /// frequency; the `as i32` saturates and the result is returned as
     /// is, and `sync` treats a period `<= 0` as stationary.
     pub fn period_ms(mins_z: f32, gravity: f32) -> i32 {
-        let _ = (mins_z, gravity);
-        todo!("fill: SP_func_pendulum frequency, f32, leaf sqrt")
+        // SP_func_pendulum: length = fabs(mins[2]), at least 8;
+        // freq = 1 / (M_PI * 2) * sqrt(gravity / (3 * length));
+        // trDuration = 1000 / freq. M_PI is the f32 constant.
+        let mut length = mins_z.abs();
+        if length < 8.0 {
+            length = 8.0;
+        }
+        let freq = 1.0 / (core::f32::consts::PI * 2.0)
+            * deterministic_math::sqrt(gravity / (3.0 * length));
+        (1000.0 / freq) as i32
     }
 
     /// The angles trajectory: `Sine`, `time = (period as f32 * phase) as
     /// i32`, `delta = [0, 0, swing_deg]`.
     pub fn update(&self) -> MoverUpdate {
-        todo!("fill: SP_func_pendulum trajectory")
+        // SP_func_pendulum: apos TR_SINE, trTime = trDuration * phase,
+        // trDelta[2] = speed, trBase is the spawn angles.
+        MoverUpdate {
+            channel: MoverChannel::Angles,
+            trajectory: Trajectory {
+                kind: TrajectoryKind::Sine,
+                time_ms: (self.period_ms as f32 * self.phase) as i32,
+                duration_ms: self.period_ms,
+                base: self.base_angles,
+                delta: [0.0, 0.0, self.swing_deg],
+            },
+        }
     }
 }
