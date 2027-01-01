@@ -14,12 +14,21 @@
 
 /// The caller's deterministic random source.
 pub trait ScriptRng {
+    /// One draw, uniform over the full `u32` range: every bit must
+    /// vary. [`draw_range`] (and so every `WaitRange` step) reads the
+    /// high bits, so a stream that only fills the low bits, like
+    /// stock `rand()`'s 15-bit result returned as-is, pins every
+    /// range draw at its minimum. A game driving its stream from the
+    /// stock generator returns the generator's full 32-bit state;
+    /// [`ScriptRng::crandom_stock`] masks the low 15 bits itself, so
+    /// stock `crandom()` values still come out exact.
     fn next_u32(&mut self) -> u32;
 
     /// The stock `crandom()` from the same stream: `2.0 * (r - 0.5)`
     /// with `r = (x & 0x7fff) / 32767.0f` in `f32` (the QVM's doubles
-    /// are 4 bytes), `x` the next draw. A game that drives its stream
-    /// from stock `rand()` gets the stock values.
+    /// are 4 bytes), `x` the next draw. Only the low 15 bits are
+    /// read, so this stays stock-exact for a full-width stream whose
+    /// low bits are the stock `rand()` sequence.
     fn crandom_stock(&mut self) -> f32 {
         // q_shared.h: random() ((rand() & 0x7fff) / ((float)0x7fff)),
         // crandom() (2.0 * (random() - 0.5)); QVM doubles are 4 bytes,
@@ -32,6 +41,9 @@ pub trait ScriptRng {
 /// `min..=max` from one draw, unbiased enough for timing and exactly
 /// reproducible: `min + ((x as u64 * span) >> 32)` with
 /// `span = max - min + 1` as `u64`. `min > max` is refused at load.
+/// The draw must be uniform over the full `u32` range (see
+/// [`ScriptRng::next_u32`]); a low-bits-only stream returns `min`
+/// every time, by construction of the multiply-shift.
 pub fn draw_range(rng: &mut impl ScriptRng, min: i32, max: i32) -> i32 {
     let x = rng.next_u32();
     if min >= max {

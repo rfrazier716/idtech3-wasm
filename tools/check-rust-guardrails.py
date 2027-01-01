@@ -247,7 +247,7 @@ def check_policy_paths(repo: Repo):
             errors.append(f"crate.{name}: policy path {crate['path']} "
                           "does not exist; remove the entry or land "
                           "the crate")
-        for dep in crate.get("deps", []):
+        for dep in crate.get("deps", []) + crate.get("dev_deps", []):
             if dep not in repo.crates:
                 errors.append(f"crate.{name}: dependency {dep} is not "
                               "a listed crate")
@@ -266,7 +266,13 @@ def check_dependency_direction(repo: Repo):
                 continue  # third-party: check_dependencies_approved
             edges += 1
             target = repo.rel(dep["path"])
-            if repo.by_path.get(target) not in repo.crates[name]["deps"]:
+            # `deps` grants normal and build edges; `dev_deps`
+            # grants dev edges only, so a crate whose tests use a
+            # sibling cannot quietly link it into the library.
+            allowed = list(repo.crates[name].get("deps", []))
+            if dep["kind"] == "dev":
+                allowed += repo.crates[name].get("dev_deps", [])
+            if repo.by_path.get(target) not in allowed:
                 kind = f" ({dep['kind']} dependency)" if dep["kind"] else ""
                 errors.append(f"{name} -> {repo.by_path.get(target, target)} "
                               f"is not an allowed edge{kind}")
@@ -723,7 +729,7 @@ def tier_edges(repo: Repo) -> list[tuple[str, str, str]]:
             if target is not None:
                 found.setdefault((name, target), set()).add(dep["kind"] or "normal")
     for name, crate in repo.crates.items():
-        for dep in crate.get("deps", []):
+        for dep in crate.get("deps", []) + crate.get("dev_deps", []):
             if dep in repo.crates:
                 found.setdefault((name, dep), set())
     return [(a, b, f"{', '.join(sorted(kinds))} dependency" if kinds

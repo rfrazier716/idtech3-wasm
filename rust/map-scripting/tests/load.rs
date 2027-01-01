@@ -862,7 +862,13 @@ fn zero_delay_cycle_detected() {
         script.bindings.push(binding);
     }
     let (_, report) = load(&script, LoadPolicy::Strict).expect("a cycle is a warning");
-    assert_eq!(kinds(&report), vec![&DiagnosticKind::ZeroDelayCycle]);
+    assert_eq!(
+        kinds(&report),
+        vec![&DiagnosticKind::ZeroDelayCycle(vec![
+            "loop_a".to_string(),
+            "loop_b".to_string()
+        ])]
+    );
 
     let mut script = AuthoredScript::new();
     for (sequence, binding) in [
@@ -938,8 +944,141 @@ fn load_copies_everything() {
     assert_eq!(
         kinds(&report),
         vec![
-            &DiagnosticKind::ZeroDelayCycle,
-            &DiagnosticKind::ZeroDelayCycle
+            &DiagnosticKind::ZeroDelayCycle(vec!["stock_10".to_string(), "stock_11".to_string()]),
+            &DiagnosticKind::ZeroDelayCycle(vec!["stock_14".to_string()])
         ]
+    );
+}
+
+#[test]
+fn zero_delay_cycle_analysis_is_not_multiplicative() {
+    // Regression: cycle analysis once ran per handler context, per
+    // pre-wait emit step, per group member, with a linear entity
+    // lookup inside, so 1,000 entities in one group each emitting
+    // to it 8 times took seconds and extrapolated to hours at the
+    // step limit. Indexed, the same shape loads in well under the
+    // bound even in a debug build, and still finds the cycle.
+    let mut script = AuthoredScript::new();
+    let steps: Vec<_> = (0..8)
+        .map(|_| {
+            step(AuthoredOp::Emit {
+                to: AuthoredTarget::Group(Cow::Borrowed("all")),
+                event: Cow::Borrowed("use"),
+                pick_one: false,
+            })
+        })
+        .collect();
+    script.sequences.push(seq("relay", steps));
+    for i in 0..1000 {
+        script.bindings.push(EntityBinding {
+            entity: ent(i),
+            targetnames: vec![Cow::Borrowed("all")],
+            target: None,
+            scriptname: None,
+            handlers: vec![AuthoredHandler {
+                event: Cow::Borrowed("use"),
+                sequence: Cow::Borrowed("relay"),
+                origin: Origin::Game,
+            }],
+            origin: Origin::Game,
+        });
+    }
+    let start = std::time::Instant::now();
+    let (_, report) = load(&script, LoadPolicy::Strict).expect("a cycle is a warning");
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(5),
+        "cycle analysis took {:?}",
+        start.elapsed()
+    );
+    assert_eq!(
+        kinds(&report),
+        vec![&DiagnosticKind::ZeroDelayCycle(vec!["relay".to_string()])]
+    );
+}
+
+#[test]
+fn global_handler_with_entity_registers_warns() {
+    let mut script = AuthoredScript::new();
+    script.registers.push(RegisterDecl {
+        name: "flags".into(),
+        scope: Scope::Subject,
+        kind: RegisterKind::Bits,
+        initial: 0,
+        origin: Origin::Game,
+    });
+    script.sequences.push(seq(
+        "s",
+        vec![step(AuthoredOp::Reg {
+            scope: Scope::Subject,
+            reg: Cow::Borrowed("flags"),
+            op: RegOp::SetBit(1),
+        })],
+    ));
+    script.named_bindings.push((
+        None,
+        vec![AuthoredHandler {
+            event: Cow::Borrowed("use"),
+            sequence: Cow::Borrowed("s"),
+            origin: Origin::Game,
+        }],
+    ));
+    let (_, report) = load(&script, LoadPolicy::Strict).expect("a warning loads");
+    assert_eq!(
+        kinds(&report),
+        vec![&DiagnosticKind::EntityRegisterWithoutSubject]
+    );
+    assert_eq!(report.diagnostics[0].severity, Severity::Warning);
+}
+
+#[test]
+fn version_rejection_points_at_the_schema_value() {
+    let mut script = AuthoredScript::new();
+    let companion = br#"{"format":1,"schema":[2,0],"sequences":[]}"#;
+    script
+        .add_companion(companion, JsonLimits::DEFAULT)
+        .unwrap();
+    let Err(LoadError::Rejected(report)) = load(&script, LoadPolicy::Strict) else {
+        panic!("strict load must reject");
+    };
+    assert_eq!(report.diagnostics.len(), 1);
+    assert_eq!(
+        report.diagnostics[0].origin,
+        Origin::Companion { byte_offset: 21 }
+    );
+}
+
+#[test]
+fn lump_handler_origins_point_at_their_keys() {
+    let binding = EntityBinding::from_pairs_with_offsets(
+        ent(3),
+        3,
+        40,
+        [
+            (&b"targetname"[..], &b"gate"[..], 41usize),
+            (&b"on_use"[..], &b"open"[..], 60usize),
+            (&b"on_trigger"[..], &b"close"[..], 80usize),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        binding.origin,
+        Origin::Lump {
+            entity_index: 3,
+            byte_offset: 40
+        }
+    );
+    assert_eq!(
+        binding.handlers[0].origin,
+        Origin::Lump {
+            entity_index: 3,
+            byte_offset: 60
+        }
+    );
+    assert_eq!(
+        binding.handlers[1].origin,
+        Origin::Lump {
+            entity_index: 3,
+            byte_offset: 80
+        }
     );
 }

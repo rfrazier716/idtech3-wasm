@@ -96,8 +96,9 @@ fn shape(offset: usize, what: &'static str) -> LoadDiagnostic {
 }
 
 /// Where an authored item came from, for diagnostics.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Origin {
+    #[default]
     /// Built by game code.
     Game,
     /// An entity in the lump: its lump index and the byte offset of the
@@ -306,6 +307,29 @@ impl<'a> EntityBinding<'a> {
     where
         I: IntoIterator<Item = (&'a [u8], &'a [u8])>,
     {
+        Self::from_pairs_with_offsets(
+            entity,
+            entity_index,
+            byte_offset,
+            pairs
+                .into_iter()
+                .map(|(key, value)| (key, value, byte_offset)),
+        )
+    }
+
+    /// [`EntityBinding::from_pairs`] with each pair's own byte offset
+    /// in the lump (the key's offset), so a handler diagnostic points
+    /// at its `on_<event>` key rather than the entity's opening
+    /// brace. `byte_offset` remains the entity's own origin.
+    pub fn from_pairs_with_offsets<I>(
+        entity: EntityNum,
+        entity_index: usize,
+        byte_offset: usize,
+        pairs: I,
+    ) -> Result<EntityBinding<'a>, LoadDiagnostic>
+    where
+        I: IntoIterator<Item = (&'a [u8], &'a [u8], usize)>,
+    {
         let origin = Origin::Lump {
             entity_index,
             byte_offset,
@@ -318,7 +342,11 @@ impl<'a> EntityBinding<'a> {
             handlers: Vec::new(),
             origin,
         };
-        for (key, value) in pairs {
+        for (key, value, pair_offset) in pairs {
+            let pair_origin = Origin::Lump {
+                entity_index,
+                byte_offset: pair_offset,
+            };
             let is_on = key.len() >= 3 && key[..3].eq_ignore_ascii_case(b"on_");
             if !is_on
                 && !key.eq_ignore_ascii_case(b"targetname")
@@ -328,7 +356,7 @@ impl<'a> EntityBinding<'a> {
                 continue;
             }
             let Ok(value) = core::str::from_utf8(value) else {
-                return Err(diagnostic(origin, DiagnosticKind::NotUtf8));
+                return Err(diagnostic(pair_origin, DiagnosticKind::NotUtf8));
             };
             if key.eq_ignore_ascii_case(b"targetname") {
                 binding.targetnames.push(Cow::Borrowed(value));
@@ -340,7 +368,7 @@ impl<'a> EntityBinding<'a> {
                 binding.scriptname = Some(Cow::Borrowed(value));
             } else {
                 let Ok(event) = core::str::from_utf8(&key[3..]) else {
-                    return Err(diagnostic(origin, DiagnosticKind::NotUtf8));
+                    return Err(diagnostic(pair_origin, DiagnosticKind::NotUtf8));
                 };
                 // Keys compare case-insensitively in stock, so the
                 // event suffix is folded to the registry's spelling.
@@ -352,7 +380,7 @@ impl<'a> EntityBinding<'a> {
                 binding.handlers.push(AuthoredHandler {
                     event,
                     sequence: Cow::Borrowed(value),
-                    origin,
+                    origin: pair_origin,
                 });
             }
         }
@@ -366,6 +394,10 @@ pub struct AuthoredScript<'a> {
     /// The vocabulary version the companion was authored against;
     /// `None` for lump-only or game-built logic.
     pub requires: Option<SchemaVersion>,
+    /// Where `requires` was stated, for its diagnostic; the
+    /// companion `schema` value's offset, or `Game` when game code
+    /// set the version itself.
+    pub requires_origin: Origin,
     pub registers: Vec<RegisterDecl<'a>>,
     pub sequences: Vec<AuthoredSequence<'a>>,
     pub bindings: Vec<EntityBinding<'a>>,
@@ -713,7 +745,11 @@ impl<'a> AuthoredScript<'a> {
 
     /// Reads a companion document (format above) and appends its
     /// registers, sequences and bindings. Shape errors carry the byte
-    /// offset of the offending value.
+    /// offset of the offending value and refuse the whole document,
+    /// leaving the script unchanged, under either load policy: shape
+    /// is the file's grammar, and the lenient smallest-unit dropping
+    /// in [`crate::load`] applies to load's own findings, not to a
+    /// document that does not parse into units at all.
     pub fn add_companion(
         &mut self,
         bytes: &'a [u8],
@@ -754,7 +790,11 @@ impl<'a> AuthoredScript<'a> {
         // Parse into temporaries first: a shape error leaves the
         // script exactly as it was.
         let mut requires = None;
+        let mut requires_origin = Origin::Game;
         if let Some(schema) = root.get("schema") {
+            requires_origin = Origin::Companion {
+                byte_offset: schema.offset,
+            };
             let pair = schema
                 .as_array()
                 .ok_or_else(|| shape(schema.offset, "schema"))?;
@@ -889,6 +929,7 @@ impl<'a> AuthoredScript<'a> {
         }
         if requires.is_some() {
             self.requires = requires;
+            self.requires_origin = requires_origin;
         }
         self.registers.extend(registers);
         self.sequences.extend(sequences);

@@ -210,3 +210,26 @@ fn floats_round_trip_shortest_and_negative_zero() {
     assert_eq!(max.to_bits(), 0.1f32.to_bits());
     assert_eq!(back, catalog);
 }
+
+#[test]
+fn catalog_reader_refuses_names_no_registry_writes() {
+    // Duplicate names across the one namespace, a bad charset, an
+    // alias to a missing action, and duplicate parameter/enum
+    // names are refused instead of handed to a tool as truth.
+    for doc in [
+        &br#"{"format":1,"schema":[1,0],"actions":[{"name":"ping"},{"name":"ping"}]}"#[..],
+        br#"{"format":1,"schema":[1,0],"actions":[{"name":"Ping"}]}"#,
+        br#"{"format":1,"schema":[1,0],"actions":[{"name":"ping"}],"events":["ping"]}"#,
+        br#"{"format":1,"schema":[1,0],"actions":[{"name":"ping"}],"aliases":[{"name":"pong","target":"missing","since":[1,0]}]}"#,
+        br#"{"format":1,"schema":[1,0],"actions":[{"name":"ping","params":[{"name":"x","kind":"bool"},{"name":"x","kind":"bool"}]}]}"#,
+        br#"{"format":1,"schema":[1,0],"actions":[{"name":"ping","params":[{"name":"x","kind":"enum","names":["a","a"]}]}]}"#,
+    ] {
+        assert!(
+            map_scripting::BehaviorCatalog::from_json(doc).is_err(),
+            "{}",
+            String::from_utf8_lossy(doc)
+        );
+    }
+    let ok = br#"{"format":1,"schema":[1,0],"actions":[{"name":"ping"}],"aliases":[{"name":"pong","target":"ping","since":[1,0]}],"events":["use"]}"#;
+    assert!(map_scripting::BehaviorCatalog::from_json(ok).is_ok());
+}

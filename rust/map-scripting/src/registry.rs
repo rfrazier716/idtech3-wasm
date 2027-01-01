@@ -101,7 +101,7 @@ pub struct ActionRegistry<Ctx> {
 /// Action, alias and event names: `[a-z0-9_]`, 1..=64 bytes. The
 /// lowercase-only rule keeps map data, catalog and code spelling one
 /// name one way; resolution is exact and case-sensitive.
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && name

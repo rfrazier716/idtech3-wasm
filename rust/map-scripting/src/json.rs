@@ -17,6 +17,7 @@
 //! panicking.
 
 use alloc::borrow::Cow;
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 /// Reader caps.
@@ -252,6 +253,10 @@ enum Frame<'a> {
         offset: usize,
         items: Vec<(JsonStr<'a>, Json<'a>)>,
         key: Option<JsonStr<'a>>,
+        /// Decoded keys seen so far, for the duplicate check: a set
+        /// keeps a hostile many-key object at O(n log n) instead of
+        /// comparing each key against every earlier one.
+        seen: BTreeSet<Cow<'a, str>>,
     },
 }
 
@@ -466,10 +471,10 @@ impl<'a> Parser<'a> {
         }
         let key = self.string()?;
         if let Some(Frame::Object {
-            items, key: slot, ..
+            key: slot, seen, ..
         }) = stack.last_mut()
         {
-            if items.iter().any(|(k, _)| k.text() == key.text()) {
+            if !seen.insert(key.text()) {
                 return Err(err(key.offset, JsonErrorKind::DuplicateKey));
             }
             *slot = Some(key);
@@ -531,6 +536,7 @@ pub fn parse(input: &[u8], limits: JsonLimits) -> Result<Json<'_>, JsonError> {
                             offset,
                             items: Vec::new(),
                             key: None,
+                            seen: BTreeSet::new(),
                         }
                     });
                     if open == b'{' {

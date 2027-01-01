@@ -35,6 +35,7 @@
 //! the shortest round-trip form, so the same registry always writes
 //! the same bytes.
 
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -238,6 +239,11 @@ fn read_default(kind: &CatalogKind, value: &Json<'_>) -> Result<CatalogDefault, 
 
 fn read_param(value: &Json<'_>) -> Result<CatalogParam, CatalogError> {
     let name = as_string(req(value, "name", "param name")?, "param name")?;
+    // The registry's own rule, so a catalog it could never have
+    // written is refused rather than handed to a tool as truth.
+    if name.is_empty() || name.len() > 64 || !name.is_ascii() {
+        return Err(shape(value.offset, "param name"));
+    }
     let kind_value = req(value, "kind", "param kind")?;
     let kind_name = kind_value
         .as_str()
@@ -274,12 +280,17 @@ fn read_param(value: &Json<'_>) -> Result<CatalogParam, CatalogError> {
         if names.is_empty() {
             return Err(shape(names_value.offset, "enum names"));
         }
-        CatalogKind::Enum(
-            names
-                .iter()
-                .map(|n| as_string(n, "enum names"))
-                .collect::<Result<Vec<_>, _>>()?,
-        )
+        let names = names
+            .iter()
+            .map(|n| as_string(n, "enum names"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut seen = BTreeSet::new();
+        for name in &names {
+            if name.is_empty() || name.len() > 64 || !name.is_ascii() || !seen.insert(name) {
+                return Err(shape(names_value.offset, "enum names"));
+            }
+        }
+        CatalogKind::Enum(names)
     } else if kind_name.is("entity") {
         CatalogKind::EntityRef
     } else if kind_name.is("str") {
@@ -414,6 +425,11 @@ impl BehaviorCatalog {
     }
 
     /// Reads a catalog written by any writer of [`CATALOG_FORMAT`].
+    /// Names are checked against the registry's own rules (the
+    /// `[a-z0-9_]` charset, one namespace across actions, aliases and
+    /// events, alias targets naming an action, distinct parameter
+    /// and enum names), so a catalog no registry could have written
+    /// is refused instead of handed to a tool as truth.
     pub fn from_json(bytes: &[u8]) -> Result<BehaviorCatalog, CatalogError> {
         let root = crate::json::parse(bytes, JsonLimits::DEFAULT).map_err(CatalogError::Json)?;
         if !matches!(root.value, JsonValue::Object(_)) {
@@ -437,9 +453,18 @@ impl BehaviorCatalog {
         let action_values = actions_value
             .as_array()
             .ok_or_else(|| shape(actions_value.offset, "actions"))?;
+        // One namespace across actions, aliases and events, as in
+        // the registry; a set keeps the check O(n log n) on a
+        // hostile many-action catalog.
+        let mut taken: BTreeSet<String> = BTreeSet::new();
+        let mut action_names: BTreeSet<String> = BTreeSet::new();
         let mut actions = Vec::new();
         for action in action_values {
             let name = as_string(req(action, "name", "action name")?, "action name")?;
+            if !crate::registry::valid_name(&name) || !taken.insert(name.clone()) {
+                return Err(shape(action.offset, "action name"));
+            }
+            action_names.insert(name.clone());
             let blocking = match action.get("blocking") {
                 Some(b) => b.as_bool().ok_or_else(|| shape(b.offset, "blocking"))?,
                 None => false,
@@ -457,6 +482,12 @@ impl BehaviorCatalog {
                     .collect::<Result<Vec<_>, _>>()?,
                 None => Vec::new(),
             };
+            let mut param_names = BTreeSet::new();
+            for param in &params {
+                if !param_names.insert(&param.name) {
+                    return Err(shape(action.offset, "param name"));
+                }
+            }
             actions.push(CatalogAction {
                 name,
                 params,
@@ -470,9 +501,18 @@ impl BehaviorCatalog {
                 .as_array()
                 .ok_or_else(|| shape(values.offset, "aliases"))?
             {
+                let name = as_string(req(alias, "name", "alias name")?, "alias name")?;
+                let target = as_string(req(alias, "target", "alias target")?, "alias target")?;
+                if !crate::registry::valid_name(&name)
+                    || taken.contains(&name)
+                    || !action_names.contains(&target)
+                {
+                    return Err(shape(alias.offset, "alias name"));
+                }
+                taken.insert(name.clone());
                 aliases.push(CatalogAlias {
-                    name: as_string(req(alias, "name", "alias name")?, "alias name")?,
-                    target: as_string(req(alias, "target", "alias target")?, "alias target")?,
+                    name,
+                    target,
                     since: version(req(alias, "since", "alias since")?, "alias since")?,
                 });
             }
@@ -483,7 +523,11 @@ impl BehaviorCatalog {
                 .as_array()
                 .ok_or_else(|| shape(values.offset, "events"))?
             {
-                events.push(as_string(event, "events")?);
+                let name = as_string(event, "events")?;
+                if !crate::registry::valid_name(&name) || !taken.insert(name.clone()) {
+                    return Err(shape(event.offset, "events"));
+                }
+                events.push(name);
             }
         }
         Ok(BehaviorCatalog {

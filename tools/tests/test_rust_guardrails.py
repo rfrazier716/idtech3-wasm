@@ -177,6 +177,13 @@ class PolicyPaths(Fixture):
         self.rejected("crate.ghost: dependency nosuch is not a listed crate",
                       self.CHECK)
 
+    def test_unlisted_dev_dependency_rejected(self):
+        self.append("rust/guardrails.toml",
+                    '\n[crate.ghost]\npath = "rust/abi"\n'
+                    'deps = []\ndev_deps = ["nosuch"]\n')
+        self.rejected("crate.ghost: dependency nosuch is not a listed crate",
+                      self.CHECK)
+
 
 class DependencyDirection(Fixture):
     CHECK = staticmethod(g.check_dependency_direction)
@@ -206,6 +213,25 @@ class DependencyDirection(Fixture):
                                'path = "../vfs", optional = false }\n')
                 self.lock()
                 self.rejected("netcode -> vfs", self.CHECK)
+
+    def test_dev_only_edge(self):
+        # map-scripting's world-entities edge is dev_deps in the
+        # policy: a dev-dependency passes, a normal one does not, so
+        # the library cannot quietly link what only its tests use.
+        self.add_crate("world-entities")
+        self.add_crate("map-scripting",
+                       '[dev-dependencies]\n'
+                       'idt3-world-entities = { path = "../world-entities" }\n')
+        self.lock()
+        self.ok(self.CHECK)
+        self.setUp()
+        self.add_crate("world-entities")
+        self.add_crate("map-scripting",
+                       '[dependencies]\n'
+                       'idt3-world-entities = { path = "../world-entities" }\n')
+        self.lock()
+        self.rejected("map-scripting -> world-entities is not an allowed edge",
+                      self.CHECK)
 
     def test_unplanned_crate(self):
         self.add_crate("util")

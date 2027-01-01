@@ -657,3 +657,66 @@ fn callback_commands_run_in_order() {
         .collect();
     assert_eq!(subjects, vec![Some(2), Some(3), Some(1)]);
 }
+
+#[test]
+fn handlerless_fan_out_charges_the_step_budget() {
+    // Regression: a fan-out over members with no handler for the
+    // event once cost no budget at all (and rescanned the member
+    // list per member), so 1,000 fan-outs over 1,000 handlerless
+    // members ran a million visits inside a 1,024-step budget.
+    // Visits that start nothing now charge the step budget and the
+    // fan-out remainder is dropped as step_capped.
+    let steps: Vec<_> = (0..200)
+        .map(|_| emit_to(AuthoredTarget::Targets, "use"))
+        .collect();
+    let mut bindings = vec![binding(1, &[], Some("all"), &[("use", "relay")])];
+    for i in 0..500 {
+        bindings.push(binding(10 + i, &["all"], None, &[]));
+    }
+    let (mut registry, mut scripting) =
+        load_custom(vec![seq("relay", OnBusy::Parallel, steps)], bindings);
+    let mut game = FakeGame::default();
+    let mut rng = StockRand { seed: 1 };
+    let start = std::time::Instant::now();
+    let report = emit(
+        &mut scripting,
+        &mut registry,
+        &mut game,
+        EventTarget::Entity(ent(1)),
+        "use",
+        None,
+        0,
+        &mut rng,
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(report.started, 1);
+    assert!(report.step_capped >= 1, "{report:?}");
+    assert!(report.steps <= 1024, "{report:?}");
+
+    // Scanning past handlers for other events charges too.
+    let limits = RuntimeLimits {
+        max_steps_per_emit: 10,
+        ..RuntimeLimits::DEFAULT
+    };
+    let handlers: Vec<(&'static str, &'static str)> =
+        (0..100).map(|_| ("trigger", "door")).collect();
+    let (mut registry, mut scripting) = load_custom_limits(
+        vec![seq("door", OnBusy::Parallel, vec![call("ping")])],
+        vec![binding(1, &[], None, &handlers)],
+        limits,
+        vec![],
+    );
+    let mut game = FakeGame::default();
+    let report = emit(
+        &mut scripting,
+        &mut registry,
+        &mut game,
+        EventTarget::Entity(ent(1)),
+        "use",
+        None,
+        0,
+        &mut rng,
+    );
+    assert_eq!(report.started, 0);
+    assert_eq!(report.step_capped, 1);
+}

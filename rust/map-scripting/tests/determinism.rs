@@ -88,7 +88,11 @@ fn runtime_digest_is_pinned() {
     // FNV-1a over the pinned session's call log (counts and entity
     // numbers as u64, times as i64); the wasm scratch crate runs the
     // same digest_session() under Node and must agree bit for bit.
-    assert_eq!(digest_session(), 0xcb7e_4f71_33d0_4e55);
+    // Re-pinned when the fixture's StockRand began returning the
+    // full 32-bit state the ScriptRng contract requires: WaitRange
+    // draws (and pick_one choices) now read varying high bits
+    // instead of pinning at the range minimum.
+    assert_eq!(digest_session(), 0x5237_136f_0643_4794);
 }
 
 #[test]

@@ -109,3 +109,62 @@ fn tick_and_emit_allocate_nothing_in_steady_state() {
     run(&mut scripting, &mut registry, &mut game, 10_000, 1000);
     assert_eq!(ALLOCS.get(), 0, "steady-state tick/emit allocated");
 }
+
+#[test]
+fn bind_detach_churn_reuses_register_rows() {
+    // Regression: detach orphaned the entity's register row and
+    // bind appended a fresh one, so spawn/free churn grew the
+    // table (and allocated) without bound. Rows are now reused:
+    // after warm-up, cycling distinct entities allocates nothing
+    // and each bind starts from the initial values.
+    let mut registry = ActionRegistry::<CountingGame>::new(SchemaVersion::new(1, 0));
+    registry.declare_event("use").unwrap();
+    let mut script = map_scripting::AuthoredScript::new();
+    script.registers = vec![map_scripting::RegisterDecl {
+        name: std::borrow::Cow::Borrowed("flags"),
+        scope: map_scripting::Scope::Subject,
+        kind: map_scripting::RegisterKind::Bits,
+        initial: 7,
+        origin: map_scripting::Origin::Game,
+    }];
+    script.bindings = vec![binding(1, &[], None, &[])];
+    let (mut scripting, report) = map_scripting::MapScripting::load(
+        &registry,
+        &script,
+        map_scripting::LoadPolicy::Strict,
+        map_scripting::RuntimeLimits::DEFAULT,
+    )
+    .unwrap();
+    assert_eq!(report.errors().count(), 0);
+    let flags = scripting.register(b"flags").unwrap();
+    let empty_binding = |entity: i32| map_scripting::EntityBinding {
+        entity: ent(entity),
+        targetnames: Vec::new(),
+        target: None,
+        scriptname: None,
+        handlers: Vec::new(),
+        origin: map_scripting::Origin::Game,
+    };
+    // Warm up the free list and scratch capacities.
+    for i in 0..10 {
+        scripting.bind_entity(&empty_binding(100 + i));
+        scripting.detach_entity(ent(100 + i));
+    }
+    ALLOCS.set(0);
+    for i in 0..10_000 {
+        let entity = 200 + (i % 500);
+        scripting.bind_entity(&empty_binding(entity));
+        assert_eq!(scripting.read_register(flags, Some(ent(entity))), Some(7));
+        scripting
+            .write_register(flags, Some(ent(entity)), 99)
+            .unwrap();
+        scripting.detach_entity(ent(entity));
+        // A second detach of the same entity frees nothing twice.
+        scripting.detach_entity(ent(entity));
+    }
+    assert_eq!(ALLOCS.get(), 0, "bind/detach churn allocated");
+    // The row a churned entity freed comes back with initial
+    // values, not the previous occupant's.
+    scripting.bind_entity(&empty_binding(999));
+    assert_eq!(scripting.read_register(flags, Some(ent(999))), Some(7));
+}

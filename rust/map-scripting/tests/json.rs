@@ -171,3 +171,51 @@ fn seeded_mutations_never_panic() {
         let _ = parse(&doc, JsonLimits::DEFAULT);
     }
 }
+
+#[test]
+fn many_key_object_is_not_quadratic() {
+    // Regression: the duplicate-key check once compared each key
+    // against every earlier key, so a 32,000-key object inside the
+    // default limits took tens of seconds. The set-based check
+    // parses the same shape in well under the bound even in a
+    // debug build, and a duplicate at the very end still reports
+    // its own offset.
+    let mut doc = String::from("{");
+    for i in 0..32_000 {
+        if i > 0 {
+            doc.push(',');
+        }
+        doc.push_str(&format!("\"k{i}\":{i}"));
+    }
+    let start = std::time::Instant::now();
+    let parsed = parse(doc.as_bytes(), JsonLimits::DEFAULT);
+    assert!(parsed.is_err(), "unterminated object is still refused");
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(5),
+        "32k-key object took {:?}",
+        start.elapsed()
+    );
+    let mut closed = doc.clone();
+    closed.push('}');
+    let start = std::time::Instant::now();
+    assert!(parse(closed.as_bytes(), JsonLimits::DEFAULT).is_ok());
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    let dup_offset = doc.len() + 1;
+    let dup = format!("{doc},\"k0\":0}}");
+    assert_eq!(
+        err(dup.as_bytes()),
+        (JsonErrorKind::DuplicateKey, dup_offset)
+    );
+    // Escaped keys decode before comparison, at scale too.
+    let mut escaped = String::from("{");
+    for i in 0..16_000 {
+        if i > 0 {
+            escaped.push(',');
+        }
+        escaped.push_str(&format!("\"\\u006b{i}\":{i}"));
+    }
+    escaped.push('}');
+    let start = std::time::Instant::now();
+    assert!(parse(escaped.as_bytes(), JsonLimits::DEFAULT).is_ok());
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+}

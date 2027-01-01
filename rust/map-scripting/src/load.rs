@@ -27,7 +27,16 @@
 //! the sequence does), handlers naming a dropped sequence are dropped
 //! with it, and the map loads with what is left. Either way the report
 //! lists every finding in source order.
+//!
+//! Lenient dropping applies to findings load itself makes. A companion
+//! document whose shape is wrong (a mistyped step key, a missing
+//! required key) is refused whole by
+//! [`crate::AuthoredScript::add_companion`] under either policy,
+//! before load sees it: shape is the file's grammar, and guessing
+//! which sequence a malformed step belonged to would invent logic the
+//! mapper did not write.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::authored::Origin;
@@ -50,11 +59,17 @@ pub struct RuntimeLimits {
     /// included, so a wide fan-out cannot go exponential under the
     /// depth cap.
     pub max_dispatch_per_emit: u16,
-    /// Most steps one [`crate::MapScripting::tick`] runs across every
-    /// cursor; the rest continue next tick in the same order.
+    /// Most work one [`crate::MapScripting::tick`] runs across every
+    /// cursor, counting sequence steps and dispatch visits that
+    /// start nothing (a recipient with no handler for the event, a
+    /// handler checked and passed over, a handler turned away at a
+    /// cap); the
+    /// rest continue next tick in the same order, and a fan-out cut
+    /// by the budget reports `step_capped` and drops its remainder.
     pub max_steps_per_tick: u32,
-    /// Most steps the sequences one top-level emit starts may run
-    /// before they yield to the tick.
+    /// Most work the sequences one top-level emit starts may run
+    /// before they yield to the tick, counting steps and
+    /// nothing-started dispatch visits the same way.
     pub max_steps_per_emit: u32,
     /// Most cursors alive at once; a start past it is dropped and
     /// reported.
@@ -78,7 +93,10 @@ impl RuntimeLimits {
         max_dispatch_per_emit: 1024,
         max_steps_per_tick: 4096,
         max_steps_per_emit: 1024,
-        max_active: 256,
+        // One cursor per stock entity slot (`MAX_GENTITIES`): a
+        // start past the cap is dropped, so the default should not
+        // be the thing that drops a stock-sized map's handlers.
+        max_active: 1024,
         max_sequences: 1024,
         max_steps: 16_384,
         max_registers: 256,
@@ -134,8 +152,13 @@ pub enum DiagnosticKind {
     UnknownEntityName,
     /// A `targetname` group no entity is in.
     EmptyGroup,
-    /// Handlers that emit to each other with no wait between.
-    ZeroDelayCycle,
+    /// Handlers that emit to each other with no wait between; the
+    /// names of the sequences in the cycle, in load order.
+    ZeroDelayCycle(Vec<String>),
+    /// A map-global handler runs a sequence with entity-scope
+    /// register steps: with no subject entity those steps do
+    /// nothing and their guards read false.
+    EntityRegisterWithoutSubject,
     NegativeWait,
     LimitExceeded(&'static str),
 }

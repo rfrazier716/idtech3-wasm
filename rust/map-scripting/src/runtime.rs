@@ -42,8 +42,12 @@
 //! re-tested), in `(ready time, start order)` order, until each yields
 //! or ends or [`RuntimeLimits::max_steps_per_tick`] is spent; unspent
 //! cursors keep their place and go first next tick. A wait always
-//! yields, `wait_ms 0` included: it resumes on the next tick, like a
-//! stock think set to `level.time`. A sequence's [`OnBusy`] decides
+//! yields, `wait_ms 0` included: it resumes on the next tick, never
+//! the tick that took it. That is a deliberate divergence from
+//! stock, where a think set to `level.time` earlier in a frame fires
+//! in that same frame's `G_RunFrame`; here the rule is uniform for
+//! every wait kind, so a zero-delay chain cannot spin inside one
+//! tick. A sequence's [`OnBusy`] decides
 //! what an event does when a cursor of the same sequence and subject
 //! is alive: run beside it, be ignored, or cancel and restart it.
 //!
@@ -59,6 +63,7 @@
 //! groups and drops its register row.
 
 use alloc::borrow::Cow;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -235,14 +240,20 @@ struct Cursor {
     /// earliest, so `wait_ms 0` and `Pending` never re-enter the
     /// tick that produced them.
     wait_tick: u64,
+    /// Bumped every time the slot is reused, so a queued
+    /// `Work::Cursor` for a previous occupant cannot run (or
+    /// double-count a budget cap against) its replacement.
+    generation: u32,
 }
 
 /// One unit of synchronous work. Dispatch is an explicit stack, not
 /// call recursion, so the recursion cap (a `u8`, at most 255) bounds
 /// heap frames instead of the native stack.
 enum Work {
-    /// Run this cursor until it yields, ends, or emits.
-    Cursor(usize),
+    /// Run this cursor (slot, generation) until it yields, ends, or
+    /// emits; a generation mismatch means the slot was reused and
+    /// the queued work is stale.
+    Cursor(usize, u32),
     Dispatch(DispatchFrame),
     /// Commands a callback queued, in order, before the next step.
     Commands(Vec<ScriptCommand>, usize, u16),
@@ -270,6 +281,9 @@ struct DispatchFrame {
     current: Option<Option<EntityNum>>,
     handler: usize,
     started_any: bool,
+    /// A handler started on the current recipient, so finishing it
+    /// is not charged as a handlerless visit.
+    started_on_current: bool,
 }
 
 /// The budgets one top-level operation (one `emit_event`, or one
@@ -284,6 +298,29 @@ struct Budget {
     finished: u32,
     aborted: u32,
     budget_exhausted: bool,
+}
+
+impl Budget {
+    /// Charges one dispatch visit that started nothing (a recipient
+    /// with no handler for the event, a handler checked and passed
+    /// over, a handler turned away at a cap) against the same step
+    /// budgets cursor steps charge, without counting as a step run.
+    /// A started handler is already charged to the dispatch budget,
+    /// so step budgets keep their meaning for work that runs, while
+    /// a fan-out over members with no handler costs the budget it
+    /// walks, not just the handlers it starts. False when a budget
+    /// is spent; the caller abandons the fan-out remainder and
+    /// reports `step_capped`.
+    fn charge_visit(&mut self) -> bool {
+        if self.emit_steps_left == 0 || self.tick_steps_left == Some(0) {
+            return false;
+        }
+        self.emit_steps_left -= 1;
+        if let Some(left) = &mut self.tick_steps_left {
+            *left -= 1;
+        }
+        true
+    }
 }
 
 /// One bound entity's compiled routing.
@@ -317,6 +354,10 @@ pub struct MapScripting {
     entity_regs_info: Vec<RegisterInfo>,
     global_values: Vec<i32>,
     entity_values: Vec<i32>,
+    /// Row starts in `entity_values` freed by `detach_entity`,
+    /// reused by the next `bind_entity` so slot churn cannot grow
+    /// the table past its peak bound-entity count.
+    entity_free_rows: Vec<u32>,
     cursors: Vec<Cursor>,
     timers: TimerQueue<u32>,
     commands: ScriptCommands,
@@ -387,14 +428,16 @@ struct GroupInfo {
 
 struct Groups {
     infos: Vec<GroupInfo>,
+    /// Lowercased name to id, so a mention is a lookup, not a scan
+    /// of every group named so far.
+    by_name: BTreeMap<Vec<u8>, GroupId>,
 }
 
 impl Groups {
-    fn find(&self, pool: &StringPool, name: &str) -> Option<GroupId> {
-        self.infos
-            .iter()
-            .position(|g| pool.get(g.name).eq_ignore_ascii_case(name.as_bytes()))
-            .map(|i| GroupId(i as u32))
+    fn find(&self, name: &str) -> Option<GroupId> {
+        self.by_name
+            .get(name.to_ascii_lowercase().as_bytes())
+            .copied()
     }
 
     /// The group for `name` (ASCII case-insensitive, stock `G_Find`
@@ -407,7 +450,7 @@ impl Groups {
         origin: Origin,
         kept: bool,
     ) -> Result<GroupId, DiagnosticKind> {
-        if let Some(id) = self.find(pool, name) {
+        if let Some(id) = self.find(name) {
             if kept && self.infos[id.0 as usize].kept_mention.is_none() {
                 self.infos[id.0 as usize].kept_mention = Some(origin);
             }
@@ -425,6 +468,8 @@ impl Groups {
             members: Vec::new(),
             kept_mention: kept.then_some(origin),
         });
+        self.by_name
+            .insert(name.to_ascii_lowercase().into_bytes(), id);
         Ok(id)
     }
 }
@@ -439,7 +484,6 @@ struct MergedBinding<'a> {
 struct KeptRegister {
     name: StrId,
     id: RegId,
-    kind: RegisterKind,
     scope: Scope,
 }
 
@@ -486,9 +530,7 @@ impl MapScripting {
             diags.push(pending(
                 (0, 0, 0),
                 Severity::Error,
-                // AuthoredScript carries no origin for `requires`;
-                // it comes from the companion schema key.
-                Origin::Companion { byte_offset: 0 },
+                script.requires_origin,
                 DiagnosticKind::VersionRejected {
                     map,
                     game: registry.version(),
@@ -500,10 +542,10 @@ impl MapScripting {
         let mut kept_registers: Vec<KeptRegister> = Vec::new();
         let mut global_regs: Vec<RegisterInfo> = Vec::new();
         let mut entity_regs_info: Vec<RegisterInfo> = Vec::new();
-        let mut seen_register_names: Vec<&str> = Vec::new();
+        let mut seen_register_names: BTreeSet<&str> = BTreeSet::new();
         for (index, decl) in script.registers.iter().enumerate() {
             let order = (1, index, 0);
-            if seen_register_names.contains(&decl.name.as_ref()) {
+            if seen_register_names.contains(decl.name.as_ref()) {
                 diags.push(pending(
                     order,
                     Severity::Error,
@@ -513,7 +555,7 @@ impl MapScripting {
                 report.dropped_registers += 1;
                 continue;
             }
-            seen_register_names.push(decl.name.as_ref());
+            seen_register_names.insert(decl.name.as_ref());
             let valid = match decl.kind {
                 RegisterKind::Int { min, max } => min <= max && (min..=max).contains(&decl.initial),
                 RegisterKind::Bits => true,
@@ -571,36 +613,49 @@ impl MapScripting {
             kept_registers.push(KeptRegister {
                 name,
                 id,
-                kind: decl.kind,
                 scope: decl.scope,
             });
         }
-        let resolve_register =
-            |pool: &StringPool, scope: Scope, name: &str| -> Result<RegId, DiagnosticKind> {
-                match kept_registers
-                    .iter()
-                    .find(|r| pool.get(r.name) == name.as_bytes())
-                {
-                    Some(r) if r.scope == scope => Ok(r.id),
-                    Some(_) => Err(DiagnosticKind::BadRegisterOp),
-                    None => Err(DiagnosticKind::UnknownRegister),
-                }
-            };
+        // Name and id indexes, built once: resolving a register
+        // step is a lookup, not a scan of every declaration.
+        let register_by_name: BTreeMap<Vec<u8>, usize> = kept_registers
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (pool.get(r.name).to_vec(), i))
+            .collect();
+        let resolve_register = |scope: Scope, name: &str| -> Result<RegId, DiagnosticKind> {
+            match register_by_name
+                .get(name.as_bytes())
+                .map(|&i| &kept_registers[i])
+            {
+                Some(r) if r.scope == scope => Ok(r.id),
+                Some(_) => Err(DiagnosticKind::BadRegisterOp),
+                None => Err(DiagnosticKind::UnknownRegister),
+            }
+        };
         let register_kind = |id: RegId| -> RegisterKind {
-            kept_registers
-                .iter()
-                .find(|r| r.id == id)
-                .map(|r| r.kind)
+            let infos = if id.entity_scope {
+                &entity_regs_info
+            } else {
+                &global_regs
+            };
+            infos
+                .get(id.index as usize)
+                .map(|info| info.kind)
                 .unwrap_or(RegisterKind::Bits)
         };
 
         // Merge entity bindings (one entity may be bound in pieces)
         // and collect groups and membership.
         let mut merged: Vec<MergedBinding<'_>> = Vec::new();
-        let mut groups = Groups { infos: Vec::new() };
+        let mut merged_at: BTreeMap<EntityNum, usize> = BTreeMap::new();
+        let mut groups = Groups {
+            infos: Vec::new(),
+            by_name: BTreeMap::new(),
+        };
         for (index, binding) in script.bindings.iter().enumerate() {
-            let at = match merged.iter().position(|m| m.entity == binding.entity) {
-                Some(at) => at,
+            let at = match merged_at.get(&binding.entity) {
+                Some(&at) => at,
                 None => {
                     merged.push(MergedBinding {
                         entity: binding.entity,
@@ -608,16 +663,17 @@ impl MapScripting {
                         scriptname: None,
                         handlers: Vec::new(),
                     });
+                    merged_at.insert(binding.entity, merged.len() - 1);
                     merged.len() - 1
                 }
             };
             for targetname in &binding.targetnames {
                 match groups.mention(&mut pool, limits, targetname, binding.origin, true) {
                     Ok(id) => {
-                        let members = &mut groups.infos[id.0 as usize].members;
-                        if !members.contains(&binding.entity) {
-                            members.push(binding.entity);
-                        }
+                        // Duplicates dedupe after the sort below;
+                        // checking membership per mention would be
+                        // quadratic in group size.
+                        groups.infos[id.0 as usize].members.push(binding.entity);
                     }
                     Err(kind) => diags.push(pending(
                         (3, index, 0),
@@ -645,6 +701,7 @@ impl MapScripting {
         }
         for group in &mut groups.infos {
             group.members.sort_unstable();
+            group.members.dedup();
         }
 
         // Sequences.
@@ -652,9 +709,9 @@ impl MapScripting {
         let mut steps: Vec<StepOp> = Vec::new();
         let mut params: Vec<ParamValue> = Vec::new();
         let mut kept_sequence_names: Vec<&str> = Vec::new();
-        let mut all_sequence_names: Vec<&str> = Vec::new();
+        let mut all_sequence_names: BTreeSet<&str> = BTreeSet::new();
         for (index, sequence) in script.sequences.iter().enumerate() {
-            if all_sequence_names.contains(&sequence.name.as_ref()) {
+            if all_sequence_names.contains(sequence.name.as_ref()) {
                 diags.push(pending(
                     (2, index, 0),
                     Severity::Error,
@@ -664,7 +721,7 @@ impl MapScripting {
                 report.dropped_sequences += 1;
                 continue;
             }
-            all_sequence_names.push(sequence.name.as_ref());
+            all_sequence_names.insert(sequence.name.as_ref());
             if sequences.len() >= limits.max_sequences as usize
                 || sequences.len() > u16::MAX as usize
             {
@@ -678,13 +735,13 @@ impl MapScripting {
                 continue;
             }
             // Labels first: name -> compiled step index it lands on.
-            let mut labels: Vec<(&str, usize)> = Vec::new();
+            let mut labels: BTreeMap<&str, usize> = BTreeMap::new();
             let mut compiled_index = 0usize;
             let mut sequence_ok = true;
             for (step_index, step) in sequence.steps.iter().enumerate() {
                 match &step.op {
                     AuthoredOp::Label(name) => {
-                        if labels.iter().any(|(n, _)| *n == name.as_ref()) {
+                        if labels.contains_key(name.as_ref()) {
                             diags.push(pending(
                                 (2, index, step_index),
                                 Severity::Error,
@@ -693,7 +750,7 @@ impl MapScripting {
                             ));
                             sequence_ok = false;
                         } else {
-                            labels.push((name.as_ref(), compiled_index));
+                            labels.insert(name.as_ref(), compiled_index);
                         }
                     }
                     _ => compiled_index += 1,
@@ -705,7 +762,7 @@ impl MapScripting {
                                 diags: &mut Vec<PendingDiag>,
                                 order: (u8, usize, usize)|
              -> Option<u16> {
-                match labels.iter().find(|(n, _)| *n == name) {
+                match labels.get(name) {
                     None => {
                         diags.push(pending(
                             order,
@@ -715,7 +772,7 @@ impl MapScripting {
                         ));
                         None
                     }
-                    Some((_, target)) if *target <= at => {
+                    Some(target) if *target <= at => {
                         diags.push(pending(
                             order,
                             Severity::Error,
@@ -724,7 +781,7 @@ impl MapScripting {
                         ));
                         None
                     }
-                    Some((_, target)) => u16::try_from(*target).ok(),
+                    Some(target) => u16::try_from(*target).ok(),
                 }
             };
 
@@ -979,7 +1036,7 @@ impl MapScripting {
                         });
                     }
                     AuthoredOp::Reg { scope, reg, op } => {
-                        let reg_id = match resolve_register(&pool, *scope, reg) {
+                        let reg_id = match resolve_register(*scope, reg) {
                             Ok(id) => {
                                 if !register_op_ok(register_kind(id), *op) {
                                     fail(&mut diags, DiagnosticKind::BadRegisterOp);
@@ -1005,7 +1062,7 @@ impl MapScripting {
                         pred,
                         on_fail,
                     } => {
-                        let reg_id = match resolve_register(&pool, *scope, reg) {
+                        let reg_id = match resolve_register(*scope, reg) {
                             Ok(id) => {
                                 if !pred_ok(register_kind(id), *pred) {
                                     fail(&mut diags, DiagnosticKind::BadRegisterOp);
@@ -1044,7 +1101,7 @@ impl MapScripting {
                         pred,
                         to,
                     } => {
-                        let reg_id = match resolve_register(&pool, *scope, reg) {
+                        let reg_id = match resolve_register(*scope, reg) {
                             Ok(id) => {
                                 if !pred_ok(register_kind(id), *pred) {
                                     fail(&mut diags, DiagnosticKind::BadRegisterOp);
@@ -1073,7 +1130,7 @@ impl MapScripting {
                         });
                     }
                     AuthoredOp::WaitWhile { scope, reg, pred } => {
-                        let reg_id = match resolve_register(&pool, *scope, reg) {
+                        let reg_id = match resolve_register(*scope, reg) {
                             Ok(id) => {
                                 if !pred_ok(register_kind(id), *pred) {
                                     fail(&mut diags, DiagnosticKind::BadRegisterOp);
@@ -1155,12 +1212,13 @@ impl MapScripting {
             steps.extend(temp_steps);
             params.extend(temp_params);
         }
-        let sequence_id = |name: &str| -> Option<SequenceId> {
-            kept_sequence_names
-                .iter()
-                .position(|n| *n == name)
-                .map(|i| SequenceId(i as u16))
-        };
+        let sequence_by_name: BTreeMap<&str, SequenceId> = kept_sequence_names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (*n, SequenceId(i as u16)))
+            .collect();
+        let sequence_id =
+            |name: &str| -> Option<SequenceId> { sequence_by_name.get(name).copied() };
 
         // Handlers: entity bindings first (lump order), then named
         // companion bindings in document order.
@@ -1183,7 +1241,7 @@ impl MapScripting {
                 ));
             }
             let sequence = sequence_id(&handler.sequence);
-            if sequence.is_none() && !all_sequence_names.contains(&handler.sequence.as_ref()) {
+            if sequence.is_none() && !all_sequence_names.contains(handler.sequence.as_ref()) {
                 diags.push(pending(
                     order,
                     Severity::Error,
@@ -1222,17 +1280,23 @@ impl MapScripting {
                 }
             }
         }
+        // First entity per scriptname (case-insensitive), indexed
+        // once instead of scanned per named binding.
+        let mut by_scriptname: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
+        for (at, binding) in merged.iter().enumerate() {
+            if let Some(scriptname) = &binding.scriptname {
+                by_scriptname
+                    .entry(scriptname.to_ascii_lowercase().into_bytes())
+                    .or_insert(at);
+            }
+        }
         for (index, (name, handlers)) in script.named_bindings.iter().enumerate() {
             let recipients: Option<Vec<usize>> = match name {
                 None => None,
                 Some(name) => {
-                    if let Some(at) = merged.iter().position(|m| {
-                        m.scriptname
-                            .as_deref()
-                            .is_some_and(|s| s.eq_ignore_ascii_case(name))
-                    }) {
+                    if let Some(&at) = by_scriptname.get(name.to_ascii_lowercase().as_bytes()) {
                         Some(vec![at])
-                    } else if let Some(group) = groups.find(&pool, name) {
+                    } else if let Some(group) = groups.find(name) {
                         let members = &groups.infos[group.0 as usize].members;
                         if members.is_empty() {
                             Some(Vec::new())
@@ -1240,9 +1304,7 @@ impl MapScripting {
                             Some(
                                 members
                                     .iter()
-                                    .filter_map(|entity| {
-                                        merged.iter().position(|m| m.entity == *entity)
-                                    })
+                                    .filter_map(|entity| merged_at.get(entity).copied())
                                     .collect(),
                             )
                         }
@@ -1257,6 +1319,28 @@ impl MapScripting {
                         if let Some(resolved) =
                             resolve_handler(handler, (4, index, sub), &mut diags, &mut report)
                         {
+                            // A global handler has no subject, so
+                            // entity-scope register steps in its
+                            // sequence can never do anything; say so
+                            // instead of letting it load silently.
+                            let compiled = &sequences[resolved.1.0 as usize];
+                            let range = compiled.first_step as usize
+                                ..compiled.first_step as usize + compiled.len as usize;
+                            let subjectless = steps[range].iter().any(|step| match step {
+                                StepOp::Reg { reg, .. }
+                                | StepOp::Guard { reg, .. }
+                                | StepOp::BranchIf { reg, .. }
+                                | StepOp::WaitWhile { reg, .. } => reg.entity_scope,
+                                _ => false,
+                            });
+                            if subjectless {
+                                diags.push(pending(
+                                    (4, index, sub),
+                                    Severity::Warning,
+                                    handler.origin,
+                                    DiagnosticKind::EntityRegisterWithoutSubject,
+                                ));
+                            }
                             global_handlers.push(resolved);
                         }
                     }
@@ -1304,80 +1388,161 @@ impl MapScripting {
         // before any wait, in handler context. Static approximation:
         // guards and branches are not evaluated, a `Pending` action
         // does not break the chain, activator emits are skipped.
+        //
+        // The graph is built from indexes, not context scans: each
+        // sequence's pre-wait emits are classified once, group and
+        // global recipients are memoized per (group, event), and
+        // subject/targets recipients resolve through the entity
+        // index, so load cost stays near the authored size instead
+        // of multiplying contexts by emits by members.
         {
-            let entity_handlers = |entity: EntityNum, event: EventId| -> Vec<SequenceId> {
-                merged
-                    .iter()
-                    .position(|m| m.entity == entity)
-                    .map(|at| {
+            // Recipients of one event on one entity, as sequence ids.
+            let subject_recipients = |entity: EntityNum, event: EventId| -> Vec<usize> {
+                merged_at
+                    .get(&entity)
+                    .map(|&at| {
                         bound_handlers[at]
                             .iter()
                             .filter(|(e, _)| *e == event)
-                            .map(|(_, s)| *s)
+                            .map(|(_, s)| s.0 as usize)
                             .collect()
                     })
                     .unwrap_or_default()
             };
-            let mut edges: Vec<Vec<usize>> = sequences.iter().map(|_| Vec::new()).collect();
-            let mut contexts: Vec<(Option<EntityNum>, SequenceId)> = Vec::new();
+            // Memoized recipients per (group, event) and per global
+            // event, deduplicated: an edge exists or it does not.
+            let mut group_recipients: BTreeMap<(u32, u16), Vec<usize>> = BTreeMap::new();
+            let mut global_recipients: BTreeMap<u16, Vec<usize>> = BTreeMap::new();
+            // Contexts grouped by sequence: the subjects it is bound
+            // on (None for a global handler), deduplicated per
+            // sequence below.
+            let mut contexts: Vec<Vec<Option<EntityNum>>> =
+                sequences.iter().map(|_| Vec::new()).collect();
             for (at, binding) in merged.iter().enumerate() {
                 for (_, sequence) in &bound_handlers[at] {
-                    contexts.push((Some(binding.entity), *sequence));
+                    contexts[sequence.0 as usize].push(Some(binding.entity));
                 }
             }
             for (_, sequence) in &global_handlers {
-                contexts.push((None, *sequence));
+                contexts[sequence.0 as usize].push(None);
             }
-            for (subject, sequence) in contexts {
-                let compiled = &sequences[sequence.0 as usize];
+            let mut edges: Vec<Vec<usize>> = sequences.iter().map(|_| Vec::new()).collect();
+            // Edge dedup by stamp, so adding an edge is O(1) however
+            // many recipients a fan-out names.
+            let mut seen_stamp = vec![0u32; sequences.len()];
+            for (seq_index, subjects) in contexts.iter_mut().enumerate() {
+                if subjects.is_empty() {
+                    continue;
+                }
+                subjects.sort_unstable();
+                subjects.dedup();
+                let compiled = &sequences[seq_index];
                 let range = compiled.first_step as usize
                     ..compiled.first_step as usize + compiled.len as usize;
+                // Classify this sequence's pre-wait emits once.
+                let mut group_emits: Vec<(GroupId, EventId)> = Vec::new();
+                let mut global_emits: Vec<EventId> = Vec::new();
+                let mut subject_emits: Vec<EventId> = Vec::new();
+                let mut targets_emits: Vec<EventId> = Vec::new();
                 for step in &steps[range] {
                     match step {
                         StepOp::WaitMs(_)
                         | StepOp::WaitRange { .. }
                         | StepOp::WaitStock { .. }
                         | StepOp::WaitWhile { .. } => break,
-                        StepOp::Emit { target, event, .. } => {
-                            let recipients: Vec<SequenceId> = match target {
-                                Target::Subject => subject
-                                    .map(|entity| entity_handlers(entity, *event))
-                                    .unwrap_or_default(),
-                                Target::Activator => Vec::new(),
-                                Target::Targets => subject
-                                    .and_then(|entity| {
-                                        merged
-                                            .iter()
-                                            .find(|m| m.entity == entity)
-                                            .and_then(|m| m.target)
-                                    })
-                                    .map(|group| {
-                                        groups.infos[group.0 as usize]
-                                            .members
-                                            .iter()
-                                            .flat_map(|entity| entity_handlers(*entity, *event))
-                                            .collect()
-                                    })
-                                    .unwrap_or_default(),
-                                Target::Group(group) => groups.infos[group.0 as usize]
+                        StepOp::Emit { target, event, .. } => match target {
+                            Target::Subject => subject_emits.push(*event),
+                            Target::Activator => {}
+                            Target::Targets => targets_emits.push(*event),
+                            Target::Group(group) => group_emits.push((*group, *event)),
+                            Target::Global => global_emits.push(*event),
+                        },
+                        _ => {}
+                    }
+                }
+                let stamp = seq_index as u32 + 1;
+                let add_edges = |recipients: &[usize],
+                                 edges: &mut Vec<Vec<usize>>,
+                                 seen_stamp: &mut Vec<u32>| {
+                    for &recipient in recipients {
+                        if seen_stamp[recipient] != stamp {
+                            seen_stamp[recipient] = stamp;
+                            edges[seq_index].push(recipient);
+                        }
+                    }
+                };
+                // Group and global edges do not depend on the
+                // subject: once per sequence, not once per context.
+                for (group, event) in group_emits {
+                    let recipients =
+                        group_recipients
+                            .entry((group.0, event.0))
+                            .or_insert_with(|| {
+                                let mut found: Vec<usize> = groups.infos[group.0 as usize]
                                     .members
                                     .iter()
-                                    .flat_map(|entity| entity_handlers(*entity, *event))
-                                    .collect(),
-                                Target::Global => global_handlers
-                                    .iter()
-                                    .filter(|(e, _)| e == event)
-                                    .map(|(_, s)| *s)
-                                    .collect(),
-                            };
-                            for recipient in recipients {
-                                let edge = &mut edges[sequence.0 as usize];
-                                if !edge.contains(&(recipient.0 as usize)) {
-                                    edge.push(recipient.0 as usize);
-                                }
-                            }
+                                    .flat_map(|entity| subject_recipients(*entity, event))
+                                    .collect();
+                                found.sort_unstable();
+                                found.dedup();
+                                found
+                            });
+                    add_edges(recipients, &mut edges, &mut seen_stamp);
+                }
+                for event in global_emits {
+                    let recipients = global_recipients.entry(event.0).or_insert_with(|| {
+                        let mut found: Vec<usize> = global_handlers
+                            .iter()
+                            .filter(|(e, _)| *e == event)
+                            .map(|(_, s)| s.0 as usize)
+                            .collect();
+                        found.sort_unstable();
+                        found.dedup();
+                        found
+                    });
+                    add_edges(recipients, &mut edges, &mut seen_stamp);
+                }
+                // Subject emits: one lookup per distinct subject.
+                if !subject_emits.is_empty() {
+                    subject_emits.sort_unstable();
+                    subject_emits.dedup();
+                    for subject in subjects.iter().flatten() {
+                        for event in &subject_emits {
+                            let recipients = subject_recipients(*subject, *event);
+                            add_edges(&recipients, &mut edges, &mut seen_stamp);
                         }
-                        _ => {}
+                    }
+                }
+                // Targets emits: one memoized group lookup per
+                // distinct target group among the subjects.
+                if !targets_emits.is_empty() {
+                    targets_emits.sort_unstable();
+                    targets_emits.dedup();
+                    let mut target_groups: Vec<GroupId> = subjects
+                        .iter()
+                        .flatten()
+                        .filter_map(|entity| {
+                            merged_at.get(entity).and_then(|&at| merged[at].target)
+                        })
+                        .collect();
+                    target_groups.sort_unstable();
+                    target_groups.dedup();
+                    for group in target_groups {
+                        for event in &targets_emits {
+                            let recipients = group_recipients
+                                .entry((group.0, event.0))
+                                .or_insert_with(|| {
+                                    let mut found: Vec<usize> = groups.infos[group.0 as usize]
+                                        .members
+                                        .iter()
+                                        .flat_map(|entity| subject_recipients(*entity, *event))
+                                        .collect();
+                                    found.sort_unstable();
+                                    found.dedup();
+                                    found
+                                });
+                            add_edges(recipients, &mut edges, &mut seen_stamp);
+                        }
                     }
                 }
             }
@@ -1437,11 +1602,17 @@ impl MapScripting {
                         .find(|s| s.name.as_ref() == kept_sequence_names[first])
                         .map(|s| s.origin)
                         .unwrap_or(Origin::Game);
+                    let mut members = component.clone();
+                    members.sort_unstable();
+                    let names = members
+                        .iter()
+                        .map(|&i| alloc::string::String::from(kept_sequence_names[i]))
+                        .collect();
                     diags.push(pending(
                         (6, first, 0),
                         Severity::Warning,
                         origin,
-                        DiagnosticKind::ZeroDelayCycle,
+                        DiagnosticKind::ZeroDelayCycle(names),
                     ));
                 }
             }
@@ -1505,6 +1676,7 @@ impl MapScripting {
             entity_regs_info,
             global_values,
             entity_values,
+            entity_free_rows: Vec::new(),
             cursors,
             timers: TimerQueue::with_capacity(limits.max_active as usize),
             commands,
@@ -1571,7 +1743,7 @@ impl MapScripting {
             if reg.index as usize >= self.entity_regs_info.len() {
                 return None;
             }
-            let bound = self.bound.iter().find(|b| Some(b.entity) == entity)?;
+            let bound = &self.bound[self.bound_at(entity?)?];
             self.entity_values
                 .get(bound.reg_row as usize + reg.index as usize)
                 .copied()
@@ -1600,11 +1772,9 @@ impl MapScripting {
             return Err(RegisterError::OutOfRange);
         }
         if reg.entity_scope {
-            let row = self
-                .bound
-                .iter()
-                .find(|b| Some(b.entity) == entity)
-                .map(|b| b.reg_row)
+            let row = entity
+                .and_then(|entity| self.bound_at(entity))
+                .map(|at| self.bound[at].reg_row)
                 .ok_or(RegisterError::UnboundEntity)?;
             if let Some(slot) = self
                 .entity_values
@@ -1654,15 +1824,30 @@ impl MapScripting {
                 _ => report.dropped_handlers += 1,
             }
         }
-        match self.bound.iter().position(|b| b.entity == binding.entity) {
+        match self.bound_at(binding.entity) {
             Some(at) => {
                 self.bound[at].target = target;
                 self.bound[at].handlers = handlers;
             }
             None => {
-                let reg_row = self.entity_values.len() as u32;
-                self.entity_values
-                    .extend(self.entity_regs_info.iter().map(|r| r.initial));
+                // Reuse a detached entity's row before growing the
+                // table, so spawn/free churn stays at its peak size.
+                let reg_row = match self.entity_free_rows.pop() {
+                    Some(row) => {
+                        for (i, info) in self.entity_regs_info.iter().enumerate() {
+                            if let Some(slot) = self.entity_values.get_mut(row as usize + i) {
+                                *slot = info.initial;
+                            }
+                        }
+                        row
+                    }
+                    None => {
+                        let row = self.entity_values.len() as u32;
+                        self.entity_values
+                            .extend(self.entity_regs_info.iter().map(|r| r.initial));
+                        row
+                    }
+                };
                 let at = self.bound.partition_point(|b| b.entity < binding.entity);
                 self.bound.insert(
                     at,
@@ -1684,7 +1869,12 @@ impl MapScripting {
     /// [`ScriptCommands::detach`]; a direct call between ticks is safe
     /// too. Unknown entities are a no-op.
     pub fn detach_entity(&mut self, entity: EntityNum) {
-        self.bound.retain(|b| b.entity != entity);
+        if let Some(at) = self.bound_at(entity) {
+            let bound = self.bound.remove(at);
+            if !self.entity_regs_info.is_empty() {
+                self.entity_free_rows.push(bound.reg_row);
+            }
+        }
         for members in &mut self.groups {
             members.retain(|e| *e != entity);
         }
@@ -1696,13 +1886,7 @@ impl MapScripting {
                 cursor.activator = None;
             }
         }
-        let live_orders: Vec<u32> = self
-            .cursors
-            .iter()
-            .filter(|c| c.live)
-            .map(|c| c.order)
-            .collect();
-        self.timers.retain(|order| live_orders.contains(order));
+        self.retain_live_timers();
     }
 
     /// In-place round restart: registers back to their initial values,
@@ -1773,6 +1957,7 @@ impl MapScripting {
             current: None,
             handler: 0,
             started_any: false,
+            started_on_current: false,
         }));
         self.process(registry, ctx, time_ms, rng, &mut budget);
         budget.report
@@ -1821,7 +2006,8 @@ impl MapScripting {
             // Pending recalls its call step and While retests its
             // predicate: both resume as Ready at the same step.
             self.cursors[at].wait = Wait::Ready;
-            self.work.push(Work::Cursor(at));
+            let generation = self.cursors[at].generation;
+            self.work.push(Work::Cursor(at, generation));
         }
         let mut budget = Budget {
             dispatch_left: self.limits.max_dispatch_per_emit as u32,
@@ -1854,7 +2040,27 @@ impl MapScripting {
     }
 
     fn bound_at(&self, entity: EntityNum) -> Option<usize> {
-        self.bound.iter().position(|b| b.entity == entity)
+        // `bound` is sorted by entity number at load and kept so by
+        // bind/detach, so this is a binary search, not a scan a
+        // fan-out pays per member.
+        let at = self.bound.partition_point(|b| b.entity < entity);
+        (self.bound.get(at).map(|b| b.entity) == Some(entity)).then_some(at)
+    }
+
+    /// Drops timers whose cursor is dead, reusing the ready-set
+    /// scratch instead of allocating a live-order list per call.
+    fn retain_live_timers(&mut self) {
+        self.ready_scratch.clear();
+        self.ready_scratch.extend(
+            self.cursors
+                .iter()
+                .filter(|c| c.live)
+                .map(|c| c.order as usize),
+        );
+        self.ready_scratch.sort_unstable();
+        let live = &self.ready_scratch;
+        self.timers
+            .retain(|order| live.binary_search(&(*order as usize)).is_ok());
     }
 
     fn register_value(&self, reg: RegId, subject: Option<EntityNum>) -> Option<i32> {
@@ -1871,7 +2077,9 @@ impl MapScripting {
     ) {
         while let Some(work) = self.work.pop() {
             match work {
-                Work::Cursor(at) => self.run_cursor(at, registry, ctx, time_ms, rng, budget),
+                Work::Cursor(at, generation) => {
+                    self.run_cursor((at, generation), registry, ctx, time_ms, rng, budget)
+                }
                 Work::Dispatch(frame) => self.dispatch(frame, time_ms, budget),
                 Work::Commands(queue, index, depth) => {
                     self.run_commands(queue, index, depth, time_ms, budget)
@@ -1929,6 +2137,7 @@ impl MapScripting {
             current: None,
             handler: 0,
             started_any: false,
+            started_on_current: false,
         }));
     }
 
@@ -1940,6 +2149,7 @@ impl MapScripting {
                     Recipients::Single(entity) => {
                         frame.current = Some(*entity);
                         frame.handler = 0;
+                        frame.started_on_current = false;
                     }
                     Recipients::Group {
                         group,
@@ -1951,52 +2161,63 @@ impl MapScripting {
                             .get(group.0 as usize)
                             .map(Vec::as_slice)
                             .unwrap_or(&[]);
-                        let next = members
-                            .iter()
-                            .copied()
-                            .find(|e| last.is_none_or(|l| *e > l));
-                        let Some(entity) = next else {
+                        // Members are sorted; resume after `last`
+                        // by binary search, not a scan from the
+                        // start per member.
+                        let at = members.partition_point(|e| last.is_some_and(|l| *e <= l));
+                        let Some(entity) = members.get(at).copied() else {
                             return;
                         };
                         *last = Some(entity);
                         if *source == Some(entity) {
+                            if !budget.charge_visit() {
+                                budget.report.step_capped += 1;
+                                return;
+                            }
                             budget.report.self_skipped += 1;
                             continue;
                         }
                         frame.current = Some(Some(entity));
                         frame.handler = 0;
+                        frame.started_on_current = false;
                     }
                 }
             }
             let recipient = frame.current.expect("resolved above");
-            // Next handler for this event on the recipient.
-            let handler = match recipient {
-                Some(entity) => self.bound_at(entity).and_then(|at| {
-                    self.bound[at]
-                        .handlers
-                        .iter()
-                        .skip(frame.handler)
-                        .position(|(e, _)| *e == frame.event)
-                        .map(|off| {
-                            (
-                                frame.handler + off,
-                                self.bound[at].handlers[frame.handler + off].1,
-                            )
-                        })
-                }),
-                None => self
-                    .global_handlers
-                    .iter()
-                    .skip(frame.handler)
-                    .position(|(e, _)| *e == frame.event)
-                    .map(|off| {
-                        (
-                            frame.handler + off,
-                            self.global_handlers[frame.handler + off].1,
-                        )
-                    }),
-            };
-            let Some((handler_index, sequence)) = handler else {
+            // Next handler for this event on the recipient; each
+            // handler checked and passed over charges the step
+            // budget, so a recipient carrying many handlers for
+            // other events cannot be scanned for free on every emit.
+            let bound_index = recipient.and_then(|entity| self.bound_at(entity));
+            let mut handler = None;
+            loop {
+                let entry = match recipient {
+                    Some(_) => bound_index
+                        .and_then(|at| self.bound[at].handlers.get(frame.handler))
+                        .copied(),
+                    None => self.global_handlers.get(frame.handler).copied(),
+                };
+                let Some((event, sequence)) = entry else {
+                    break;
+                };
+                frame.handler += 1;
+                if event == frame.event {
+                    handler = Some(sequence);
+                    break;
+                }
+                if !budget.charge_visit() {
+                    budget.report.step_capped += 1;
+                    return;
+                }
+            }
+            let Some(sequence) = handler else {
+                // A recipient with no handler for the event still
+                // cost the walk; charge it so a wide fan-out over
+                // handlerless members is budget-bounded.
+                if !frame.started_on_current && !budget.charge_visit() {
+                    budget.report.step_capped += 1;
+                    return;
+                }
                 // Recipient done. A Targets fan-out stops if its
                 // subject was detached during it (stock `!ent->inuse`).
                 if let Recipients::Group {
@@ -2017,8 +2238,11 @@ impl MapScripting {
                     }
                 }
             };
-            frame.handler = handler_index + 1;
             if budget.dispatch_left == 0 {
+                if !budget.charge_visit() {
+                    budget.report.step_capped += 1;
+                    return;
+                }
                 budget.report.dispatch_capped += 1;
                 continue;
             }
@@ -2032,6 +2256,10 @@ impl MapScripting {
             if let Some(at) = existing {
                 match on_busy {
                     OnBusy::Ignore => {
+                        if !budget.charge_visit() {
+                            budget.report.step_capped += 1;
+                            return;
+                        }
                         budget.report.busy_ignored += 1;
                         continue;
                     }
@@ -2045,15 +2273,20 @@ impl MapScripting {
                 }
             }
             if self.active() >= self.limits.max_active as usize {
+                if !budget.charge_visit() {
+                    budget.report.step_capped += 1;
+                    return;
+                }
                 budget.report.active_full += 1;
                 continue;
             }
             budget.dispatch_left -= 1;
             budget.report.started += 1;
             frame.started_any = true;
+            frame.started_on_current = true;
             let order = self.next_order;
             self.next_order = self.next_order.wrapping_add(1);
-            let cursor = Cursor {
+            let mut cursor = Cursor {
                 sequence,
                 step: 0,
                 subject: recipient,
@@ -2064,9 +2297,11 @@ impl MapScripting {
                 depth: frame.depth,
                 ready_at: time_ms,
                 wait_tick: self.tick_seq,
+                generation: 0,
             };
             let at = match self.cursors.iter().position(|c| !c.live) {
                 Some(at) => {
+                    cursor.generation = self.cursors[at].generation.wrapping_add(1);
                     self.cursors[at] = cursor;
                     at
                 }
@@ -2076,8 +2311,9 @@ impl MapScripting {
                 }
             };
             // This dispatch resumes after the started cursor yields.
+            let generation = self.cursors[at].generation;
             self.work.push(Work::Dispatch(frame));
-            self.work.push(Work::Cursor(at));
+            self.work.push(Work::Cursor(at, generation));
             return;
         }
     }
@@ -2093,7 +2329,7 @@ impl MapScripting {
 
     fn run_cursor<Ctx, R: ScriptRng>(
         &mut self,
-        at: usize,
+        (at, generation): (usize, u32),
         registry: &mut ActionRegistry<Ctx>,
         ctx: &mut Ctx,
         time_ms: i32,
@@ -2102,7 +2338,7 @@ impl MapScripting {
     ) {
         loop {
             let cursor = self.cursors[at];
-            if !cursor.live || cursor.wait != Wait::Ready {
+            if cursor.generation != generation || !cursor.live || cursor.wait != Wait::Ready {
                 return;
             }
             let sequence = self.sequences[cursor.sequence.0 as usize];
@@ -2162,7 +2398,7 @@ impl MapScripting {
                             if self.cursors[at].live && self.cursors[at].step >= sequence.len {
                                 self.finish(at, false, budget);
                             } else if self.cursors[at].live {
-                                self.work.push(Work::Cursor(at));
+                                self.work.push(Work::Cursor(at, generation));
                             }
                             if !queue.is_empty() {
                                 self.work.push(Work::Commands(queue, 0, cursor.depth));
@@ -2226,7 +2462,7 @@ impl MapScripting {
                         self.finish(at, false, budget);
                     } else {
                         // The emitting cursor resumes after dispatch.
-                        self.work.push(Work::Cursor(at));
+                        self.work.push(Work::Cursor(at, generation));
                     }
                     self.emit_step(cursor, target, event, pick_one, rng, budget);
                     return;
@@ -2292,13 +2528,7 @@ impl MapScripting {
             // Only reachable if dead cursors' timers filled the queue
             // (cancels retain theirs away, so this is belt and braces):
             // drop dead entries and retry, else stay ready next tick.
-            let live: Vec<u32> = self
-                .cursors
-                .iter()
-                .filter(|c| c.live)
-                .map(|c| c.order)
-                .collect();
-            self.timers.retain(|o| live.contains(o));
+            self.retain_live_timers();
             if self.timers.schedule(due, order).is_err() {
                 self.cursors[at].wait = Wait::Ready;
             }
@@ -2327,6 +2557,7 @@ impl MapScripting {
             current: None,
             handler: 0,
             started_any: false,
+            started_on_current: false,
         };
         match target {
             Target::Subject => {

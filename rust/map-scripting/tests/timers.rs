@@ -550,3 +550,30 @@ fn stock_trigger_multiple_wait_matches() {
     );
     assert_eq!(game.calls.len(), 3);
 }
+
+#[test]
+fn draw_range_contract_full_width_stream() {
+    // The trait contract: next_u32 is uniform over the full u32
+    // range. The stock generator returning its full state spreads
+    // range draws across the range...
+    let mut rng = StockRand { seed: 42 };
+    let draws: Vec<i32> = (0..1000).map(|_| draw_range(&mut rng, 100, 300)).collect();
+    assert!(draws.iter().all(|d| (100..=300).contains(d)));
+    assert!(*draws.iter().min().unwrap() < 150);
+    assert!(*draws.iter().max().unwrap() > 250);
+    // ...while a low-bits-only stream (stock rand()'s 15-bit result
+    // returned as-is, against the contract) pins at the minimum by
+    // construction of the multiply-shift. Pinned here so the
+    // contract boundary is a tested fact, not a surprise.
+    struct LowBits(u32);
+    impl ScriptRng for LowBits {
+        fn next_u32(&mut self) -> u32 {
+            self.0 = self.0.wrapping_mul(69069).wrapping_add(1);
+            self.0 & 0x7fff
+        }
+    }
+    let mut low = LowBits(42);
+    for _ in 0..100 {
+        assert_eq!(draw_range(&mut low, 100, 300), 100);
+    }
+}

@@ -1,8 +1,10 @@
 # Policy for tools/check-rust-guardrails.py. Loosening it is
 # an architecture decision: say why in the commit message.
 
-# Every crate that may exist, and the local crates it may depend on (build
-# and dev dependencies included). Source: rust/README.md, "Dependency
+# Every crate that may exist, and the local crates it may depend on.
+# `deps` grants normal and build edges; `dev_deps` grants dev edges
+# only, for a crate whose tests use a sibling its library must not
+# link. Source: rust/README.md, "Dependency
 # direction". A listed crate must exist (policy paths check);
 # add the entry in the commit that lands the crate. An unlisted one is rejected.
 #   std = true     may use std. All others are no_std and must build for
@@ -261,7 +263,8 @@ deps = ["contracts", "deterministic-math", "sync"]
 [crate.map-scripting]
 path = "rust/map-scripting"
 tier = "sdk"
-deps = ["contracts", "world-entities"]
+deps = ["contracts"]
+dev_deps = ["world-entities"]
 
 # Native proof game (S4, #203): push-cube server and client in
 # the game tier, separate crates so the server side cannot name

@@ -90,8 +90,8 @@ fn game_loads_stock_map_and_companion() {
             .map(|d| &d.kind)
             .collect::<Vec<_>>(),
         vec![
-            &DiagnosticKind::ZeroDelayCycle,
-            &DiagnosticKind::ZeroDelayCycle
+            &DiagnosticKind::ZeroDelayCycle(vec!["stock_10".to_string(), "stock_11".to_string()]),
+            &DiagnosticKind::ZeroDelayCycle(vec!["stock_14".to_string()])
         ]
     );
     let gate = scripting.group(b"gate").unwrap();

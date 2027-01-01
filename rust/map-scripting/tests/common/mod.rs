@@ -9,9 +9,11 @@
 //!   every step kind.
 //! - `FakeGame`: the game context; its actions record `Call`s so tests
 //!   compare call logs, never internals.
-//! - `StockRand`: stock QVM `rand()` (`bg_lib.c`, `seed = 69069 *
-//!   seed + 1`, then `seed & 0x7fff`, wrapping `int`) as a `ScriptRng`,
-//!   so stock-delay tests draw what the reference game draws.
+//! - `StockRand`: the stock QVM generator (`bg_lib.c`, `seed = 69069 *
+//!   seed + 1`, wrapping `int`) as a `ScriptRng`, returning the full
+//!   32-bit state as the trait contract requires; `crandom_stock`
+//!   masks the low 15 bits, so stock-delay tests still draw what the
+//!   reference game draws.
 //! - `oracle`: transcriptions of the stock C (C is the spec, never
 //!   written from the crate docs), filled with their tests.
 #![allow(dead_code)]
@@ -158,7 +160,7 @@ pub struct StockRand {
 impl ScriptRng for StockRand {
     fn next_u32(&mut self) -> u32 {
         self.seed = self.seed.wrapping_mul(69069).wrapping_add(1);
-        (self.seed & 0x7fff) as u32
+        self.seed as u32
     }
 }
 
