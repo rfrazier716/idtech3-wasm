@@ -77,7 +77,39 @@ test("two instances are independent, destroy releases the handle", async () => {
   first.destroy();
 });
 
-import { audioLatencySeconds, createMumbleOffer } from "./host.js";
+import { audioLatencySeconds, createMumbleOffer, OutputRing } from "./host.js";
+
+test("a repaint of the output ring replaces, never appends", () => {
+  const ring = new OutputRing(64, 1);
+  const read = (frames) => {
+    const out = [new Float32Array(frames)];
+    ring.read(out);
+    return [...out[0]];
+  };
+  ring.write(4, [1, 2, 3, 4]);
+  assert.deepEqual(read(4), [0, 0, 0, 0]);
+  ring.write(6, [30, 40, 50]); // over frames 6 and 7, then one more
+  assert.deepEqual(read(8), [1, 2, 30, 40, 50, 0, 0, 0]);
+  assert.equal(ring.played, 12);
+});
+
+test("the output ring plays on when dry and drops late frames", () => {
+  const ring = new OutputRing(64, 1);
+  const out = [new Float32Array(16)];
+  ring.write(0, [1]);
+  ring.read(out);
+  ring.read(out);
+  assert.equal(ring.underruns, 2);
+  assert.equal(ring.played, 32);
+  ring.write(30, [7, 8, 9]); // frames 30 and 31 are past
+  ring.read(out);
+  assert.equal(out[0][0], 9);
+  assert.ok(!out[0].includes(7) && !out[0].includes(8));
+  for (let i = 0; i < 3; i++) {
+    ring.read(out);
+    assert.ok(!out[0].includes(7), "a late frame came round the ring");
+  }
+});
 
 test("audio latency method sums queue and context latencies", () => {
   assert.equal(
@@ -1713,7 +1745,10 @@ test("queueFrame settles composition and takeRequests decodes", async () => {
   const gamma = requests.find((r) => r.type === "Gamma");
   assert.equal(typeof gamma.exponent, "number");
   const audio = requests.find((r) => r.type === "SubmitAudio");
-  assert.equal(audio.samples.length, 2048);
+  // The whole repaint, from the 50 ms pre-step past the play
+  // position (the mix ran at position 0), at its place in the ring.
+  assert.equal(audio.ringFrame, 2400);
+  assert.ok(audio.samples.length > 2048, String(audio.samples.length));
   // Second take is empty: requests drain once.
   assert.deepEqual(host.takeRequests(), []);
   host.destroy();
