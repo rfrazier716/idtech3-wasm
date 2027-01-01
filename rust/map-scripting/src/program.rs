@@ -120,12 +120,28 @@ pub struct RegisterInfo {
 /// constant in bounds), `Add` saturates at the bounds (no wrap, no
 /// overflow), bit ops touch one bit of 32 (load proved the index).
 pub fn apply_reg_op(kind: RegisterKind, value: i32, op: RegOp) -> i32 {
-    let _ = (kind, value, op);
-    todo!("fill 8b")
+    match (kind, op) {
+        (RegisterKind::Int { min, max }, RegOp::Set(v)) => v.clamp(min, max),
+        (RegisterKind::Int { min, max }, RegOp::Add(v)) => value.saturating_add(v).clamp(min, max),
+        (RegisterKind::Bits, RegOp::Set(v)) => v,
+        (RegisterKind::Bits, RegOp::SetBit(b)) if b < 32 => value | (1i32 << b),
+        (RegisterKind::Bits, RegOp::ClearBit(b)) if b < 32 => value & !(1i32 << b),
+        // Load refuses mismatched ops; a direct caller gets the value
+        // unchanged rather than a panic.
+        _ => value,
+    }
 }
 
 /// Tests `value` against `pred`.
 pub fn test_pred(value: i32, pred: Pred) -> bool {
-    let _ = (value, pred);
-    todo!("fill 8b")
+    match pred {
+        Pred::Eq(v) => value == v,
+        Pred::Ne(v) => value != v,
+        Pred::Lt(v) => value < v,
+        Pred::Le(v) => value <= v,
+        Pred::Gt(v) => value > v,
+        Pred::Ge(v) => value >= v,
+        Pred::BitSet(b) => b < 32 && value & (1i32 << b) != 0,
+        Pred::BitClear(b) => b >= 32 || value & (1i32 << b) == 0,
+    }
 }

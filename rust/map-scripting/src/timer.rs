@@ -21,9 +21,11 @@ pub trait ScriptRng {
     /// are 4 bytes), `x` the next draw. A game that drives its stream
     /// from stock `rand()` gets the stock values.
     fn crandom_stock(&mut self) -> f32 {
-        let x = self.next_u32();
-        let _ = x;
-        todo!("fill 8b: q_shared.h random()/crandom() in f32")
+        // q_shared.h: random() ((rand() & 0x7fff) / ((float)0x7fff)),
+        // crandom() (2.0 * (random() - 0.5)); QVM doubles are 4 bytes,
+        // so every operation is f32.
+        let r = (self.next_u32() & 0x7fff) as f32 / 32767.0f32;
+        2.0f32 * (r - 0.5f32)
     }
 }
 
@@ -31,8 +33,14 @@ pub trait ScriptRng {
 /// reproducible: `min + ((x as u64 * span) >> 32)` with
 /// `span = max - min + 1` as `u64`. `min > max` is refused at load.
 pub fn draw_range(rng: &mut impl ScriptRng, min: i32, max: i32) -> i32 {
-    let _ = (rng, min, max);
-    todo!("fill 8b: multiply-shift, i64 span so i32::MIN..=i32::MAX works")
+    let x = rng.next_u32();
+    if min >= max {
+        // Load refuses min > max; a direct caller still gets a defined
+        // answer and the draw is consumed either way.
+        return min;
+    }
+    let span = (max as i64 - min as i64 + 1) as u64;
+    (min as i64 + ((x as u64 * span) >> 32) as i64) as i32
 }
 
 /// The stock think time `level.time + (wait + random * crandom) * 1000`
@@ -41,8 +49,11 @@ pub fn draw_range(rng: &mut impl ScriptRng, min: i32, max: i32) -> i32 {
 /// truncated toward zero into `int` (`g_target.c` `Use_Target_Delay`,
 /// `g_trigger.c` `multi_trigger` and `func_timer_think`).
 pub fn stock_next_think(level_time: i32, wait_s: f32, random_s: f32, crandom: f32) -> i32 {
-    let _ = (level_time, wait_s, random_s, crandom);
-    todo!("fill 8b: f32 arithmetic, C float->int conversion semantics")
+    // level.time + (wait + random * crandom()) * 1000, all f32, then
+    // truncation toward zero. Rust's float-to-int conversion saturates
+    // (and maps NaN to 0) where C is undefined out of range; in range
+    // the two agree bit for bit.
+    (level_time as f32 + (wait_s + random_s * crandom) * 1000.0f32) as i32
 }
 
 /// The stock spawn-time clamp `if (random >= wait) random = wait -
@@ -52,8 +63,11 @@ pub fn stock_next_think(level_time: i32, wait_s: f32, random_s: f32, crandom: f3
 /// `wait >= 0`). Offered for games reproducing stock spawn; the crate
 /// never applies it by itself.
 pub fn stock_clamp_random(wait_s: f32, random_s: f32) -> f32 {
-    let _ = (wait_s, random_s);
-    todo!("fill 8b: g_trigger.c SP_func_timer")
+    if random_s >= wait_s {
+        wait_s - 100.0f32
+    } else {
+        random_s
+    }
 }
 
 /// A fixed-capacity queue of items due at times, popped in `(due,
@@ -98,14 +112,25 @@ impl<T> TimerQueue<T> {
     /// is evicted: a dropped wait is reported, a silently lost older
     /// one would not be).
     pub fn schedule(&mut self, due: i32, item: T) -> Result<(), T> {
-        let _ = (due, item, self.next_seq);
-        todo!("fill 8b: stable insert after equal dues")
+        if self.slots.len() >= self.capacity {
+            return Err(item);
+        }
+        // After every equal due: first-scheduled fires first.
+        let at = self.slots.partition_point(|(d, _, _)| *d <= due);
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        self.slots.insert(at, (due, seq, item));
+        Ok(())
     }
 
     /// The earliest item with `due <= now`, if any.
     pub fn pop_due(&mut self, now: i32) -> Option<(i32, T)> {
-        let _ = now;
-        todo!("fill 8b")
+        if self.slots.first().is_some_and(|(due, _, _)| *due <= now) {
+            let (due, _, item) = self.slots.remove(0);
+            Some((due, item))
+        } else {
+            None
+        }
     }
 
     /// Drops every item `keep` refuses, order kept.

@@ -194,28 +194,70 @@ pub mod oracle {
         target: &str,
         remove_source_after: Option<usize>,
     ) -> Vec<usize> {
-        let _ = (targetnames, source, target, remove_source_after);
-        todo!("fill 8b")
+        // G_UseTargets: t = NULL; while ((t = G_Find(t, targetname,
+        // ent->target)) != NULL) { if (t == ent) warn; else if
+        // (t->use) t->use(t, ent, activator); if (!ent->inuse) return; }
+        // G_Find scans ascending from the entity after `from`, skipping
+        // !inuse and NULL names, Q_stricmp.
+        let mut used = Vec::new();
+        let mut from: Option<usize> = None;
+        loop {
+            let start = from.map_or(0, |f| f + 1);
+            let found = (start..targetnames.len())
+                .find(|&i| targetnames[i].is_some_and(|name| name.eq_ignore_ascii_case(target)));
+            let Some(t) = found else { break };
+            from = Some(t);
+            if t != source {
+                used.push(t);
+            }
+            if remove_source_after == Some(used.len()) {
+                break;
+            }
+        }
+        used
     }
 
     /// `G_PickTarget`: first 32 matches, `choice[rand() % n]`.
     pub fn pick_target(targetnames: &[Option<&str>], name: &str, rand: i32) -> Option<usize> {
-        let _ = (targetnames, name, rand);
-        todo!("fill 8b")
+        // G_PickTarget: collect the first MAXCHOICES (32) G_Find
+        // matches, return choice[rand() % num_choices].
+        let mut choice = Vec::new();
+        let mut from: Option<usize> = None;
+        loop {
+            let start = from.map_or(0, |f| f + 1);
+            let found = (start..targetnames.len())
+                .find(|&i| targetnames[i].is_some_and(|n| n.eq_ignore_ascii_case(name)));
+            let Some(t) = found else { break };
+            from = Some(t);
+            choice.push(t);
+            if choice.len() == 32 {
+                break;
+            }
+        }
+        if choice.is_empty() {
+            None
+        } else {
+            Some(choice[(rand % choice.len() as i32) as usize])
+        }
     }
 
     /// `Use_Target_Delay` / `multi_trigger` / `func_timer_think`
     /// nextthink, `q_shared.h` `crandom()`, all `f32` (QVM doubles
     /// are 4 bytes), C truncation into `int`.
     pub fn next_think(level_time: i32, wait: f32, random: f32, rand15: i32) -> i32 {
-        let _ = (level_time, wait, random, rand15);
-        todo!("fill 8b")
+        // ent->nextthink = level.time + (ent->wait + ent->random *
+        // crandom()) * 1000; crandom() is 2.0 * (random() - 0.5),
+        // random() is (rand() & 0x7fff) / ((float)0x7fff). QVM doubles
+        // are 4 bytes: all f32, truncated into int.
+        let crandom = 2.0f32 * ((rand15 & 0x7fff) as f32 / 32767.0f32 - 0.5f32);
+        (level_time as f32 + (wait + random * crandom) * 1000.0f32) as i32
     }
 
     /// `G_RunThink`: fires when `0 < nextthink <= level.time`.
     pub fn think_fires(nextthink: i32, level_time: i32) -> bool {
-        let _ = (nextthink, level_time);
-        todo!("fill 8b")
+        // G_RunThink: thinktime = ent->nextthink; if (thinktime <= 0)
+        // return; if (thinktime > level.time) return; think.
+        nextthink > 0 && nextthink <= level_time
     }
 }
 
@@ -389,7 +431,7 @@ pub fn game_registry() -> ActionRegistry<FakeGame> {
     registry
 }
 
-fn step(op: AuthoredOp<'static>) -> AuthoredStep<'static> {
+pub fn step(op: AuthoredOp<'static>) -> AuthoredStep<'static> {
     AuthoredStep {
         op,
         origin: Origin::Game,
@@ -503,6 +545,27 @@ pub fn stock_bindings() -> AuthoredScript<'static> {
                 ))
             }
             "trigger_always" => Some(("round_begin", OnBusy::Parallel, vec![emit_targets(false)])),
+            // The fixture game gives doors and lights their stock
+            // `use` behavior; without it the chain reaches entities
+            // with no handler and the consumer log is empty.
+            "func_door" => Some((
+                "use",
+                OnBusy::Parallel,
+                vec![
+                    call_args(
+                        "door_move",
+                        vec![
+                            ("speed", map_scripting::AuthoredArg::Int(200)),
+                            (
+                                "who",
+                                map_scripting::AuthoredArg::Text(Cow::Borrowed("gate")),
+                            ),
+                        ],
+                    ),
+                    emit_to(AuthoredTarget::Subject, "opened"),
+                ],
+            )),
+            "light_switch" => Some(("use", OnBusy::Parallel, vec![call("light_toggle")])),
             _ => None,
         };
         if let Some((event, on_busy, steps)) = behavior {
@@ -521,4 +584,233 @@ pub fn stock_bindings() -> AuthoredScript<'static> {
         script.bindings.push(binding);
     }
     script
+}
+
+// ---- 8b test helpers -------------------------------------------------
+
+use map_scripting::{
+    AuthoredHandler as Handler, EventId, EventTarget, LoadPolicy, MapScripting, RuntimeLimits,
+    ScriptEvent,
+};
+
+pub fn event(registry: &ActionRegistry<FakeGame>, name: &str) -> EventId {
+    registry.event(name.as_bytes()).expect("declared event")
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn emit(
+    scripting: &mut MapScripting,
+    registry: &mut ActionRegistry<FakeGame>,
+    game: &mut FakeGame,
+    target: EventTarget,
+    name: &str,
+    activator: Option<EntityNum>,
+    time_ms: i32,
+    rng: &mut impl ScriptRng,
+) -> map_scripting::DispatchReport {
+    let event = event(registry, name);
+    scripting.emit_event(
+        registry,
+        game,
+        ScriptEvent {
+            target,
+            event,
+            activator,
+        },
+        time_ms,
+        rng,
+    )
+}
+
+pub fn load_stock() -> (ActionRegistry<FakeGame>, MapScripting) {
+    let registry = game_registry();
+    let script = stock_script(COMPANION);
+    let (scripting, _) = MapScripting::load(
+        &registry,
+        &script,
+        LoadPolicy::Strict,
+        RuntimeLimits::DEFAULT,
+    )
+    .expect("fixture loads");
+    (registry, scripting)
+}
+
+pub fn load_stock_limits(limits: RuntimeLimits) -> (ActionRegistry<FakeGame>, MapScripting) {
+    let registry = game_registry();
+    let script = stock_script(COMPANION);
+    let (scripting, _) =
+        MapScripting::load(&registry, &script, LoadPolicy::Strict, limits).expect("fixture loads");
+    (registry, scripting)
+}
+
+pub fn seq(
+    name: &'static str,
+    on_busy: OnBusy,
+    steps: Vec<AuthoredStep<'static>>,
+) -> AuthoredSequence<'static> {
+    AuthoredSequence {
+        name: Cow::Borrowed(name),
+        on_busy,
+        steps,
+        origin: Origin::Game,
+    }
+}
+
+pub fn call(action: &'static str) -> AuthoredStep<'static> {
+    step(AuthoredOp::Call {
+        action: Cow::Borrowed(action),
+        args: Vec::new(),
+    })
+}
+
+pub fn call_args(
+    action: &'static str,
+    args: Vec<(&'static str, map_scripting::AuthoredArg<'static>)>,
+) -> AuthoredStep<'static> {
+    step(AuthoredOp::Call {
+        action: Cow::Borrowed(action),
+        args: args
+            .into_iter()
+            .map(|(n, v)| (Cow::Borrowed(n), v))
+            .collect(),
+    })
+}
+
+pub fn wait_ms(ms: i32) -> AuthoredStep<'static> {
+    step(AuthoredOp::WaitMs(ms))
+}
+
+pub fn emit_to(to: AuthoredTarget<'static>, event: &'static str) -> AuthoredStep<'static> {
+    step(AuthoredOp::Emit {
+        to,
+        event: Cow::Borrowed(event),
+        pick_one: false,
+    })
+}
+
+pub fn binding(
+    entity: i32,
+    targetnames: &[&'static str],
+    target: Option<&'static str>,
+    handlers: &[(&'static str, &'static str)],
+) -> EntityBinding<'static> {
+    EntityBinding {
+        entity: ent(entity),
+        targetnames: targetnames.iter().map(|n| Cow::Borrowed(*n)).collect(),
+        target: target.map(Cow::Borrowed),
+        scriptname: None,
+        handlers: handlers
+            .iter()
+            .map(|(event, sequence)| Handler {
+                event: Cow::Borrowed(*event),
+                sequence: Cow::Borrowed(*sequence),
+                origin: Origin::Game,
+            })
+            .collect(),
+        origin: Origin::Game,
+    }
+}
+
+pub fn load_custom(
+    sequences: Vec<AuthoredSequence<'static>>,
+    bindings: Vec<EntityBinding<'static>>,
+) -> (ActionRegistry<FakeGame>, MapScripting) {
+    load_custom_limits(sequences, bindings, RuntimeLimits::DEFAULT, Vec::new())
+}
+
+pub fn load_custom_limits(
+    sequences: Vec<AuthoredSequence<'static>>,
+    bindings: Vec<EntityBinding<'static>>,
+    limits: RuntimeLimits,
+    registers: Vec<map_scripting::RegisterDecl<'static>>,
+) -> (ActionRegistry<FakeGame>, MapScripting) {
+    let registry = game_registry();
+    let mut script = AuthoredScript::new();
+    script.sequences = sequences;
+    script.bindings = bindings;
+    script.registers = registers;
+    let (scripting, report) = MapScripting::load(&registry, &script, LoadPolicy::Strict, limits)
+        .unwrap_or_else(|e| panic!("custom script loads: {e:?}"));
+    assert_eq!(report.errors().count(), 0, "{report:?}");
+    (registry, scripting)
+}
+
+/// Load a custom script against a caller-built registry (for tests
+/// whose actions queue commands).
+pub fn load_with_registry(
+    registry: ActionRegistry<FakeGame>,
+    sequences: Vec<AuthoredSequence<'static>>,
+    bindings: Vec<EntityBinding<'static>>,
+) -> (ActionRegistry<FakeGame>, MapScripting) {
+    let mut script = AuthoredScript::new();
+    script.sequences = sequences;
+    script.bindings = bindings;
+    let (scripting, report) = MapScripting::load(
+        &registry,
+        &script,
+        LoadPolicy::Strict,
+        RuntimeLimits::DEFAULT,
+    )
+    .unwrap_or_else(|e| panic!("custom script loads: {e:?}"));
+    assert_eq!(report.errors().count(), 0, "{report:?}");
+    (registry, scripting)
+}
+
+/// The pinned runtime session for the determinism digest: the stock
+/// fixture map, a trigger touch, ticks, a timer run and a relay
+/// cycle, hashed over the recorded call log (counts and entity
+/// numbers as `u64`, times as `i64`). The wasm scratch crate runs
+/// this same function.
+pub fn digest_session() -> u64 {
+    let (mut registry, mut scripting) = load_stock();
+    let mut game = FakeGame {
+        door_travel_ticks: 2,
+        ..FakeGame::default()
+    };
+    let mut rng = StockRand { seed: 12345 };
+    let player = ent(20);
+    emit(
+        &mut scripting,
+        &mut registry,
+        &mut game,
+        EventTarget::Entity(ent(1)),
+        "trigger",
+        Some(player),
+        1000,
+        &mut rng,
+    );
+    for t in (1050..=6000).step_by(50) {
+        scripting.tick(&mut registry, &mut game, t, &mut rng);
+        if t == 2000 {
+            emit(
+                &mut scripting,
+                &mut registry,
+                &mut game,
+                EventTarget::Entity(ent(10)),
+                "use",
+                Some(player),
+                t,
+                &mut rng,
+            );
+        }
+        if t == 3000 {
+            let stage = scripting.register(b"stage").unwrap();
+            let _ = scripting.write_register(stage, None, 2);
+        }
+    }
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for b in bytes {
+            hash ^= *b as u64;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    feed(&(game.calls.len() as u64).to_le_bytes());
+    for call in &game.calls {
+        feed(call.action.as_bytes());
+        feed(&(call.subject.map_or(u64::MAX, |e| e.get() as u64)).to_le_bytes());
+        feed(&(call.activator.map_or(u64::MAX, |e| e.get() as u64)).to_le_bytes());
+        feed(&(call.time_ms as i64).to_le_bytes());
+    }
+    hash
 }

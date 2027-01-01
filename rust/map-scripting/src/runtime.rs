@@ -205,7 +205,6 @@ pub enum RegisterError {
 
 /// What a cursor waits on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[expect(dead_code, reason = "scaffold: constructed by the 8b runtime fill")]
 enum Wait {
     /// Ready now (just started, or mid-run when a budget ran out).
     Ready,
@@ -227,6 +226,64 @@ struct Cursor {
     order: u32,
     wait: Wait,
     live: bool,
+    /// Dispatch depth this cursor runs at; reset to 0 on tick resume.
+    depth: u16,
+    /// Ready time for tick ordering (due time, or start time).
+    ready_at: i32,
+    /// Tick sequence when the current wait was taken; a wait taken
+    /// during tick N (or after it) is eligible on tick N+1 at the
+    /// earliest, so `wait_ms 0` and `Pending` never re-enter the
+    /// tick that produced them.
+    wait_tick: u64,
+}
+
+/// One unit of synchronous work. Dispatch is an explicit stack, not
+/// call recursion, so the recursion cap (a `u8`, at most 255) bounds
+/// heap frames instead of the native stack.
+enum Work {
+    /// Run this cursor until it yields, ends, or emits.
+    Cursor(usize),
+    Dispatch(DispatchFrame),
+    /// Commands a callback queued, in order, before the next step.
+    Commands(Vec<ScriptCommand>, usize, u16),
+}
+
+enum Recipients {
+    /// One entity, or `None` for the map-global handlers.
+    Single(Option<EntityNum>),
+    /// Group members in ascending entity number, resuming after
+    /// `last`. `source` is the `Targets` fan-out subject: it is
+    /// skipped itself and the fan-out stops if it is detached.
+    Group {
+        group: GroupId,
+        last: Option<EntityNum>,
+        source: Option<EntityNum>,
+    },
+}
+
+struct DispatchFrame {
+    recipients: Recipients,
+    event: EventId,
+    activator: Option<EntityNum>,
+    depth: u16,
+    /// Current recipient and next handler index on it.
+    current: Option<Option<EntityNum>>,
+    handler: usize,
+    started_any: bool,
+}
+
+/// The budgets one top-level operation (one `emit_event`, or one
+/// `tick` including every dispatch it causes) runs under. Aggregating
+/// per operation is what bounds hostile graphs: every handler start
+/// and every step in the whole tree is charged here.
+struct Budget {
+    dispatch_left: u32,
+    emit_steps_left: u32,
+    tick_steps_left: Option<u32>,
+    report: DispatchReport,
+    finished: u32,
+    aborted: u32,
+    budget_exhausted: bool,
 }
 
 /// One bound entity's compiled routing.
@@ -264,6 +321,14 @@ pub struct MapScripting {
     timers: TimerQueue<u32>,
     commands: ScriptCommands,
     next_order: u32,
+    /// Event names by id, kept so `bind_entity` can resolve handler
+    /// names after load.
+    event_names: Vec<alloc::boxed::Box<[u8]>>,
+    /// Explicit dispatch stack, reserved at load.
+    work: Vec<Work>,
+    /// Tick ready-set scratch, reserved at load.
+    ready_scratch: Vec<usize>,
+    tick_seq: u64,
 }
 
 // ---- Slice 8a load compilation -------------------------------------
@@ -1406,6 +1471,26 @@ impl MapScripting {
         let global_values = global_regs.iter().map(|r| r.initial).collect();
         let group_names = groups.infos.iter().map(|g| g.name).collect();
         let group_members = groups.infos.into_iter().map(|g| g.members).collect();
+        let event_names = (0..registry.event_count())
+            .map(|i| {
+                registry
+                    .event_name(EventId(i as u16))
+                    .unwrap_or("")
+                    .as_bytes()
+                    .into()
+            })
+            .collect();
+        // Reserve steady-state storage now so tick/emit allocate
+        // nothing while work stays under the limits. A capacity that
+        // cannot be reserved grows on demand instead of panicking.
+        let mut cursors = Vec::new();
+        let _ = cursors.try_reserve(limits.max_active as usize);
+        let mut work = Vec::new();
+        let _ = work.try_reserve(1024);
+        let mut ready_scratch = Vec::new();
+        let _ = ready_scratch.try_reserve(limits.max_active as usize);
+        let mut commands = ScriptCommands::default();
+        let _ = commands.queue.try_reserve(256);
         let scripting = MapScripting {
             limits,
             strings: pool,
@@ -1420,10 +1505,14 @@ impl MapScripting {
             entity_regs_info,
             global_values,
             entity_values,
-            cursors: Vec::new(),
+            cursors,
             timers: TimerQueue::with_capacity(limits.max_active as usize),
-            commands: ScriptCommands::default(),
+            commands,
             next_order: 0,
+            event_names,
+            work,
+            ready_scratch,
+            tick_seq: 0,
         };
         Ok((scripting, report))
     }
@@ -1478,8 +1567,17 @@ impl MapScripting {
     /// A register's value: `entity` is ignored for a global register
     /// and required for an entity one.
     pub fn read_register(&self, reg: RegId, entity: Option<EntityNum>) -> Option<i32> {
-        let _ = (reg, entity, &self.global_values, &self.entity_values);
-        todo!("fill 8b")
+        if reg.entity_scope {
+            if reg.index as usize >= self.entity_regs_info.len() {
+                return None;
+            }
+            let bound = self.bound.iter().find(|b| Some(b.entity) == entity)?;
+            self.entity_values
+                .get(bound.reg_row as usize + reg.index as usize)
+                .copied()
+        } else {
+            self.global_values.get(reg.index as usize).copied()
+        }
     }
 
     /// Game-side write (a constructible finished): bounds checked,
@@ -1490,8 +1588,34 @@ impl MapScripting {
         entity: Option<EntityNum>,
         value: i32,
     ) -> Result<(), RegisterError> {
-        let _ = (reg, entity, value);
-        todo!("fill 8b")
+        let info = if reg.entity_scope {
+            self.entity_regs_info.get(reg.index as usize)
+        } else {
+            self.global_regs.get(reg.index as usize)
+        }
+        .ok_or(RegisterError::UnknownRegister)?;
+        if let RegisterKind::Int { min, max } = info.kind
+            && !(min..=max).contains(&value)
+        {
+            return Err(RegisterError::OutOfRange);
+        }
+        if reg.entity_scope {
+            let row = self
+                .bound
+                .iter()
+                .find(|b| Some(b.entity) == entity)
+                .map(|b| b.reg_row)
+                .ok_or(RegisterError::UnboundEntity)?;
+            if let Some(slot) = self
+                .entity_values
+                .get_mut(row as usize + reg.index as usize)
+            {
+                *slot = value;
+            }
+        } else if let Some(slot) = self.global_values.get_mut(reg.index as usize) {
+            *slot = value;
+        }
+        Ok(())
     }
 
     /// Binds an entity spawned after load (by the game, mid-map) to
@@ -1499,8 +1623,59 @@ impl MapScripting {
     /// are ignored (no one can target them). Rebinding an entity
     /// replaces its binding.
     pub fn bind_entity(&mut self, binding: &crate::authored::EntityBinding<'_>) -> LoadReport {
-        let _ = (binding, &self.bound);
-        todo!("fill 8b")
+        let mut report = LoadReport::default();
+        // Groups first: join every known group named, leave the rest.
+        for members in &mut self.groups {
+            members.retain(|e| *e != binding.entity);
+        }
+        for name in &binding.targetnames {
+            if let Some(group) = self.group(name.as_bytes()) {
+                let members = &mut self.groups[group.0 as usize];
+                if !members.contains(&binding.entity) {
+                    let at = members.partition_point(|e| *e < binding.entity);
+                    members.insert(at, binding.entity);
+                }
+            }
+        }
+        let target = binding
+            .target
+            .as_deref()
+            .and_then(|name| self.group(name.as_bytes()));
+        let mut handlers = Vec::new();
+        for handler in &binding.handlers {
+            let event = self
+                .event_names
+                .iter()
+                .position(|n| &**n == handler.event.as_bytes())
+                .map(|i| EventId(i as u16));
+            let sequence = self.sequence(handler.sequence.as_bytes());
+            match (event, sequence) {
+                (Some(event), Some(sequence)) => handlers.push((event, sequence)),
+                _ => report.dropped_handlers += 1,
+            }
+        }
+        match self.bound.iter().position(|b| b.entity == binding.entity) {
+            Some(at) => {
+                self.bound[at].target = target;
+                self.bound[at].handlers = handlers;
+            }
+            None => {
+                let reg_row = self.entity_values.len() as u32;
+                self.entity_values
+                    .extend(self.entity_regs_info.iter().map(|r| r.initial));
+                let at = self.bound.partition_point(|b| b.entity < binding.entity);
+                self.bound.insert(
+                    at,
+                    Bound {
+                        entity: binding.entity,
+                        target,
+                        handlers,
+                        reg_row,
+                    },
+                );
+            }
+        }
+        report
     }
 
     /// Forgets an entity: cancels its cursors and waits, clears it as
@@ -1509,16 +1684,46 @@ impl MapScripting {
     /// [`ScriptCommands::detach`]; a direct call between ticks is safe
     /// too. Unknown entities are a no-op.
     pub fn detach_entity(&mut self, entity: EntityNum) {
-        let _ = (entity, &mut self.cursors);
-        todo!("fill 8b")
+        self.bound.retain(|b| b.entity != entity);
+        for members in &mut self.groups {
+            members.retain(|e| *e != entity);
+        }
+        for cursor in &mut self.cursors {
+            if cursor.live && cursor.subject == Some(entity) {
+                cursor.live = false;
+            }
+            if cursor.activator == Some(entity) {
+                cursor.activator = None;
+            }
+        }
+        let live_orders: Vec<u32> = self
+            .cursors
+            .iter()
+            .filter(|c| c.live)
+            .map(|c| c.order)
+            .collect();
+        self.timers.retain(|order| live_orders.contains(order));
     }
 
     /// In-place round restart: registers back to their initial values,
     /// every cursor and wait dropped, bindings and groups kept. The game
     /// re-emits whatever starts its round.
     pub fn reset(&mut self, time_ms: i32) {
-        let _ = (time_ms, &mut self.timers, self.next_order);
-        todo!("fill 8b")
+        let _ = time_ms;
+        for (value, info) in self.global_values.iter_mut().zip(&self.global_regs) {
+            *value = info.initial;
+        }
+        let width = self.entity_regs_info.len();
+        if width > 0 {
+            for (i, value) in self.entity_values.iter_mut().enumerate() {
+                *value = self.entity_regs_info[i % width].initial;
+            }
+        }
+        self.cursors.clear();
+        self.timers.clear();
+        self.commands.queue.clear();
+        self.work.clear();
+        self.next_order = 0;
     }
 
     /// Live cursors.
@@ -1536,9 +1741,41 @@ impl MapScripting {
         time_ms: i32,
         rng: &mut R,
     ) -> DispatchReport {
-        let _ = (registry, ctx, event, time_ms, rng);
-        let _ = (&self.global_handlers, &mut self.commands);
-        todo!("fill 8b")
+        if self.limits.max_recursion_depth == 0 {
+            return DispatchReport {
+                depth_capped: 1,
+                ..DispatchReport::default()
+            };
+        }
+        let mut budget = Budget {
+            dispatch_left: self.limits.max_dispatch_per_emit as u32,
+            emit_steps_left: self.limits.max_steps_per_emit,
+            tick_steps_left: None,
+            report: DispatchReport::default(),
+            finished: 0,
+            aborted: 0,
+            budget_exhausted: false,
+        };
+        let recipients = match event.target {
+            EventTarget::Entity(entity) => Recipients::Single(Some(entity)),
+            EventTarget::Global => Recipients::Single(None),
+            EventTarget::Group(group) => Recipients::Group {
+                group,
+                last: None,
+                source: None,
+            },
+        };
+        self.work.push(Work::Dispatch(DispatchFrame {
+            recipients,
+            event: event.event,
+            activator: event.activator,
+            depth: 1,
+            current: None,
+            handler: 0,
+            started_any: false,
+        }));
+        self.process(registry, ctx, time_ms, rng, &mut budget);
+        budget.report
     }
 
     /// One server tick at `time_ms`: resumes ready cursors under the
@@ -1550,8 +1787,64 @@ impl MapScripting {
         time_ms: i32,
         rng: &mut R,
     ) -> TickReport {
-        let _ = (registry, ctx, time_ms, rng);
-        todo!("fill 8b")
+        self.tick_seq = self.tick_seq.wrapping_add(1);
+        let seq = self.tick_seq;
+        // Wake due timers first; timers scheduled during this tick are
+        // not popped until a later tick, so a zero wait yields.
+        while let Some((due, order)) = self.timers.pop_due(time_ms) {
+            if let Some(cursor) = self
+                .cursors
+                .iter_mut()
+                .find(|c| c.live && c.order == order && c.wait == Wait::Until)
+            {
+                cursor.wait = Wait::Ready;
+                cursor.ready_at = due;
+            }
+        }
+        self.ready_scratch.clear();
+        for (i, cursor) in self.cursors.iter().enumerate() {
+            let ready = cursor.live
+                && cursor.wait_tick < seq
+                && matches!(cursor.wait, Wait::Ready | Wait::Pending | Wait::While);
+            if ready {
+                self.ready_scratch.push(i);
+            }
+        }
+        let cursors = &self.cursors;
+        self.ready_scratch
+            .sort_by_key(|&i| (cursors[i].ready_at, cursors[i].order));
+        let resumed = self.ready_scratch.len() as u32;
+        // Push in reverse so the earliest ready cursor runs first.
+        for i in (0..self.ready_scratch.len()).rev() {
+            let at = self.ready_scratch[i];
+            self.cursors[at].depth = 0;
+            // Pending recalls its call step and While retests its
+            // predicate: both resume as Ready at the same step.
+            self.cursors[at].wait = Wait::Ready;
+            self.work.push(Work::Cursor(at));
+        }
+        let mut budget = Budget {
+            dispatch_left: self.limits.max_dispatch_per_emit as u32,
+            emit_steps_left: self.limits.max_steps_per_emit,
+            tick_steps_left: Some(self.limits.max_steps_per_tick),
+            report: DispatchReport::default(),
+            finished: 0,
+            aborted: 0,
+            budget_exhausted: false,
+        };
+        // Steps run by resumed cursors themselves are not charged to
+        // the per-emit budget; only dispatch trees they start are.
+        // The process loop distinguishes by cursor depth: depth 0 is
+        // tick work, deeper is dispatch work.
+        self.process(registry, ctx, time_ms, rng, &mut budget);
+        TickReport {
+            resumed,
+            steps: budget.report.steps,
+            finished: budget.finished,
+            aborted: budget.aborted,
+            budget_exhausted: budget.budget_exhausted,
+            dispatch: budget.report,
+        }
     }
 
     fn group_view(&self) -> GroupView<'_> {
@@ -1560,18 +1853,549 @@ impl MapScripting {
         }
     }
 
-    #[expect(dead_code, reason = "scaffold: read by the 8b runtime fill")]
-    fn params(&self, slice: ParamSlice) -> ValidatedParams<'_> {
-        ValidatedParams {
-            values: &self.params[slice.start as usize..slice.start as usize + slice.len as usize],
-            strings: &self.strings,
+    fn bound_at(&self, entity: EntityNum) -> Option<usize> {
+        self.bound.iter().position(|b| b.entity == entity)
+    }
+
+    fn register_value(&self, reg: RegId, subject: Option<EntityNum>) -> Option<i32> {
+        self.read_register(reg, subject)
+    }
+
+    fn process<Ctx, R: ScriptRng>(
+        &mut self,
+        registry: &mut ActionRegistry<Ctx>,
+        ctx: &mut Ctx,
+        time_ms: i32,
+        rng: &mut R,
+        budget: &mut Budget,
+    ) {
+        while let Some(work) = self.work.pop() {
+            match work {
+                Work::Cursor(at) => self.run_cursor(at, registry, ctx, time_ms, rng, budget),
+                Work::Dispatch(frame) => self.dispatch(frame, time_ms, budget),
+                Work::Commands(queue, index, depth) => {
+                    self.run_commands(queue, index, depth, time_ms, budget)
+                }
+            }
         }
     }
 
-    #[expect(dead_code, reason = "scaffold: read by the 8b runtime fill")]
-    fn on_busy(&self, seq: SequenceId) -> OnBusy {
-        let s = &self.sequences[seq.0 as usize];
-        let _ = (s.first_step, s.len, &self.steps, s.name);
-        s.on_busy
+    fn run_commands(
+        &mut self,
+        mut queue: Vec<ScriptCommand>,
+        index: usize,
+        depth: u16,
+        time_ms: i32,
+        budget: &mut Budget,
+    ) {
+        let _ = time_ms;
+        let Some(command) = queue.get(index).copied() else {
+            queue.clear();
+            if self.commands.queue.is_empty() {
+                self.commands.queue = queue;
+            }
+            return;
+        };
+        // Remaining commands run after whatever this one starts.
+        self.work.push(Work::Commands(queue, index + 1, depth));
+        match command {
+            ScriptCommand::Detach(entity) => self.detach_entity(entity),
+            ScriptCommand::Emit(event) => {
+                self.push_emit(event, depth + 1, budget);
+            }
+        }
+    }
+
+    /// Queues one dispatch tree, or drops it at the recursion cap.
+    fn push_emit(&mut self, event: ScriptEvent, depth: u16, budget: &mut Budget) {
+        if depth > self.limits.max_recursion_depth as u16 {
+            budget.report.depth_capped += 1;
+            return;
+        }
+        let recipients = match event.target {
+            EventTarget::Entity(entity) => Recipients::Single(Some(entity)),
+            EventTarget::Global => Recipients::Single(None),
+            EventTarget::Group(group) => Recipients::Group {
+                group,
+                last: None,
+                source: None,
+            },
+        };
+        self.work.push(Work::Dispatch(DispatchFrame {
+            recipients,
+            event: event.event,
+            activator: event.activator,
+            depth,
+            current: None,
+            handler: 0,
+            started_any: false,
+        }));
+    }
+
+    fn dispatch(&mut self, mut frame: DispatchFrame, time_ms: i32, budget: &mut Budget) {
+        loop {
+            // Resolve the current recipient if needed.
+            if frame.current.is_none() {
+                match &mut frame.recipients {
+                    Recipients::Single(entity) => {
+                        frame.current = Some(*entity);
+                        frame.handler = 0;
+                    }
+                    Recipients::Group {
+                        group,
+                        last,
+                        source,
+                    } => {
+                        let members = self
+                            .groups
+                            .get(group.0 as usize)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        let next = members
+                            .iter()
+                            .copied()
+                            .find(|e| last.is_none_or(|l| *e > l));
+                        let Some(entity) = next else {
+                            return;
+                        };
+                        *last = Some(entity);
+                        if *source == Some(entity) {
+                            budget.report.self_skipped += 1;
+                            continue;
+                        }
+                        frame.current = Some(Some(entity));
+                        frame.handler = 0;
+                    }
+                }
+            }
+            let recipient = frame.current.expect("resolved above");
+            // Next handler for this event on the recipient.
+            let handler = match recipient {
+                Some(entity) => self.bound_at(entity).and_then(|at| {
+                    self.bound[at]
+                        .handlers
+                        .iter()
+                        .skip(frame.handler)
+                        .position(|(e, _)| *e == frame.event)
+                        .map(|off| {
+                            (
+                                frame.handler + off,
+                                self.bound[at].handlers[frame.handler + off].1,
+                            )
+                        })
+                }),
+                None => self
+                    .global_handlers
+                    .iter()
+                    .skip(frame.handler)
+                    .position(|(e, _)| *e == frame.event)
+                    .map(|off| {
+                        (
+                            frame.handler + off,
+                            self.global_handlers[frame.handler + off].1,
+                        )
+                    }),
+            };
+            let Some((handler_index, sequence)) = handler else {
+                // Recipient done. A Targets fan-out stops if its
+                // subject was detached during it (stock `!ent->inuse`).
+                if let Recipients::Group {
+                    source: Some(source),
+                    ..
+                } = frame.recipients
+                    && frame.started_any
+                    && self.bound_at(source).is_none()
+                {
+                    budget.report.source_detached += 1;
+                    return;
+                }
+                match frame.recipients {
+                    Recipients::Single(_) => return,
+                    Recipients::Group { .. } => {
+                        frame.current = None;
+                        continue;
+                    }
+                }
+            };
+            frame.handler = handler_index + 1;
+            if budget.dispatch_left == 0 {
+                budget.report.dispatch_capped += 1;
+                continue;
+            }
+            // OnBusy against a live cursor of the same sequence and
+            // subject.
+            let on_busy = self.sequences[sequence.0 as usize].on_busy;
+            let existing = self
+                .cursors
+                .iter()
+                .position(|c| c.live && c.sequence == sequence && c.subject == recipient);
+            if let Some(at) = existing {
+                match on_busy {
+                    OnBusy::Ignore => {
+                        budget.report.busy_ignored += 1;
+                        continue;
+                    }
+                    OnBusy::Restart => {
+                        self.cursors[at].live = false;
+                        let order = self.cursors[at].order;
+                        self.timers.retain(|o| *o != order);
+                        budget.report.restarted += 1;
+                    }
+                    OnBusy::Parallel => {}
+                }
+            }
+            if self.active() >= self.limits.max_active as usize {
+                budget.report.active_full += 1;
+                continue;
+            }
+            budget.dispatch_left -= 1;
+            budget.report.started += 1;
+            frame.started_any = true;
+            let order = self.next_order;
+            self.next_order = self.next_order.wrapping_add(1);
+            let cursor = Cursor {
+                sequence,
+                step: 0,
+                subject: recipient,
+                activator: frame.activator,
+                order,
+                wait: Wait::Ready,
+                live: true,
+                depth: frame.depth,
+                ready_at: time_ms,
+                wait_tick: self.tick_seq,
+            };
+            let at = match self.cursors.iter().position(|c| !c.live) {
+                Some(at) => {
+                    self.cursors[at] = cursor;
+                    at
+                }
+                None => {
+                    self.cursors.push(cursor);
+                    self.cursors.len() - 1
+                }
+            };
+            // This dispatch resumes after the started cursor yields.
+            self.work.push(Work::Dispatch(frame));
+            self.work.push(Work::Cursor(at));
+            return;
+        }
+    }
+
+    fn finish(&mut self, at: usize, aborted: bool, budget: &mut Budget) {
+        self.cursors[at].live = false;
+        if aborted {
+            budget.aborted += 1;
+        } else {
+            budget.finished += 1;
+        }
+    }
+
+    fn run_cursor<Ctx, R: ScriptRng>(
+        &mut self,
+        at: usize,
+        registry: &mut ActionRegistry<Ctx>,
+        ctx: &mut Ctx,
+        time_ms: i32,
+        rng: &mut R,
+        budget: &mut Budget,
+    ) {
+        loop {
+            let cursor = self.cursors[at];
+            if !cursor.live || cursor.wait != Wait::Ready {
+                return;
+            }
+            let sequence = self.sequences[cursor.sequence.0 as usize];
+            if cursor.step >= sequence.len {
+                self.finish(at, false, budget);
+                return;
+            }
+            // Budgets: tick work (depth 0) charges the tick budget;
+            // dispatch work charges both the per-emit step budget and,
+            // inside a tick, the tick budget too.
+            let tick_left = budget.tick_steps_left.unwrap_or(u32::MAX);
+            if tick_left == 0 {
+                budget.budget_exhausted = true;
+                self.cursors[at].wait_tick = self.tick_seq;
+                return;
+            }
+            if cursor.depth > 0 && budget.emit_steps_left == 0 {
+                budget.report.step_capped += 1;
+                self.cursors[at].wait_tick = self.tick_seq;
+                return;
+            }
+            if let Some(left) = &mut budget.tick_steps_left {
+                *left -= 1;
+            }
+            if cursor.depth > 0 {
+                budget.emit_steps_left -= 1;
+            }
+            budget.report.steps += 1;
+            let op = self.steps[sequence.first_step as usize + cursor.step as usize];
+            match op {
+                StepOp::Call(action, slice) => {
+                    let outcome = if (action.0 as usize) < registry.action_count() {
+                        let mut invocation = Invocation {
+                            subject: cursor.subject,
+                            activator: cursor.activator,
+                            params: ValidatedParams {
+                                values: &self.params[slice.start as usize
+                                    ..slice.start as usize + slice.len as usize],
+                                strings: &self.strings,
+                            },
+                            time_ms,
+                            groups: GroupView {
+                                groups: &self.groups,
+                            },
+                            commands: &mut self.commands,
+                        };
+                        registry.invoke(action, ctx, &mut invocation)
+                    } else {
+                        // A registry other than the one load compiled
+                        // against: abort rather than panic.
+                        crate::registry::StepOutcome::Abort
+                    };
+                    let queue = core::mem::take(&mut self.commands.queue);
+                    match outcome {
+                        crate::registry::StepOutcome::Done => {
+                            self.cursors[at].step += 1;
+                            if self.cursors[at].live && self.cursors[at].step >= sequence.len {
+                                self.finish(at, false, budget);
+                            } else if self.cursors[at].live {
+                                self.work.push(Work::Cursor(at));
+                            }
+                            if !queue.is_empty() {
+                                self.work.push(Work::Commands(queue, 0, cursor.depth));
+                            } else if self.commands.queue.is_empty() {
+                                self.commands.queue = queue;
+                            }
+                            return;
+                        }
+                        crate::registry::StepOutcome::Pending => {
+                            self.cursors[at].wait = Wait::Pending;
+                            self.cursors[at].wait_tick = self.tick_seq;
+                            self.cursors[at].ready_at = time_ms;
+                            if !queue.is_empty() {
+                                self.work.push(Work::Commands(queue, 0, cursor.depth));
+                            } else if self.commands.queue.is_empty() {
+                                self.commands.queue = queue;
+                            }
+                            return;
+                        }
+                        crate::registry::StepOutcome::Abort => {
+                            self.finish(at, true, budget);
+                            if !queue.is_empty() {
+                                self.work.push(Work::Commands(queue, 0, cursor.depth));
+                            } else if self.commands.queue.is_empty() {
+                                self.commands.queue = queue;
+                            }
+                            return;
+                        }
+                    }
+                }
+                StepOp::WaitMs(wait) => {
+                    self.cursors[at].step += 1;
+                    self.schedule_wait(at, time_ms.saturating_add(wait));
+                    return;
+                }
+                StepOp::WaitRange { min_ms, max_ms } => {
+                    let wait = crate::timer::draw_range(rng, min_ms, max_ms);
+                    self.cursors[at].step += 1;
+                    self.schedule_wait(at, time_ms.saturating_add(wait));
+                    return;
+                }
+                StepOp::WaitStock { wait_s, random_s } => {
+                    let crandom = rng.crandom_stock();
+                    let due = crate::timer::stock_next_think(time_ms, wait_s, random_s, crandom);
+                    self.cursors[at].step += 1;
+                    self.schedule_wait(at, due);
+                    return;
+                }
+                StepOp::Emit {
+                    target,
+                    event,
+                    pick_one,
+                } => {
+                    self.cursors[at].step += 1;
+                    if self.cursors[at].step >= sequence.len {
+                        // Tail emit: the sequence is done once the
+                        // dispatch returns, so finish now. Otherwise
+                        // an OnBusy::Ignore sequence emitting to itself
+                        // as its last step (stock func_timer) would
+                        // ignore its own re-arm.
+                        self.finish(at, false, budget);
+                    } else {
+                        // The emitting cursor resumes after dispatch.
+                        self.work.push(Work::Cursor(at));
+                    }
+                    self.emit_step(cursor, target, event, pick_one, rng, budget);
+                    return;
+                }
+                StepOp::Reg { reg, op } => {
+                    self.cursors[at].step += 1;
+                    if let Some(value) = self.register_value(reg, cursor.subject) {
+                        let kind = if reg.entity_scope {
+                            self.entity_regs_info[reg.index as usize].kind
+                        } else {
+                            self.global_regs[reg.index as usize].kind
+                        };
+                        let next = crate::program::apply_reg_op(kind, value, op);
+                        let _ = self.write_register(reg, cursor.subject, next);
+                    }
+                }
+                StepOp::Guard { reg, pred, on_fail } => {
+                    let value = self.register_value(reg, cursor.subject);
+                    if value.is_some_and(|v| crate::program::test_pred(v, pred)) {
+                        self.cursors[at].step += 1;
+                    } else {
+                        match on_fail {
+                            Some(to) => self.cursors[at].step = to,
+                            None => {
+                                self.finish(at, true, budget);
+                                return;
+                            }
+                        }
+                    }
+                }
+                StepOp::BranchIf { reg, pred, to } => {
+                    let value = self.register_value(reg, cursor.subject);
+                    if value.is_some_and(|v| crate::program::test_pred(v, pred)) {
+                        self.cursors[at].step = to;
+                    } else {
+                        self.cursors[at].step += 1;
+                    }
+                }
+                StepOp::WaitWhile { reg, pred } => {
+                    let value = self.register_value(reg, cursor.subject);
+                    if value.is_some_and(|v| crate::program::test_pred(v, pred)) {
+                        self.cursors[at].wait = Wait::While;
+                        self.cursors[at].wait_tick = self.tick_seq;
+                        self.cursors[at].ready_at = time_ms;
+                        return;
+                    }
+                    self.cursors[at].step += 1;
+                }
+                StepOp::Halt => {
+                    self.finish(at, false, budget);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn schedule_wait(&mut self, at: usize, due: i32) {
+        self.cursors[at].wait = Wait::Until;
+        self.cursors[at].wait_tick = self.tick_seq;
+        self.cursors[at].ready_at = due;
+        let order = self.cursors[at].order;
+        if self.timers.schedule(due, order).is_err() {
+            // Only reachable if dead cursors' timers filled the queue
+            // (cancels retain theirs away, so this is belt and braces):
+            // drop dead entries and retry, else stay ready next tick.
+            let live: Vec<u32> = self
+                .cursors
+                .iter()
+                .filter(|c| c.live)
+                .map(|c| c.order)
+                .collect();
+            self.timers.retain(|o| live.contains(o));
+            if self.timers.schedule(due, order).is_err() {
+                self.cursors[at].wait = Wait::Ready;
+            }
+        }
+    }
+
+    fn emit_step<R: ScriptRng>(
+        &mut self,
+        cursor: Cursor,
+        target: Target,
+        event: EventId,
+        pick_one: bool,
+        rng: &mut R,
+        budget: &mut Budget,
+    ) {
+        let depth = cursor.depth + 1;
+        if depth > self.limits.max_recursion_depth as u16 {
+            budget.report.depth_capped += 1;
+            return;
+        }
+        let frame = |recipients| DispatchFrame {
+            recipients,
+            event,
+            activator: cursor.activator,
+            depth,
+            current: None,
+            handler: 0,
+            started_any: false,
+        };
+        match target {
+            Target::Subject => {
+                if let Some(subject) = cursor.subject {
+                    self.work
+                        .push(Work::Dispatch(frame(Recipients::Single(Some(subject)))));
+                }
+            }
+            Target::Activator => {
+                if let Some(activator) = cursor.activator {
+                    self.work
+                        .push(Work::Dispatch(frame(Recipients::Single(Some(activator)))));
+                }
+            }
+            Target::Global => {
+                self.work
+                    .push(Work::Dispatch(frame(Recipients::Single(None))));
+            }
+            Target::Group(group) => {
+                if pick_one {
+                    self.pick_one(group, frame, rng);
+                } else {
+                    self.work.push(Work::Dispatch(frame(Recipients::Group {
+                        group,
+                        last: None,
+                        source: None,
+                    })));
+                }
+            }
+            Target::Targets => {
+                let Some(subject) = cursor.subject else {
+                    return;
+                };
+                let Some(group) = self.bound_at(subject).and_then(|at| self.bound[at].target)
+                else {
+                    return;
+                };
+                if pick_one {
+                    self.pick_one(group, frame, rng);
+                } else {
+                    self.work.push(Work::Dispatch(frame(Recipients::Group {
+                        group,
+                        last: None,
+                        source: Some(subject),
+                    })));
+                }
+            }
+        }
+    }
+
+    /// Stock `G_PickTarget`: one of the first 32 members,
+    /// `draw % n`, subject not excluded, no draw when empty.
+    fn pick_one<R: ScriptRng>(
+        &mut self,
+        group: GroupId,
+        frame: impl FnOnce(Recipients) -> DispatchFrame,
+        rng: &mut R,
+    ) {
+        let members = self
+            .groups
+            .get(group.0 as usize)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let n = members.len().min(32);
+        if n == 0 {
+            return;
+        }
+        let chosen = members[(rng.next_u32() % n as u32) as usize];
+        self.work
+            .push(Work::Dispatch(frame(Recipients::Single(Some(chosen)))));
     }
 }

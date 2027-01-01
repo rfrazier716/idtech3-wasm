@@ -83,7 +83,6 @@ pub enum RegistryError {
 /// One registered action: its spec and handler.
 struct Entry<Ctx> {
     spec: ActionSpec,
-    #[expect(dead_code, reason = "scaffold: called by the 8b runtime fill")]
     handler: Box<dyn ActionHandler<Ctx>>,
 }
 
@@ -371,7 +370,6 @@ impl<Ctx> ActionRegistry<Ctx> {
         }
     }
 
-    #[expect(dead_code, reason = "scaffold: called by the 8b runtime fill")]
     pub(crate) fn invoke(
         &mut self,
         id: ActionId,
