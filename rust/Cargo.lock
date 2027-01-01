@@ -261,6 +261,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "vfx"
+version = "0.0.0"
+dependencies = [
+ "deterministic-math",
+ "idt3-contracts",
+ "sync",
+]
+
+[[package]]
 name = "world-entities"
 version = "0.0.0"
 dependencies = [

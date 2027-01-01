@@ -232,6 +232,20 @@ path = "rust/ui"
 tier = "sdk"
 deps = ["contracts"]
 
+# SDK vfx (#211): client-only transient effects over game-owned state:
+# bounded oldest-evicting effect pools, fade and scale curves, fragment
+# bounce over the caller's trace closure, back-to-front depth order,
+# billboard and ribbon polygons through Scene::add_poly, and a
+# wall-decal lifetime pool over polygons the caller clipped. Contracts
+# for Scene, SceneVertex and TraceResult, deterministic-math for vector
+# and roll math, and sync for the Trajectory fragments follow (the
+# second sdk -> sdk edge; sync names no sdk crate, so no cycle). Never
+# linked into the product until a game names it.
+[crate.vfx]
+path = "rust/vfx"
+tier = "sdk"
+deps = ["contracts", "deterministic-math", "sync"]
+
 # Native proof game (S4, #203): push-cube server and client in
 # the game tier, separate crates so the server side cannot name
 # the client side (game-sides rule). Each depends on contracts
