@@ -247,7 +247,7 @@ def check_policy_paths(repo: Repo):
             errors.append(f"crate.{name}: policy path {crate['path']} "
                           "does not exist; remove the entry or land "
                           "the crate")
-        for dep in crate.get("deps", []):
+        for dep in crate.get("deps", []) + crate.get("dev_deps", []):
             if dep not in repo.crates:
                 errors.append(f"crate.{name}: dependency {dep} is not "
                               "a listed crate")
@@ -266,7 +266,13 @@ def check_dependency_direction(repo: Repo):
                 continue  # third-party: check_dependencies_approved
             edges += 1
             target = repo.rel(dep["path"])
-            if repo.by_path.get(target) not in repo.crates[name]["deps"]:
+            # `deps` grants normal and build edges; `dev_deps`
+            # grants dev edges only, so a crate whose tests use a
+            # sibling cannot quietly link it into the library.
+            allowed = list(repo.crates[name].get("deps", []))
+            if dep["kind"] == "dev":
+                allowed += repo.crates[name].get("dev_deps", [])
+            if repo.by_path.get(target) not in allowed:
                 kind = f" ({dep['kind']} dependency)" if dep["kind"] else ""
                 errors.append(f"{name} -> {repo.by_path.get(target, target)} "
                               f"is not an allowed edge{kind}")
@@ -723,7 +729,7 @@ def tier_edges(repo: Repo) -> list[tuple[str, str, str]]:
             if target is not None:
                 found.setdefault((name, target), set()).add(dep["kind"] or "normal")
     for name, crate in repo.crates.items():
-        for dep in crate.get("deps", []):
+        for dep in crate.get("deps", []) + crate.get("dev_deps", []):
             if dep in repo.crates:
                 found.setdefault((name, dep), set())
     return [(a, b, f"{', '.join(sorted(kinds))} dependency" if kinds
@@ -734,8 +740,10 @@ def tier_edges(repo: Repo) -> list[tuple[str, str, str]]:
 def check_tier_direction(repo: Repo):
     """Every edge between listed crates stays inside its tier's deps.
 
-    From the [tier.*] tables: contracts depends only on contracts; core cannot depend on legacy, sdk or game; sdk cannot
-    depend on game or legacy. check_dependency_direction stays the
+    From the [tier.*] tables: contracts depends only on contracts;
+    foundation depends on no local crate, and contracts may not name
+    it; core cannot depend on legacy, sdk or game; sdk cannot depend
+    on game or legacy. check_dependency_direction stays the
     per-crate rule; this one bounds what any per-crate deps list may
     grant, so a deps list that names a forbidden tier fails too.
     """
@@ -807,9 +815,9 @@ def check_game_sides(repo: Repo):
 
 
 def check_deterministic_tiers(repo: Repo):
-    """Crates in a deterministic tier (contracts, game) are no_std
-    plus alloc, forbid(unsafe_code), have no statics at all, and
-    resolve no [dependencies] nondeterministic crate.
+    """Crates in a deterministic tier (contracts, foundation, sdk,
+    game) are no_std plus alloc, forbid(unsafe_code), have no statics
+    at all, and resolve no [dependencies] nondeterministic crate.
 
     Stricter than the engine-wide checks: the policy flags std and
     unsafe may not exempt these crates, an immutable static is

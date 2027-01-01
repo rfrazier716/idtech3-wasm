@@ -1,8 +1,10 @@
 # Policy for tools/check-rust-guardrails.py. Loosening it is
 # an architecture decision: say why in the commit message.
 
-# Every crate that may exist, and the local crates it may depend on (build
-# and dev dependencies included). Source: rust/README.md, "Dependency
+# Every crate that may exist, and the local crates it may depend on.
+# `deps` grants normal and build edges; `dev_deps` grants dev edges
+# only, for a crate whose tests use a sibling its library must not
+# link. Source: rust/README.md, "Dependency
 # direction". A listed crate must exist (policy paths check);
 # add the entry in the commit that lands the crate. An unlisted one is rejected.
 #   std = true     may use std. All others are no_std and must build for
@@ -28,25 +30,37 @@
 deps = ["contracts"]
 deterministic = true
 
+# Foundation: stateless deterministic arithmetic under engine core and
+# the SDK alike. Depends on no local crate, not even contracts or
+# another foundation crate (its Vec3 is the same [f32; 3]); contracts
+# may not name it, so no permanent surface depends on it. Every other
+# tier may. Not deletable, like contracts: removing the sdk or game
+# tier leaves it in place.
+[tier.foundation]
+deps = []
+deterministic = true
+
 [tier.core]
-deps = ["contracts", "core"]
+deps = ["contracts", "foundation", "core"]
 
 # Legacy may use core: it implements core interfaces for the QVM.
 [tier.legacy]
-deps = ["contracts", "core", "legacy"]
+deps = ["contracts", "foundation", "core", "legacy"]
 
+# SDK: reusable mechanism over game-owned state, deletable; no
+# engine authority, no game policy (rust/README.md, "Engine and SDK").
 [tier.sdk]
-deps = ["contracts", "sdk"]
-reserved = true
+deps = ["contracts", "foundation", "sdk"]
+deterministic = true
 
 # Game -> game is narrowed to the crate's own game by the game-isolation
 # rule, and a server side may not name its own client side.
 [tier.game]
-deps = ["contracts", "sdk", "game"]
+deps = ["contracts", "foundation", "sdk", "game"]
 deterministic = true
 
 [tier.app]
-deps = ["contracts", "core", "legacy", "sdk", "game", "app"]
+deps = ["contracts", "foundation", "core", "legacy", "sdk", "game", "app"]
 
 # The QVM ABI and stock wire layout (entityState_t, playerState_t):
 # the shared types every tier names, so contracts.
@@ -61,6 +75,13 @@ deps = []
 path = "rust/contracts"
 tier = "contracts"
 deps = ["abi"]
+
+# Correctly rounded sqrt, deterministic sin/cos and exp2, lerp and
+# Vec3 arithmetic, bits pinned on every target. Depends on nothing.
+[crate.deterministic-math]
+path = "rust/deterministic-math"
+tier = "foundation"
+deps = []
 
 [crate.formats]
 path = "rust/formats"
@@ -144,6 +165,106 @@ path = "rust/runtime"
 tier = "legacy"
 deps = ["abi", "contracts", "engine", "formats", "qvm", "vfs", "collision", "netcode", "audio", "render", "bots", "server", "client", "cbot", "script"]
 std = true
+
+# SDK movement (#205): swept character kinematics over game-owned
+# state and a caller trace closure. Contracts for Vec3 and the trace
+# result, deterministic-math for the arithmetic; never linked into
+# the product until a game names it.
+[crate.movement]
+path = "rust/movement"
+tier = "sdk"
+deps = ["contracts", "deterministic-math"]
+
+# SDK sync (#206): trajectories, predictable event rings, snapshot
+# interpolation timeline and prediction replay over game-owned state.
+# Contracts for the Snapshots view, UserCmd, EntityNum and Vec3,
+# deterministic-math for trig, exp2 and lerp; no movement edge (the
+# game's step closure calls movement itself).
+[crate.sync]
+path = "rust/sync"
+tier = "sdk"
+deps = ["contracts", "deterministic-math"]
+
+# SDK antilag (#207): per-slot entity history, sandwich interpolation,
+# range and corridor culling, and scoped rewind with guaranteed
+# restore over game-owned state. Contracts for Vec3,
+# deterministic-math for lerp; no movement or sync edge (no trig or
+# square roots needed, and the game's own closures apply and restore
+# entities).
+[crate.antilag]
+path = "rust/antilag"
+tier = "sdk"
+deps = ["contracts", "deterministic-math"]
+
+# SDK anim (#208): frame-indexed clip timelines and swing damping over
+# SceneEntity frames (layer 1), and skeletal rig/clip-set loading from
+# anim's own versioned blob, N-layer masked pose evaluation, sockets,
+# palettes and relative-space hit boxes (layer 2; anim's own types, no
+# contract status until #116). Contracts for Vec3 and SceneEntity,
+# deterministic-math for the shared rotation math; no edge to another
+# sdk crate.
+[crate.anim]
+path = "rust/anim"
+tier = "sdk"
+deps = ["contracts", "deterministic-math"]
+
+# SDK world-entities (#209): zero-copy BSP entity-lump parsing with
+# stock and strict typed fields, targetname lookup, the shared rider
+# transform and the jump-pad apex solver (slice 5a); binary, train,
+# rotating, bobbing and pendulum movers emitting sync trajectories, and
+# atomic mover-team pushing with rollback over the game's PushWorld
+# (slice 5b). Contracts for Vec3 and EntityNum, deterministic-math for
+# the shared angle and sqrt math, and sync for its Trajectory: movers
+# emit the one trajectory type the client predicts with. The first
+# sdk -> sdk edge; sync names no sdk crate, so there is no cycle.
+[crate.world-entities]
+path = "rust/world-entities"
+tier = "sdk"
+deps = ["contracts", "deterministic-math", "sync"]
+
+# SDK ui (#210): aspect-aware virtual canvas with anchors and inverse
+# cursor projection, rect/bar/glyph text drawing with Quake color
+# escapes and measurement, and widget steppers over game-owned state
+# returning typed actions. Contracts only (Draw2d, DisplayConfig,
+# KeyEvent, PointerEvent, ShaderHandle, Font); no foundation edge, its
+# arithmetic is plain f32 scale and bias, and no sdk edge. Client side,
+# never linked into the product until a game names it.
+[crate.ui]
+path = "rust/ui"
+tier = "sdk"
+deps = ["contracts"]
+
+# SDK vfx (#211): client-only transient effects over game-owned state:
+# bounded oldest-evicting effect pools, fade and scale curves, fragment
+# bounce over the caller's trace closure, back-to-front depth order,
+# billboard and ribbon polygons through Scene::add_poly, and a
+# wall-decal lifetime pool over polygons the caller clipped. Contracts
+# for Scene, SceneVertex and TraceResult, deterministic-math for vector
+# and roll math, and sync for the Trajectory fragments follow (the
+# second sdk -> sdk edge; sync names no sdk crate, so no cycle). Never
+# linked into the product until a game names it.
+[crate.vfx]
+path = "rust/vfx"
+tier = "sdk"
+deps = ["contracts", "deterministic-math", "sync"]
+
+# SDK map-scripting (#212): server-only map orchestration from
+# build-time typed game callbacks plus map data (callbacks plus data,
+# no interpreter): action/event registry with typed schemas, a
+# versioned JSON behavior catalog for Caulk, load-time validation of
+# lump bindings, a companion file and game-built sequences under
+# Strict/Lenient policies, cycle-guarded routing, deterministic waits
+# over a caller PRNG, bounded registers with guards, and cooperative
+# sequences under step budgets. Contracts for EntityNum and Vec3. The
+# world-entities edge is a dev-dependency only: the consumer test walks
+# a stock lump as a game would; the library names no sdk crate, so a
+# companion-only game need not link world-entities. Never linked into
+# the product until a game names it.
+[crate.map-scripting]
+path = "rust/map-scripting"
+tier = "sdk"
+deps = ["contracts"]
+dev_deps = ["world-entities"]
 
 # Native proof game (S4, #203): push-cube server and client in
 # the game tier, separate crates so the server side cannot name
@@ -343,8 +464,8 @@ banned = [
     "slotmap", "generational-arena", "thunderdome",
 ]
 # Banned from the resolved dependency graph of deterministic tiers
-# (contracts, game): entropy, wall clocks, threads, seeded-per-process
-# hashing. Time and randomness are inputs (rust/README.md, Interfaces).
+# (contracts, foundation, sdk, game): entropy, wall clocks, threads,
+# seeded-per-process hashing. Time and randomness are inputs (rust/README.md, Interfaces).
 nondeterministic = [
     "getrandom", "rand", "fastrand", "ahash",
     "instant", "web-time", "chrono", "time",

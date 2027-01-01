@@ -1,0 +1,14 @@
+[package]
+name = "antilag"
+version = "0.0.0"
+description = "SDK: per-slot entity history, sandwich interpolation, range and corridor culling, and scoped rewind with guaranteed restore for lag-compensated hit registration"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "antilag"
+
+[dependencies]
+contracts = { package = "idt3-contracts", path = "../contracts" }
+deterministic-math = { path = "../deterministic-math" }

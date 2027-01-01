@@ -1,0 +1,15 @@
+[package]
+name = "vfx"
+version = "0.0.0"
+description = "SDK: bounded oldest-evicting client effect pools, fade and scale curves, fragment bounce over a caller trace, depth ordering, billboard and ribbon polygons, and a wall-decal lifetime pool over caller-clipped polygons"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "vfx"
+
+[dependencies]
+contracts = { package = "idt3-contracts", path = "../contracts" }
+deterministic-math = { path = "../deterministic-math" }
+sync = { path = "../sync" }
