@@ -1,0 +1,19 @@
+[package]
+name = "map-scripting"
+version = "0.0.0"
+description = "SDK: server-side map orchestration from build-time typed game callbacks and map data: action registry and catalog, load-time validation, cycle-guarded trigger and relay routing, deterministic timers, bounded registers with guards, and cooperative yielding sequences. Callbacks plus data, no interpreter"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "map_scripting"
+
+[dependencies]
+contracts = { package = "idt3-contracts", path = "../contracts" }
+
+# Test-only: the consumer fixture walks a stock entity lump the way a
+# game would before handing key/value pairs to the crate. The library
+# itself never names world-entities.
+[dev-dependencies]
+world-entities = { path = "../world-entities" }

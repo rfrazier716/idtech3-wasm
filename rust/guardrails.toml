@@ -246,6 +246,23 @@ path = "rust/vfx"
 tier = "sdk"
 deps = ["contracts", "deterministic-math", "sync"]
 
+# SDK map-scripting (#212): server-only map orchestration from
+# build-time typed game callbacks plus map data (callbacks plus data,
+# no interpreter): action/event registry with typed schemas, a
+# versioned JSON behavior catalog for Caulk, load-time validation of
+# lump bindings, a companion file and game-built sequences under
+# Strict/Lenient policies, cycle-guarded routing, deterministic waits
+# over a caller PRNG, bounded registers with guards, and cooperative
+# sequences under step budgets. Contracts for EntityNum and Vec3. The
+# world-entities edge is a dev-dependency only: the consumer test walks
+# a stock lump as a game would; the library names no sdk crate, so a
+# companion-only game need not link world-entities. Never linked into
+# the product until a game names it.
+[crate.map-scripting]
+path = "rust/map-scripting"
+tier = "sdk"
+deps = ["contracts", "world-entities"]
+
 # Native proof game (S4, #203): push-cube server and client in
 # the game tier, separate crates so the server side cannot name
 # the client side (game-sides rule). Each depends on contracts
