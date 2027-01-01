@@ -196,6 +196,12 @@ unsafe impl GlobalAlloc for HeapAllocator {
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         with_heap(|heap| heap.dealloc(ptr as usize, layout));
     }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        with_heap(|heap| heap.realloc(ptr as usize, layout, new_size))
+            .map(|addr| addr as *mut u8)
+            .unwrap_or(core::ptr::null_mut())
+    }
 }
 
 #[global_allocator]

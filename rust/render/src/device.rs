@@ -21,10 +21,21 @@ use crate::programs::{
 /// Number of texture image units tracked in the state shadow.
 const TRACKED_UNITS: usize = 8;
 
-/// Uniform locations tracked per program in the uniform shadow. Locations
-/// at or past this bound bypass the shadow and always upload; compiled
-/// programs here expose well under this many active uniforms.
-const TRACKED_UNIFORM_LOCS: usize = 64;
+/// Uniform shadow for one program. GL retains uniform values per program
+/// across program switches, so the shadow does too; it is dropped only
+/// when the programs themselves are released (shutdown), after which a
+/// reused handle names a fresh program with default uniform values.
+///
+/// Keyed by raw `UniformLoc` id rather than indexed into a fixed `0..64`
+/// array: WebGL hosts intern `WebGLUniformLocation` objects globally
+/// across programs, so later-compiled programs receive ids well past 64.
+/// Each compiled program exposes at most ~35 active uniforms, so the
+/// compact `locs` array fits in a couple of cache lines.
+struct ProgramUniforms {
+    program: ProgramHandle,
+    locs: Vec<i32>,
+    values: Vec<UniformValue>,
+}
 
 /// Last value uploaded to one uniform location, compared by bit pattern so
 /// NaN payloads and signed zero behave exactly as re-uploading would.
@@ -39,15 +50,6 @@ enum UniformValue {
 
 fn float_bits<const N: usize>(v: [f32; N]) -> [u32; N] {
     v.map(f32::to_bits)
-}
-
-/// Uniform shadow for one program. GL retains uniform values per program
-/// across program switches, so the shadow does too; it is dropped only
-/// when the programs themselves are released (shutdown), after which a
-/// reused handle names a fresh program with default uniform values.
-struct ProgramUniforms {
-    program: ProgramHandle,
-    values: [Option<UniformValue>; TRACKED_UNIFORM_LOCS],
 }
 
 /// Initial capacity of the dynamic vertex and index stream buffers.
@@ -277,14 +279,13 @@ impl StreamFormat {
 }
 
 /// Dynamic vertex stream with reusable serialization scratch space.
-/// Indices live in the device index cache (see `CachedIndexBuffer`);
-/// this stream only remembers which cached buffer its VAO last named.
+/// Indices live in the device [`IndexCache`]; this stream only remembers
+/// which cached buffer its VAO last named.
 struct DynamicStream {
     format: StreamFormat,
     vao: VaoHandle,
     vbo: BufferHandle,
     bound_element: BufferHandle,
-    vert_cap: usize,
     vertex_bytes: Vec<u8>,
     index_bytes: Vec<u8>,
 }
@@ -295,20 +296,154 @@ struct DynamicStream {
 /// same order), so caching the uploaded buffer by content replaces
 /// the per-batch index `buffer_sub_data` with a bind on a hit. The
 /// hash only picks candidates; equality is verified exactly, so a
-/// collision costs a miss, never wrong geometry. Entries evict
-/// round-robin past the cap. Like the other Device shadows, this
-/// assumes no context-loss restore path reuses handles underneath
-/// it; shutdown deletes every cached buffer.
+/// collision costs a miss, never wrong geometry. Entries evict with
+/// a second-chance (clock) bit past the cap and **reuse** the evicted
+/// GPU buffer handle via `buffer_data` instead of churning
+/// `delete_buffer`/`create_buffer` pairs every frame. Like the other
+/// Device shadows, this assumes no context-loss restore path reuses
+/// handles underneath it; shutdown deletes every cached buffer.
 struct CachedIndexBuffer {
     hash: u64,
     indices: Vec<u16>,
     buffer: BufferHandle,
+    used: bool,
 }
 
 /// Index-cache capacity. A frame uploads ~171 batches; two frames of
 /// distinct batches fit, so steady-state batches stay resident while
 /// camera movement churns a bounded set.
 const INDEX_CACHE_CAP: usize = 384;
+/// Open-addressed hash table over `entries` (load factor <= 37.5%).
+const INDEX_BUCKET_COUNT: usize = 1024;
+const INDEX_BUCKET_MASK: usize = INDEX_BUCKET_COUNT - 1;
+
+struct IndexCache {
+    entries: Vec<CachedIndexBuffer>,
+    clock_hand: usize,
+    /// `0` = empty, `idx + 1` = index into `entries`.
+    buckets: [u16; INDEX_BUCKET_COUNT],
+}
+
+impl IndexCache {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            clock_hand: 0,
+            buckets: [0; INDEX_BUCKET_COUNT],
+        }
+    }
+
+    fn insert_bucket(&mut self, hash: u64, entry_idx: usize) {
+        let mut pos = (hash as usize) & INDEX_BUCKET_MASK;
+        while self.buckets[pos] != 0 {
+            pos = (pos + 1) & INDEX_BUCKET_MASK;
+        }
+        self.buckets[pos] = (entry_idx + 1) as u16;
+    }
+
+    fn remove_bucket(&mut self, hash: u64, entry_idx: usize) {
+        let target = (entry_idx + 1) as u16;
+        let mut pos = (hash as usize) & INDEX_BUCKET_MASK;
+        while self.buckets[pos] != target {
+            pos = (pos + 1) & INDEX_BUCKET_MASK;
+        }
+        // Tombstone-free backward-shift deletion.
+        let mut hole = pos;
+        let mut cur = (hole + 1) & INDEX_BUCKET_MASK;
+        while self.buckets[cur] != 0 {
+            let idx = (self.buckets[cur] - 1) as usize;
+            let home = (self.entries[idx].hash as usize) & INDEX_BUCKET_MASK;
+            let dist_cur = cur.wrapping_sub(home) & INDEX_BUCKET_MASK;
+            let dist_hole = hole.wrapping_sub(home) & INDEX_BUCKET_MASK;
+            if dist_hole < dist_cur {
+                self.buckets[hole] = self.buckets[cur];
+                hole = cur;
+            }
+            cur = (cur + 1) & INDEX_BUCKET_MASK;
+        }
+        self.buckets[hole] = 0;
+    }
+
+    fn lookup(&mut self, hash: u64, indices: &[u16]) -> Option<BufferHandle> {
+        let mut pos = (hash as usize) & INDEX_BUCKET_MASK;
+        while self.buckets[pos] != 0 {
+            let idx = (self.buckets[pos] - 1) as usize;
+            let entry = &mut self.entries[idx];
+            if entry.hash == hash && entry.indices == indices {
+                entry.used = true;
+                return Some(entry.buffer);
+            }
+            pos = (pos + 1) & INDEX_BUCKET_MASK;
+        }
+        None
+    }
+
+    /// Insert or reuse an evicted slot for `(hash, indices)`.
+    /// Returns `(buffer, reused)` where `reused` is `Some(buffer)` when an
+    /// existing GPU buffer handle was overwritten in-place.
+    fn insert_or_reuse(
+        &mut self,
+        gpu: &mut impl Gpu,
+        hash: u64,
+        indices: &[u16],
+        index_bytes: &[u8],
+    ) -> (BufferHandle, Option<BufferHandle>) {
+        if self.entries.len() < INDEX_CACHE_CAP {
+            let buffer = gpu.create_buffer();
+            gpu.bind_buffer(BufferKind::ElementArray, buffer);
+            gpu.buffer_data(
+                BufferKind::ElementArray,
+                index_bytes,
+                BufferUsage::DynamicDraw,
+            );
+            let idx = self.entries.len();
+            self.entries.push(CachedIndexBuffer {
+                hash,
+                indices: indices.to_vec(),
+                buffer,
+                used: true,
+            });
+            self.insert_bucket(hash, idx);
+            (buffer, None)
+        } else {
+            // Second-chance (clock) eviction: hot static batches survive
+            // transient particle/mark churn.
+            let slot = loop {
+                let idx = self.clock_hand;
+                self.clock_hand = (idx + 1) % INDEX_CACHE_CAP;
+                if self.entries[idx].used {
+                    self.entries[idx].used = false;
+                } else {
+                    break idx;
+                }
+            };
+            let old_hash = self.entries[slot].hash;
+            let buffer = self.entries[slot].buffer;
+            self.remove_bucket(old_hash, slot);
+            gpu.bind_buffer(BufferKind::ElementArray, buffer);
+            gpu.buffer_data(
+                BufferKind::ElementArray,
+                index_bytes,
+                BufferUsage::DynamicDraw,
+            );
+            let entry = &mut self.entries[slot];
+            entry.hash = hash;
+            entry.indices.clear();
+            entry.indices.extend_from_slice(indices);
+            entry.used = true;
+            self.insert_bucket(hash, slot);
+            (buffer, Some(buffer))
+        }
+    }
+
+    fn release(&mut self, gpu: &mut impl Gpu) {
+        for entry in self.entries.drain(..) {
+            gpu.delete_buffer(entry.buffer);
+        }
+        self.clock_hand = 0;
+        self.buckets.fill(0);
+    }
+}
 
 fn hash_indices(indices: &[u16]) -> u64 {
     // FNV-1a over the index words, length folded in first so prefix
@@ -411,7 +546,6 @@ impl DynamicStream {
             vao,
             vbo,
             bound_element: BufferHandle(0),
-            vert_cap: STREAM_VERT_CAP,
             vertex_bytes: Vec::with_capacity(STREAM_VERT_CAP * format.stride()),
             index_bytes: Vec::with_capacity(STREAM_INDEX_CAP * 2),
         }
@@ -421,94 +555,92 @@ impl DynamicStream {
         &mut self,
         gpu: &mut impl Gpu,
         shadow: &mut BindShadow,
-        index_cache: &mut Vec<CachedIndexBuffer>,
-        index_cache_next: &mut usize,
+        index_cache: &mut IndexCache,
         verts: &[StreamVertex],
         indices: &[u16],
-    ) {
-        self.vertex_bytes.clear();
-        self.vertex_bytes
-            .reserve(verts.len() * self.format.stride());
-        for v in verts {
-            for f in v.xyz {
-                self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
+    ) -> Option<BufferHandle> {
+        let stride = self.format.stride();
+        self.vertex_bytes.resize(verts.len() * stride, 0);
+        if self.format == StreamFormat::Full {
+            for (v, dst) in verts.iter().zip(
+                self.vertex_bytes
+                    .as_chunks_mut::<{ StreamVertex::STRIDE }>()
+                    .0,
+            ) {
+                dst[0..4].copy_from_slice(&v.xyz[0].to_le_bytes());
+                dst[4..8].copy_from_slice(&v.xyz[1].to_le_bytes());
+                dst[8..12].copy_from_slice(&v.xyz[2].to_le_bytes());
+                dst[12..16].copy_from_slice(&v.st[0].to_le_bytes());
+                dst[16..20].copy_from_slice(&v.st[1].to_le_bytes());
+                dst[20..24].copy_from_slice(&v.lightmap[0].to_le_bytes());
+                dst[24..28].copy_from_slice(&v.lightmap[1].to_le_bytes());
+                dst[28..32].copy_from_slice(&v.normal[0].to_le_bytes());
+                dst[32..36].copy_from_slice(&v.normal[1].to_le_bytes());
+                dst[36..40].copy_from_slice(&v.normal[2].to_le_bytes());
+                dst[40..44].copy_from_slice(&v.tangent[0].to_le_bytes());
+                dst[44..48].copy_from_slice(&v.tangent[1].to_le_bytes());
+                dst[48..52].copy_from_slice(&v.tangent[2].to_le_bytes());
+                dst[52..56].copy_from_slice(&v.tangent[3].to_le_bytes());
+                dst[56..60].copy_from_slice(&v.lightdir[0].to_le_bytes());
+                dst[60..64].copy_from_slice(&v.lightdir[1].to_le_bytes());
+                dst[64..68].copy_from_slice(&v.lightdir[2].to_le_bytes());
+                dst[68..72].copy_from_slice(&v.color[0].to_le_bytes());
+                dst[72..76].copy_from_slice(&v.color[1].to_le_bytes());
+                dst[76..80].copy_from_slice(&v.color[2].to_le_bytes());
+                dst[80..84].copy_from_slice(&v.color[3].to_le_bytes());
             }
-            for f in v.st {
-                self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
-            }
-            for f in v.lightmap {
-                self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
-            }
-            for f in v.normal {
-                self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
-            }
-            if self.format == StreamFormat::Full {
-                for f in v.tangent {
-                    self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
-                }
-                for f in v.lightdir {
-                    self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
-                }
-            }
-            for f in v.color {
-                self.vertex_bytes.extend_from_slice(&f.to_le_bytes());
+        } else {
+            for (v, dst) in verts.iter().zip(self.vertex_bytes.as_chunks_mut::<56>().0) {
+                dst[0..4].copy_from_slice(&v.xyz[0].to_le_bytes());
+                dst[4..8].copy_from_slice(&v.xyz[1].to_le_bytes());
+                dst[8..12].copy_from_slice(&v.xyz[2].to_le_bytes());
+                dst[12..16].copy_from_slice(&v.st[0].to_le_bytes());
+                dst[16..20].copy_from_slice(&v.st[1].to_le_bytes());
+                dst[20..24].copy_from_slice(&v.lightmap[0].to_le_bytes());
+                dst[24..28].copy_from_slice(&v.lightmap[1].to_le_bytes());
+                dst[28..32].copy_from_slice(&v.normal[0].to_le_bytes());
+                dst[32..36].copy_from_slice(&v.normal[1].to_le_bytes());
+                dst[36..40].copy_from_slice(&v.normal[2].to_le_bytes());
+                dst[40..44].copy_from_slice(&v.color[0].to_le_bytes());
+                dst[44..48].copy_from_slice(&v.color[1].to_le_bytes());
+                dst[48..52].copy_from_slice(&v.color[2].to_le_bytes());
+                dst[52..56].copy_from_slice(&v.color[3].to_le_bytes());
             }
         }
 
         shadow.bind_vao(gpu, self.vao);
         shadow.bind_array_buffer(gpu, self.vbo);
-        if verts.len() > self.vert_cap {
-            self.vert_cap = verts.len().next_power_of_two();
-            gpu.buffer_alloc(
-                BufferKind::Array,
-                self.vert_cap * self.format.stride(),
-                BufferUsage::StreamDraw,
-            );
-        }
-        gpu.buffer_sub_data(BufferKind::Array, 0, &self.vertex_bytes);
+        // Orphan with exact-size `buffer_data(..., StreamDraw)` instead of
+        // partial `buffer_sub_data(0, ...)` over an in-flight buffer: on
+        // ANGLE/D3D11 partial overwrites at offset 0 force full-capacity
+        // staging copies or pipeline stalls between consecutive draws.
+        gpu.buffer_data(
+            BufferKind::Array,
+            &self.vertex_bytes,
+            BufferUsage::StreamDraw,
+        );
 
-        // Index buffer by content: hit binds, miss creates and fills.
+        // Index buffer by content: O(1) hit binds, miss uploads into a
+        // fresh or clock-evicted GPU buffer handle.
         let hash = hash_indices(indices);
-        let hit = index_cache
-            .iter()
-            .find(|entry| entry.hash == hash && entry.indices == indices)
-            .map(|entry| entry.buffer);
-        let buffer = match hit {
-            Some(buffer) => buffer,
+        let (buffer, reused) = match index_cache.lookup(hash, indices) {
+            Some(buffer) => (buffer, None),
             None => {
-                self.index_bytes.clear();
-                self.index_bytes.reserve(indices.len() * 2);
-                for &idx in indices {
-                    self.index_bytes.extend_from_slice(&idx.to_le_bytes());
+                self.index_bytes.resize(indices.len() * 2, 0);
+                for (&idx, dst) in indices.iter().zip(self.index_bytes.as_chunks_mut::<2>().0) {
+                    *dst = idx.to_le_bytes();
                 }
-                let buffer = gpu.create_buffer();
-                gpu.bind_buffer(BufferKind::ElementArray, buffer);
-                gpu.buffer_data(
-                    BufferKind::ElementArray,
-                    &self.index_bytes,
-                    BufferUsage::StaticDraw,
-                );
+                let (buffer, reused) =
+                    index_cache.insert_or_reuse(gpu, hash, indices, &self.index_bytes);
                 self.bound_element = buffer;
-                let entry = CachedIndexBuffer {
-                    hash,
-                    indices: indices.to_vec(),
-                    buffer,
-                };
-                if index_cache.len() < INDEX_CACHE_CAP {
-                    index_cache.push(entry);
-                } else {
-                    let slot = *index_cache_next % INDEX_CACHE_CAP;
-                    *index_cache_next = slot + 1;
-                    let evicted = core::mem::replace(&mut index_cache[slot], entry);
-                    gpu.delete_buffer(evicted.buffer);
-                }
-                buffer
+                (buffer, reused)
             }
         };
         if self.bound_element != buffer {
             gpu.bind_buffer(BufferKind::ElementArray, buffer);
             self.bound_element = buffer;
         }
+        reused
     }
 
     fn release(&mut self, gpu: &mut impl Gpu) {
@@ -530,8 +662,7 @@ pub struct Device<G: Gpu> {
     /// Which stream the last upload wrote; `draw_stream` draws it.
     active_reduced: bool,
     bind_shadow: BindShadow,
-    index_cache: Vec<CachedIndexBuffer>,
-    index_cache_next: usize,
+    index_cache: IndexCache,
     state: PipelineState,
     cull: CullState,
     active_unit: u32,
@@ -580,8 +711,7 @@ impl<G: Gpu> Device<G> {
             reduced_stream,
             active_reduced: false,
             bind_shadow,
-            index_cache: Vec::new(),
-            index_cache_next: 0,
+            index_cache: IndexCache::new(),
             state: PipelineState {
                 blend: None,
                 depth_test: false,
@@ -608,10 +738,7 @@ impl<G: Gpu> Device<G> {
         self.bind_shadow.clear();
         self.stream.release(&mut self.gpu);
         self.reduced_stream.release(&mut self.gpu);
-        for entry in self.index_cache.drain(..) {
-            self.gpu.delete_buffer(entry.buffer);
-        }
-        self.index_cache_next = 0;
+        self.index_cache.release(&mut self.gpu);
         self.programs.release(&mut self.gpu);
         self.bound_program = ProgramHandle(0);
         self.bound_2d = [TextureHandle(0); TRACKED_UNITS];
@@ -756,8 +883,10 @@ impl<G: Gpu> Device<G> {
     }
 
     pub fn program_texture_color(&mut self) -> Result<CompiledProgram, alloc::string::String> {
-        let prog = self.programs.texture_color(&mut self.gpu)?;
-        self.bound_program = ProgramHandle(0);
+        let (prog, bound) = self.programs.texture_color(&mut self.gpu)?;
+        if bound {
+            self.bound_program = prog.handle;
+        }
         Ok(prog)
     }
 
@@ -765,26 +894,34 @@ impl<G: Gpu> Device<G> {
         &mut self,
         key: GenericKey,
     ) -> Result<CompiledProgram, alloc::string::String> {
-        let prog = self.programs.generic(&mut self.gpu, key)?;
-        self.bound_program = ProgramHandle(0);
+        let (prog, bound) = self.programs.generic(&mut self.gpu, key)?;
+        if bound {
+            self.bound_program = prog.handle;
+        }
         Ok(prog)
     }
 
     pub fn program_lit(&mut self, key: LitKey) -> Result<CompiledProgram, alloc::string::String> {
-        let prog = self.programs.lit(&mut self.gpu, key)?;
-        self.bound_program = ProgramHandle(0);
+        let (prog, bound) = self.programs.lit(&mut self.gpu, key)?;
+        if bound {
+            self.bound_program = prog.handle;
+        }
         Ok(prog)
     }
 
     pub fn program_fog_pass(&mut self) -> Result<CompiledProgram, alloc::string::String> {
-        let prog = self.programs.fog_pass(&mut self.gpu)?;
-        self.bound_program = ProgramHandle(0);
+        let (prog, bound) = self.programs.fog_pass(&mut self.gpu)?;
+        if bound {
+            self.bound_program = prog.handle;
+        }
         Ok(prog)
     }
 
     pub fn program_dlight(&mut self) -> Result<CompiledProgram, alloc::string::String> {
-        let prog = self.programs.dlight(&mut self.gpu)?;
-        self.bound_program = ProgramHandle(0);
+        let (prog, bound) = self.programs.dlight(&mut self.gpu)?;
+        if bound {
+            self.bound_program = prog.handle;
+        }
         Ok(prog)
     }
 
@@ -796,29 +933,20 @@ impl<G: Gpu> Device<G> {
     /// programs are all served by the reduced layout.
     pub fn upload_stream(&mut self, verts: &[StreamVertex], indices: &[u16], reduced: bool) {
         self.active_reduced = reduced;
-        // Eviction can delete the buffer the other stream's VAO last
-        // named; that stream rebinds on its next upload because its
-        // marker no longer matches a live cached buffer only if we
-        // clear it here. The uploading stream sets its own marker.
         let (stream, other) = if reduced {
             (&mut self.reduced_stream, &mut self.stream)
         } else {
             (&mut self.stream, &mut self.reduced_stream)
         };
-        let evictions_before = self.index_cache.len();
-        stream.upload(
+        let reused = stream.upload(
             &mut self.gpu,
             &mut self.bind_shadow,
             &mut self.index_cache,
-            &mut self.index_cache_next,
             verts,
             indices,
         );
-        if evictions_before >= INDEX_CACHE_CAP
-            && !self
-                .index_cache
-                .iter()
-                .any(|entry| entry.buffer == other.bound_element)
+        if let Some(reused_buf) = reused
+            && other.bound_element == reused_buf
         {
             other.bound_element = BufferHandle(0);
         }
@@ -884,16 +1012,14 @@ impl<G: Gpu> Device<G> {
         rgb
     }
 
-    /// Shadow slot for `loc` on the bound program, or `None` when the set
-    /// must always upload: no program bound (the shadow cannot name the
-    /// target) or a location past the tracked range. Sampler uniforms set
-    /// once at program compile in `programs.rs` bypass this shadow and
-    /// are never re-set through `Device`, so they cannot go stale here.
-    fn uniform_slot(&mut self, loc: UniformLoc) -> Option<&mut Option<UniformValue>> {
-        if self.bound_program == ProgramHandle(0)
-            || !(0..TRACKED_UNIFORM_LOCS as i32).contains(&loc.0)
-        {
-            return None;
+    /// True when `value` is already the bound program's value at `loc`;
+    /// records it otherwise. Returns false when no program is bound
+    /// (the shadow cannot name the target). Sampler uniforms set once
+    /// at program compile in `programs.rs` bypass this shadow and are
+    /// never re-set through `Device`, so they cannot go stale here.
+    fn uniform_unchanged(&mut self, loc: UniformLoc, value: UniformValue) -> bool {
+        if self.bound_program == ProgramHandle(0) || loc.0 < 0 {
+            return false;
         }
         let program = self.bound_program;
         if self
@@ -910,25 +1036,24 @@ impl<G: Gpu> Device<G> {
                 None => {
                     self.uniform_cache.push(ProgramUniforms {
                         program,
-                        values: [None; TRACKED_UNIFORM_LOCS],
+                        locs: Vec::with_capacity(32),
+                        values: Vec::with_capacity(32),
                     });
                     self.uniform_cache.len() - 1
                 }
             };
         }
-        Some(&mut self.uniform_cache[self.uniform_cache_last].values[loc.0 as usize])
-    }
-
-    /// True when `value` is already the bound program's value at `loc`;
-    /// records it otherwise. A bypassed slot always reports false.
-    fn uniform_unchanged(&mut self, loc: UniformLoc, value: UniformValue) -> bool {
-        match self.uniform_slot(loc) {
-            Some(slot) if *slot == Some(value) => true,
-            Some(slot) => {
-                *slot = Some(value);
-                false
+        let entry = &mut self.uniform_cache[self.uniform_cache_last];
+        if let Some(pos) = entry.locs.iter().position(|&l| l == loc.0) {
+            if entry.values[pos] == value {
+                return true;
             }
-            None => false,
+            entry.values[pos] = value;
+            false
+        } else {
+            entry.locs.push(loc.0);
+            entry.values.push(value);
+            false
         }
     }
 
@@ -1071,21 +1196,37 @@ mod uniform_cache_tests {
     }
 
     #[test]
-    fn untracked_sets_always_upload() {
+    fn untracked_sets_always_upload_and_high_webgl_locs_dedup() {
         let mut d = device();
         // No program bound: the shadow cannot name the target.
         d.set_uniform_i(UniformLoc(0), 2);
         d.set_uniform_i(UniformLoc(0), 2);
         assert_eq!(sets(&d), 2);
-        // Location past the tracked range bypasses the shadow.
+        // Globally interned WebGL uniform ids (well past 64) still dedup.
         d.use_program(ProgramHandle(7));
-        let far = UniformLoc(TRACKED_UNIFORM_LOCS as i32);
+        let far = UniformLoc(256);
         d.set_uniform_i(far, 2);
         d.set_uniform_i(far, 2);
+        assert_eq!(sets(&d), 3);
+        d.set_uniform_i(far, 3);
         assert_eq!(sets(&d), 4);
         // Invalid locations never upload, as before.
         d.set_uniform_i(UniformLoc::NONE, 2);
         assert_eq!(sets(&d), 4);
+    }
+
+    #[test]
+    fn cached_program_lookup_preserves_bound_program_shadow() {
+        let mut d = device();
+        let prog = d.program_texture_color().expect("compile");
+        let switches_after_compile = d.gpu.counters.program_switches;
+        // Compile left `prog` bound; calling `use_program` or looking it up
+        // again on a cache hit must not issue redundant glUseProgram calls.
+        d.use_program(prog.handle);
+        assert_eq!(d.gpu.counters.program_switches, switches_after_compile);
+        let again = d.program_texture_color().expect("cached");
+        d.use_program(again.handle);
+        assert_eq!(d.gpu.counters.program_switches, switches_after_compile);
     }
 }
 
@@ -1191,6 +1332,33 @@ mod bind_shadow_tests {
         // Same list consecutively: no bind at all.
         d.upload_stream(&verts, &[0u16, 1, 2], false);
         assert_eq!(d.gpu.counters.buffer_binds, binds + 1);
+    }
+
+    #[test]
+    fn index_cache_reuses_buffers_past_capacity_with_clock_eviction() {
+        let mut d = device();
+        let verts = [StreamVertex::default(); 6];
+        // Fill past capacity with distinct index lists; the cache must
+        // cap at INDEX_CACHE_CAP buffers and reuse evicted handles in-place.
+        let hot = [0u16, 1, 2, 0, 2, 3];
+        d.upload_stream(&verts, &hot, false);
+        for i in 0..(INDEX_CACHE_CAP + 64) {
+            let a = (i % 5) as u16;
+            let b = ((i / 5) % 5) as u16;
+            let c = ((i / 25) % 5) as u16;
+            let d_idx = ((i / 125) % 5) as u16;
+            let list = [0u16, 1, a, b, c, d_idx, (i % 6) as u16];
+            d.upload_stream(&verts, &list, false);
+            // Periodically touch `hot` so the clock hand keeps it pinned.
+            if i % 64 == 0 {
+                d.upload_stream(&verts, &hot, false);
+            }
+        }
+        assert_eq!(d.index_cache.entries.len(), INDEX_CACHE_CAP);
+        // `hot` must still be a cache hit (only vertex upload, no index upload).
+        let uploads_before = d.gpu.counters.buffer_uploads;
+        d.upload_stream(&verts, &hot, false);
+        assert_eq!(d.gpu.counters.buffer_uploads, uploads_before + 1);
     }
 
     #[test]

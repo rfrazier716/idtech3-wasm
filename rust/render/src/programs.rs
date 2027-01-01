@@ -134,9 +134,11 @@ pub struct ProgramCache {
 }
 
 impl ProgramCache {
-    pub fn texture_color(&mut self, gpu: &mut impl Gpu) -> Result<CompiledProgram, String> {
+    /// Returns `(program, bound)` where `bound` is true when compilation
+    /// ran and left `program.handle` bound on `gpu`.
+    pub fn texture_color(&mut self, gpu: &mut impl Gpu) -> Result<(CompiledProgram, bool), String> {
         if let Some(prog) = self.texture_color {
-            return Ok(prog);
+            return Ok((prog, false));
         }
         let prog = compile_program(gpu, "texturecolor", "", TEXTURE_COLOR_VS, TEXTURE_COLOR_FS)?;
         gpu.use_program(prog.handle);
@@ -145,16 +147,16 @@ impl ProgramCache {
             gpu.uniform_1i(loc, UNIT_DIFFUSE);
         }
         self.texture_color = Some(prog);
-        Ok(prog)
+        Ok((prog, true))
     }
 
     pub fn generic(
         &mut self,
         gpu: &mut impl Gpu,
         key: GenericKey,
-    ) -> Result<CompiledProgram, String> {
+    ) -> Result<(CompiledProgram, bool), String> {
         if let Some(&prog) = self.generic.get(&key) {
-            return Ok(prog);
+            return Ok((prog, false));
         }
         let mut defines = String::new();
         if key.0 & GenericKey::TC_MOD != 0 {
@@ -170,12 +172,16 @@ impl ProgramCache {
         gpu.use_program(prog.handle);
         bind_sampler(gpu, prog.handle, "u_DiffuseMap", UNIT_DIFFUSE);
         self.generic.insert(key, prog);
-        Ok(prog)
+        Ok((prog, true))
     }
 
-    pub fn lit(&mut self, gpu: &mut impl Gpu, key: LitKey) -> Result<CompiledProgram, String> {
+    pub fn lit(
+        &mut self,
+        gpu: &mut impl Gpu,
+        key: LitKey,
+    ) -> Result<(CompiledProgram, bool), String> {
         if let Some(&prog) = self.lit.get(&key) {
-            return Ok(prog);
+            return Ok((prog, false));
         }
         let mut defines = String::new();
         match key.0 & LitKey::LIGHT_MASK {
@@ -212,27 +218,27 @@ impl ProgramCache {
         bind_sampler(gpu, prog.handle, "u_DeluxeMap", UNIT_DELUXE);
         bind_sampler(gpu, prog.handle, "u_SpecularMap", UNIT_SPECULAR);
         self.lit.insert(key, prog);
-        Ok(prog)
+        Ok((prog, true))
     }
 
-    pub fn fog_pass(&mut self, gpu: &mut impl Gpu) -> Result<CompiledProgram, String> {
+    pub fn fog_pass(&mut self, gpu: &mut impl Gpu) -> Result<(CompiledProgram, bool), String> {
         if let Some(prog) = self.fog_pass {
-            return Ok(prog);
+            return Ok((prog, false));
         }
         let prog = compile_program(gpu, "fogpass", "", FOGPASS_VS, FOGPASS_FS)?;
         self.fog_pass = Some(prog);
-        Ok(prog)
+        Ok((prog, false))
     }
 
-    pub fn dlight(&mut self, gpu: &mut impl Gpu) -> Result<CompiledProgram, String> {
+    pub fn dlight(&mut self, gpu: &mut impl Gpu) -> Result<(CompiledProgram, bool), String> {
         if let Some(prog) = self.dlight {
-            return Ok(prog);
+            return Ok((prog, false));
         }
         let prog = compile_program(gpu, "dlight", "", DLIGHT_VS, DLIGHT_FS)?;
         gpu.use_program(prog.handle);
         bind_sampler(gpu, prog.handle, "u_DiffuseMap", UNIT_DIFFUSE);
         self.dlight = Some(prog);
-        Ok(prog)
+        Ok((prog, true))
     }
 
     pub fn release(&mut self, gpu: &mut impl Gpu) {

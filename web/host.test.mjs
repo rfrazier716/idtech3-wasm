@@ -1672,6 +1672,29 @@ test("gl import module covers exactly the target allowlist gl group", () => {
   mod.glDeleteBuffers(2, 128);
   mod.glBindBuffer(0x8892, ids[0]);
   assert.ok(calls.some((c) => c[0] === "bindBuffer" && c[2] === null));
+  // Deleted handle slots recycle so repeated buffer churn stays bounded.
+  mod.glGenBuffers(2, 128);
+  assert.ok(ids[0] <= 2 && ids[1] <= 2 && ids[0] !== ids[1]);
+});
+
+test("gl upload calls pass direct views over non-shared wasm memory", () => {
+  const memory = new WebAssembly.Memory({ initial: 1 });
+  const views = [];
+  const gl = createGlImportModule({
+    memory,
+    gl: {
+      createProgram: () => ({}),
+      getUniformLocation: () => ({}),
+      bufferData: (_t, data) => views.push(data.buffer),
+      uniformMatrix4fv: (_loc, _tr, data) => views.push(data.buffer),
+    },
+  });
+  const prog = gl.glCreateProgram();
+  new Uint8Array(memory.buffer).set(new TextEncoder().encode("uMvp\0"), 64);
+  const loc = gl.glGetUniformLocation(prog, 64);
+  gl.glBufferData(0x8892, 64, 128, 0x88e0);
+  gl.glUniformMatrix4fv(loc, 1, 0, 256);
+  assert.deepEqual(views, [memory.buffer, memory.buffer]);
 });
 
 test("dma position folds played frames into the ring in samples", () => {

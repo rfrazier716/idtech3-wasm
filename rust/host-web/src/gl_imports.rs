@@ -1,12 +1,12 @@
 //! `render::gpu::Gpu` over the imported `gl.*` host
 //! functions (composition slice). The shell provides
-//! exactly the 56 names in `rust/host-imports-target.txt`
+//! exactly the 55 names in `rust/host-imports-target.txt`
 //! (`web/host.js` `createGlImportModule`, integer handle
-//! tables over WebGL2). Four `Gpu` methods have no import
+//! tables over WebGL2). Five `Gpu` methods have no import
 //! because the renderer body never calls them today
 //! (color_mask, uniform_2f, uniform_1fv,
-//! disable_vertex_attrib: only the counting wrapper and
-//! mock name them); they are recorded no-ops here, and
+//! disable_vertex_attrib, buffer_sub_data: only the counting
+//! wrapper and mock name them); they are recorded no-ops here, and
 //! adding their imports is an allowlist decision if a
 //! renderer leg starts calling them. Adapted from the
 //! binder GL leg, which settles the same trait through
@@ -32,7 +32,6 @@ type GLuint = u32;
 type GLsizei = i32;
 type GLfloat = f32;
 type GLsizeiptr = isize;
-type GLintptr = isize;
 
 const GL_FALSE: GLboolean = 0;
 const GL_TRUE: GLboolean = 1;
@@ -167,7 +166,6 @@ unsafe extern "C" {
     fn glDeleteBuffers(n: GLsizei, buffers: *const GLuint);
     fn glBindBuffer(target: GLenum, buffer: GLuint);
     fn glBufferData(target: GLenum, size: GLsizeiptr, data: *const c_void, usage: GLenum);
-    fn glBufferSubData(target: GLenum, offset: GLintptr, size: GLsizeiptr, data: *const c_void);
 
     fn glGenVertexArrays(n: GLsizei, arrays: *mut GLuint);
     fn glDeleteVertexArrays(n: GLsizei, arrays: *const GLuint);
@@ -559,19 +557,7 @@ impl Gpu for GlImports {
         }
     }
 
-    fn buffer_sub_data(&mut self, kind: BufferKind, offset: usize, bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
-        }
-        unsafe {
-            glBufferSubData(
-                gl_buffer_kind(kind),
-                offset as GLintptr,
-                bytes.len() as GLsizeiptr,
-                bytes.as_ptr().cast(),
-            )
-        }
-    }
+    fn buffer_sub_data(&mut self, _kind: BufferKind, _offset: usize, _bytes: &[u8]) {}
 
     fn buffer_alloc(&mut self, kind: BufferKind, size: usize, usage: BufferUsage) {
         unsafe {

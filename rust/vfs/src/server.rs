@@ -44,10 +44,7 @@ impl Mounts {
     }
 
     pub fn loaded_pure_checksums(&self) -> Vec<u8> {
-        numbers(
-            self.packs()
-                .map(|mounted| mounted.pack.pure_checksum_for(self.feed)),
-        )
+        numbers(self.packs().map(|mounted| mounted.pure_checksum))
     }
 
     pub fn loaded_names(&self) -> Vec<u8> {
@@ -84,7 +81,7 @@ impl Mounts {
     pub fn referenced_pure_checksums(&self) -> Vec<u32> {
         self.packs()
             .filter(|mounted| mounted.references.contains(References::GENERAL))
-            .map(|mounted| mounted.pack.pure_checksum_for(self.feed))
+            .map(|mounted| mounted.pure_checksum)
             .collect()
     }
 
@@ -95,7 +92,7 @@ impl Mounts {
             let packs = self
                 .packs()
                 .filter(move |mounted| mounted.references.contains(kind));
-            packs.map(|mounted| mounted.pack.pure_checksum_for(self.feed))
+            packs.map(|mounted| mounted.pure_checksum)
         };
         let modules = [References::CGAME, References::UI];
         let modules = modules
