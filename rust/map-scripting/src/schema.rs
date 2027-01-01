@@ -33,8 +33,7 @@ impl SchemaVersion {
     /// True when a game at `self` can run a map authored against
     /// `map`: same major, game minor at least the map's.
     pub fn accepts(self, map: SchemaVersion) -> bool {
-        let _ = map;
-        todo!("fill 8a: major equal and self.minor >= map.minor")
+        self.major == map.major && self.minor >= map.minor
     }
 }
 
@@ -143,38 +142,115 @@ impl<'a> ValidatedParams<'a> {
     /// The `Int` at `index`. Panics on a kind mismatch: the schema
     /// fixed the kind, so a mismatch is a bug in the callback.
     pub fn int(&self, index: usize) -> i32 {
-        let _ = index;
-        todo!("fill 8a: match ParamValue::Int, panic naming index otherwise")
+        match self.values.get(index) {
+            Some(ParamValue::Int(v)) => *v,
+            other => panic!(
+                "ValidatedParams::int({index}): slot {index} holds {other:?}, not the schema kind"
+            ),
+        }
     }
 
     pub fn float(&self, index: usize) -> f32 {
-        let _ = index;
-        todo!("fill 8a")
+        match self.values.get(index) {
+            Some(ParamValue::Float(v)) => *v,
+            other => panic!(
+                "ValidatedParams::float({index}): slot {index} holds {other:?}, not the schema kind"
+            ),
+        }
     }
 
     pub fn boolean(&self, index: usize) -> bool {
-        let _ = index;
-        todo!("fill 8a")
+        match self.values.get(index) {
+            Some(ParamValue::Bool(v)) => *v,
+            other => panic!(
+                "ValidatedParams::boolean({index}): slot {index} holds {other:?}, not the schema kind"
+            ),
+        }
     }
 
     pub fn enum_index(&self, index: usize) -> u16 {
-        let _ = index;
-        todo!("fill 8a")
+        match self.values.get(index) {
+            Some(ParamValue::Enum(v)) => *v,
+            other => panic!(
+                "ValidatedParams::enum_index({index}): slot {index} holds {other:?}, not the schema kind"
+            ),
+        }
     }
 
     pub fn entity(&self, index: usize) -> Option<crate::GroupId> {
-        let _ = index;
-        todo!("fill 8a")
+        match self.values.get(index) {
+            Some(ParamValue::Entity(v)) => *v,
+            other => panic!(
+                "ValidatedParams::entity({index}): slot {index} holds {other:?}, not the schema kind"
+            ),
+        }
     }
 
     /// The label bytes, borrowed from the loaded map.
     pub fn str(&self, index: usize) -> &'a [u8] {
-        let _ = (index, self.strings);
-        todo!("fill 8a: resolve StrId through the pool")
+        match self.values.get(index) {
+            Some(ParamValue::Str(id)) => self.strings.get(*id),
+            other => panic!(
+                "ValidatedParams::str({index}): slot {index} holds {other:?}, not the schema kind"
+            ),
+        }
     }
 
     pub fn vec3(&self, index: usize) -> Vec3 {
-        let _ = index;
-        todo!("fill 8a")
+        match self.values.get(index) {
+            Some(ParamValue::Vec3(v)) => *v,
+            other => panic!(
+                "ValidatedParams::vec3({index}): slot {index} holds {other:?}, not the schema kind"
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::program::{GroupId, StrId, StringPool};
+    use alloc::vec;
+
+    #[test]
+    fn getters_follow_schema_order() {
+        let pool = StringPool {
+            bytes: b"gate open".to_vec(),
+        };
+        let values = vec![
+            ParamValue::Int(-3),
+            ParamValue::Float(0.5),
+            ParamValue::Bool(true),
+            ParamValue::Enum(1),
+            ParamValue::Entity(Some(GroupId(2))),
+            ParamValue::Str(StrId { start: 0, len: 9 }),
+            ParamValue::Vec3([1.0, 2.0, 3.0]),
+        ];
+        let params = ValidatedParams {
+            values: &values,
+            strings: &pool,
+        };
+        assert_eq!(params.len(), 7);
+        assert!(!params.is_empty());
+        assert_eq!(params.int(0), -3);
+        assert_eq!(params.float(1), 0.5);
+        assert!(params.boolean(2));
+        assert_eq!(params.enum_index(3), 1);
+        assert_eq!(params.entity(4), Some(GroupId(2)));
+        assert_eq!(params.str(5), b"gate open");
+        assert_eq!(params.vec3(6), [1.0, 2.0, 3.0]);
+        assert_eq!(params.get(7), None);
+    }
+
+    #[test]
+    #[should_panic(expected = "slot 0")]
+    fn kind_mismatch_panics_naming_index() {
+        let pool = StringPool::default();
+        let values = vec![ParamValue::Float(1.0)];
+        let params = ValidatedParams {
+            values: &values,
+            strings: &pool,
+        };
+        let _ = params.int(0);
     }
 }

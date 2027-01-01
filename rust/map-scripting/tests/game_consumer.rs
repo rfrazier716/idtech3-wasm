@@ -25,9 +25,86 @@
 
 mod common;
 
+use common::{COMPANION, ent, game_registry, stock_bindings};
+use map_scripting::catalog::BehaviorCatalog;
+use map_scripting::json::JsonLimits;
+use map_scripting::{DiagnosticKind, LoadPolicy, MapScripting, RuntimeLimits, companion_path};
+
+struct FakeVfs {
+    files: Vec<(String, Vec<u8>)>,
+}
+
+impl contracts::Vfs for FakeVfs {
+    fn read(&mut self, path: &[u8]) -> Option<Vec<u8>> {
+        let path = std::str::from_utf8(path).ok()?;
+        self.files
+            .iter()
+            .find(|(name, _)| name == path)
+            .map(|(_, bytes)| bytes.clone())
+    }
+    fn list(&mut self, _dir: &[u8], _extension: &[u8]) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
+}
+
 #[test]
-#[ignore = "fill 8a: registry, catalog export, lump walk with world-entities, game-built stock sequences, companion via fake Vfs, Strict load with only the expected warnings (empty GATE case, loop_a/loop_b zero-delay cycle)"]
-fn game_loads_stock_map_and_companion() {}
+fn game_loads_stock_map_and_companion() {
+    // Startup: the game's vocabulary and its catalog for Caulk.
+    let registry = game_registry();
+    let catalog = registry.export_catalog();
+    assert_eq!(catalog.actions.len(), 6);
+    assert_eq!(
+        BehaviorCatalog::from_json(catalog.to_json().as_bytes()).unwrap(),
+        catalog
+    );
+
+    // ServerGame::init: walk the lump, apply the classname table
+    // (common::stock_bindings, as a game would), read the companion
+    // through the Vfs at companion_path.
+    let mut script = stock_bindings();
+    let mut vfs = FakeVfs {
+        files: vec![(companion_path("fixture"), COMPANION.to_vec())],
+    };
+    let bytes = contracts::Vfs::read(&mut vfs, companion_path("fixture").as_bytes()).unwrap();
+    script.add_companion(&bytes, JsonLimits::DEFAULT).unwrap();
+
+    let (scripting, report) = MapScripting::load(
+        &registry,
+        &script,
+        LoadPolicy::Strict,
+        RuntimeLimits::DEFAULT,
+    )
+    .expect("the fixture map loads under Strict");
+    // Only the zero-delay cycle warnings: loop_a/loop_b and the
+    // narcissus self-relay. The scaffold expected an "empty GATE
+    // case" warning too, but stock G_Find compares targetnames with
+    // Q_stricmp, so gate and GATE are one group with both doors in
+    // it and nothing is empty; that expectation was wrong.
+    assert_eq!(report.errors().count(), 0);
+    assert_eq!(
+        report
+            .diagnostics
+            .iter()
+            .map(|d| &d.kind)
+            .collect::<Vec<_>>(),
+        vec![
+            &DiagnosticKind::ZeroDelayCycle,
+            &DiagnosticKind::ZeroDelayCycle
+        ]
+    );
+    let gate = scripting.group(b"gate").unwrap();
+    assert_eq!(scripting.group(b"GATE"), Some(gate));
+    assert_eq!(scripting.members(gate), &[ent(4), ent(5)]);
+    assert_eq!(
+        scripting.members(scripting.group(b"lights").unwrap()),
+        &[ent(7), ent(8), ent(9)]
+    );
+    for name in [&b"gate_opened"[..], b"intro"] {
+        assert!(scripting.sequence(name).is_some(), "{name:?}");
+    }
+    assert!(scripting.register(b"stage").is_some());
+    assert!(scripting.register(b"flags").is_some());
+}
 
 #[test]
 #[ignore = "fill 8b: touch trigger at t=1000: relay, delay at oracle::next_think, both gate doors in entity order with the player as activator, gate_opened runs announce, waits, picks a light, door_move Pending until travel ends; call log golden"]

@@ -63,6 +63,8 @@ pub struct RuntimeLimits {
     /// Steps across every sequence.
     pub max_steps: u32,
     pub max_registers: u16,
+    /// Most kept handlers across every entity and the map-global
+    /// table (a named binding to a group counts once per member).
     pub max_bindings: u32,
     pub max_groups: u32,
     /// Bytes across every copied label and name.

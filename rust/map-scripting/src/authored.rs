@@ -65,7 +65,8 @@ use alloc::vec::Vec;
 
 use contracts::{EntityNum, Vec3};
 
-use crate::load::LoadDiagnostic;
+use crate::json::{Json, JsonValue};
+use crate::load::{DiagnosticKind, LoadDiagnostic, Severity};
 use crate::schema::SchemaVersion;
 
 /// The companion layout version this crate reads.
@@ -74,8 +75,24 @@ pub const COMPANION_FORMAT: u32 = 1;
 /// The conventional companion path for a map name (`q3dm17` ->
 /// `maps/q3dm17.script.json`). A game may read any path it likes.
 pub fn companion_path(map: &str) -> String {
-    let _ = map;
-    todo!("fill 8a")
+    alloc::format!("maps/{map}.script.json")
+}
+
+fn diagnostic(origin: Origin, kind: DiagnosticKind) -> LoadDiagnostic {
+    LoadDiagnostic {
+        severity: Severity::Error,
+        origin,
+        kind,
+    }
+}
+
+fn shape(offset: usize, what: &'static str) -> LoadDiagnostic {
+    diagnostic(
+        Origin::Companion {
+            byte_offset: offset,
+        },
+        DiagnosticKind::Shape(what),
+    )
 }
 
 /// Where an authored item came from, for diagnostics.
@@ -289,9 +306,57 @@ impl<'a> EntityBinding<'a> {
     where
         I: IntoIterator<Item = (&'a [u8], &'a [u8])>,
     {
-        let _ = (entity, entity_index, byte_offset);
-        for _ in pairs {}
-        todo!("fill 8a")
+        let origin = Origin::Lump {
+            entity_index,
+            byte_offset,
+        };
+        let mut binding = EntityBinding {
+            entity,
+            targetnames: Vec::new(),
+            target: None,
+            scriptname: None,
+            handlers: Vec::new(),
+            origin,
+        };
+        for (key, value) in pairs {
+            let is_on = key.len() >= 3 && key[..3].eq_ignore_ascii_case(b"on_");
+            if !is_on
+                && !key.eq_ignore_ascii_case(b"targetname")
+                && !key.eq_ignore_ascii_case(b"target")
+                && !key.eq_ignore_ascii_case(b"scriptname")
+            {
+                continue;
+            }
+            let Ok(value) = core::str::from_utf8(value) else {
+                return Err(diagnostic(origin, DiagnosticKind::NotUtf8));
+            };
+            if key.eq_ignore_ascii_case(b"targetname") {
+                binding.targetnames.push(Cow::Borrowed(value));
+            } else if key.eq_ignore_ascii_case(b"target") {
+                // Last wins, as the stock field table applies pairs
+                // in order (`G_ParseField`).
+                binding.target = Some(Cow::Borrowed(value));
+            } else if key.eq_ignore_ascii_case(b"scriptname") {
+                binding.scriptname = Some(Cow::Borrowed(value));
+            } else {
+                let Ok(event) = core::str::from_utf8(&key[3..]) else {
+                    return Err(diagnostic(origin, DiagnosticKind::NotUtf8));
+                };
+                // Keys compare case-insensitively in stock, so the
+                // event suffix is folded to the registry's spelling.
+                let event = if event.bytes().any(|b| b.is_ascii_uppercase()) {
+                    Cow::Owned(event.to_ascii_lowercase())
+                } else {
+                    Cow::Borrowed(event)
+                };
+                binding.handlers.push(AuthoredHandler {
+                    event,
+                    sequence: Cow::Borrowed(value),
+                    origin,
+                });
+            }
+        }
+        Ok(binding)
     }
 }
 
@@ -310,6 +375,337 @@ pub struct AuthoredScript<'a> {
     pub named_bindings: Vec<(Option<Cow<'a, str>>, Vec<AuthoredHandler<'a>>)>,
 }
 
+fn check_keys(
+    value: &Json<'_>,
+    allowed: &[&str],
+    what: &'static str,
+) -> Result<(), LoadDiagnostic> {
+    let JsonValue::Object(members) = &value.value else {
+        return Err(shape(value.offset, what));
+    };
+    for (key, _) in members {
+        if !allowed.iter().any(|a| key.is(a)) {
+            return Err(shape(key.offset, what));
+        }
+    }
+    Ok(())
+}
+
+fn req<'a, 'x>(
+    value: &'x Json<'a>,
+    key: &str,
+    what: &'static str,
+) -> Result<&'x Json<'a>, LoadDiagnostic> {
+    value.get(key).ok_or_else(|| shape(value.offset, what))
+}
+
+fn text<'a>(value: &Json<'a>, what: &'static str) -> Result<Cow<'a, str>, LoadDiagnostic> {
+    value
+        .as_str()
+        .map(|s| s.text())
+        .ok_or_else(|| shape(value.offset, what))
+}
+
+fn integer(value: &Json<'_>, what: &'static str) -> Result<i32, LoadDiagnostic> {
+    value.as_i32().ok_or_else(|| shape(value.offset, what))
+}
+
+fn float(value: &Json<'_>, what: &'static str) -> Result<f32, LoadDiagnostic> {
+    value.as_f32().ok_or_else(|| shape(value.offset, what))
+}
+
+fn bit_index(value: &Json<'_>, what: &'static str) -> Result<u8, LoadDiagnostic> {
+    // Values past 31 load so load validation can report them as
+    // BadRegisterOp against the register; only a value that cannot
+    // be stored at all is a shape error here.
+    let v = integer(value, what)?;
+    u8::try_from(v).map_err(|_| shape(value.offset, what))
+}
+
+fn step_scope(value: Option<&Json<'_>>) -> Result<Scope, LoadDiagnostic> {
+    match value {
+        None => Ok(Scope::Global),
+        Some(v) => {
+            let name = text(v, "scope")?;
+            match name.as_ref() {
+                "global" => Ok(Scope::Global),
+                "subject" => Ok(Scope::Subject),
+                _ => Err(shape(v.offset, "scope")),
+            }
+        }
+    }
+}
+
+fn parse_pred<'a>(value: &Json<'a>) -> Result<(Scope, Cow<'a, str>, Pred), LoadDiagnostic> {
+    check_keys(
+        value,
+        &[
+            "reg",
+            "scope",
+            "eq",
+            "ne",
+            "lt",
+            "le",
+            "gt",
+            "ge",
+            "bit_set",
+            "bit_clear",
+        ],
+        "guard",
+    )?;
+    let reg = text(req(value, "reg", "guard reg")?, "guard reg")?;
+    let scope = step_scope(value.get("scope"))?;
+    let mut pred = None;
+    for (key, make) in [
+        ("eq", Pred::Eq as fn(i32) -> Pred),
+        ("ne", Pred::Ne),
+        ("lt", Pred::Lt),
+        ("le", Pred::Le),
+        ("gt", Pred::Gt),
+        ("ge", Pred::Ge),
+    ] {
+        if let Some(v) = value.get(key) {
+            if pred.is_some() {
+                return Err(shape(value.offset, "guard"));
+            }
+            pred = Some(make(integer(v, "guard")?));
+        }
+    }
+    for (key, make) in [
+        ("bit_set", Pred::BitSet as fn(u8) -> Pred),
+        ("bit_clear", Pred::BitClear),
+    ] {
+        if let Some(v) = value.get(key) {
+            if pred.is_some() {
+                return Err(shape(value.offset, "guard"));
+            }
+            pred = Some(make(bit_index(v, "guard")?));
+        }
+    }
+    let pred = pred.ok_or_else(|| shape(value.offset, "guard"))?;
+    Ok((scope, reg, pred))
+}
+
+fn parse_arg<'a>(value: &Json<'a>) -> Result<AuthoredArg<'a>, LoadDiagnostic> {
+    match &value.value {
+        JsonValue::Bool(b) => Ok(AuthoredArg::Bool(*b)),
+        JsonValue::String(_) => Ok(AuthoredArg::Text(text(value, "arg")?)),
+        JsonValue::Number(_) => {
+            if let Some(v) = value.as_i32() {
+                Ok(AuthoredArg::Int(v))
+            } else {
+                Ok(AuthoredArg::Float(float(value, "arg")?))
+            }
+        }
+        JsonValue::Array(parts) if parts.len() == 3 => {
+            let mut v = [0.0f32; 3];
+            for (slot, part) in v.iter_mut().zip(parts) {
+                *slot = float(part, "arg")?;
+            }
+            Ok(AuthoredArg::Vec3(v))
+        }
+        _ => Err(shape(value.offset, "arg")),
+    }
+}
+
+fn parse_step<'a>(value: &Json<'a>) -> Result<AuthoredStep<'a>, LoadDiagnostic> {
+    let JsonValue::Object(members) = &value.value else {
+        return Err(shape(value.offset, "step"));
+    };
+    const PRIMARY: &[&str] = &[
+        "call",
+        "wait_ms",
+        "wait_range",
+        "wait_stock",
+        "emit",
+        "reg",
+        "guard",
+        "branch_if",
+        "wait_while",
+        "label",
+        "halt",
+    ];
+    const MODIFIERS: &[&str] = &[
+        "args",
+        "to",
+        "pick_one",
+        "else",
+        "scope",
+        "set",
+        "add",
+        "bit_set",
+        "bit_clear",
+    ];
+    for (key, _) in members {
+        if !PRIMARY.iter().any(|p| key.is(p)) && !MODIFIERS.iter().any(|m| key.is(m)) {
+            return Err(shape(key.offset, "step"));
+        }
+    }
+    let primaries: Vec<&str> = PRIMARY
+        .iter()
+        .copied()
+        .filter(|p| value.get(p).is_some())
+        .collect();
+    if primaries.len() != 1 {
+        return Err(shape(value.offset, "step"));
+    }
+    let primary = primaries[0];
+    let allowed_modifiers: &[&str] = match primary {
+        "call" => &["args"],
+        "emit" => &["to", "pick_one"],
+        "guard" => &["else"],
+        "branch_if" => &["to"],
+        "reg" => &["scope", "set", "add", "bit_set", "bit_clear"],
+        _ => &[],
+    };
+    for (key, _) in members {
+        if MODIFIERS.iter().any(|m| key.is(m)) && !allowed_modifiers.iter().any(|m| key.is(m)) {
+            return Err(shape(key.offset, "step"));
+        }
+    }
+    let op = match primary {
+        "call" => {
+            let action = text(req(value, "call", "call")?, "call")?;
+            let mut args = Vec::new();
+            if let Some(args_value) = value.get("args") {
+                let JsonValue::Object(entries) = &args_value.value else {
+                    return Err(shape(args_value.offset, "args"));
+                };
+                for (name, arg) in entries {
+                    args.push((name.text(), parse_arg(arg)?));
+                }
+            }
+            AuthoredOp::Call { action, args }
+        }
+        "wait_ms" => AuthoredOp::WaitMs(integer(req(value, "wait_ms", "wait_ms")?, "wait_ms")?),
+        "wait_range" => {
+            let range = req(value, "wait_range", "wait_range")?;
+            let parts = range
+                .as_array()
+                .ok_or_else(|| shape(range.offset, "wait_range"))?;
+            if parts.len() != 2 {
+                return Err(shape(range.offset, "wait_range"));
+            }
+            AuthoredOp::WaitRange {
+                min_ms: integer(&parts[0], "wait_range")?,
+                max_ms: integer(&parts[1], "wait_range")?,
+            }
+        }
+        "wait_stock" => {
+            let range = req(value, "wait_stock", "wait_stock")?;
+            let parts = range
+                .as_array()
+                .ok_or_else(|| shape(range.offset, "wait_stock"))?;
+            if parts.len() != 2 {
+                return Err(shape(range.offset, "wait_stock"));
+            }
+            AuthoredOp::WaitStock {
+                wait_s: float(&parts[0], "wait_stock")?,
+                random_s: float(&parts[1], "wait_stock")?,
+            }
+        }
+        "emit" => {
+            let event = text(req(value, "emit", "emit")?, "emit")?;
+            let to_value = req(value, "to", "emit to")?;
+            let to = if let Some(name) = to_value.as_str() {
+                match name.text().as_ref() {
+                    "subject" => AuthoredTarget::Subject,
+                    "activator" => AuthoredTarget::Activator,
+                    "targets" => AuthoredTarget::Targets,
+                    "global" => AuthoredTarget::Global,
+                    _ => return Err(shape(to_value.offset, "emit to")),
+                }
+            } else {
+                check_keys(to_value, &["group"], "emit to")?;
+                AuthoredTarget::Group(text(req(to_value, "group", "emit to")?, "emit to")?)
+            };
+            let pick_one = match value.get("pick_one") {
+                Some(v) => v.as_bool().ok_or_else(|| shape(v.offset, "pick_one"))?,
+                None => false,
+            };
+            AuthoredOp::Emit {
+                to,
+                event,
+                pick_one,
+            }
+        }
+        "reg" => {
+            let reg = text(req(value, "reg", "reg")?, "reg")?;
+            let scope = step_scope(value.get("scope"))?;
+            let mut op = None;
+            if let Some(v) = value.get("set") {
+                op = Some(RegOp::Set(integer(v, "reg")?));
+            }
+            if let Some(v) = value.get("add") {
+                if op.is_some() {
+                    return Err(shape(value.offset, "reg"));
+                }
+                op = Some(RegOp::Add(integer(v, "reg")?));
+            }
+            if let Some(v) = value.get("bit_set") {
+                if op.is_some() {
+                    return Err(shape(value.offset, "reg"));
+                }
+                op = Some(RegOp::SetBit(bit_index(v, "reg")?));
+            }
+            if let Some(v) = value.get("bit_clear") {
+                if op.is_some() {
+                    return Err(shape(value.offset, "reg"));
+                }
+                op = Some(RegOp::ClearBit(bit_index(v, "reg")?));
+            }
+            let op = op.ok_or_else(|| shape(value.offset, "reg"))?;
+            AuthoredOp::Reg { scope, reg, op }
+        }
+        "guard" => {
+            let (scope, reg, pred) = parse_pred(req(value, "guard", "guard")?)?;
+            let on_fail = match value.get("else") {
+                None => OnFail::Abort,
+                Some(v) if v.as_str().is_some_and(|s| s.is("abort")) => OnFail::Abort,
+                Some(v) => {
+                    check_keys(v, &["skip_to"], "guard else")?;
+                    OnFail::SkipTo(text(req(v, "skip_to", "guard else")?, "guard else")?)
+                }
+            };
+            AuthoredOp::Guard {
+                scope,
+                reg,
+                pred,
+                on_fail,
+            }
+        }
+        "branch_if" => {
+            let (scope, reg, pred) = parse_pred(req(value, "branch_if", "branch_if")?)?;
+            let to = text(req(value, "to", "branch_if to")?, "branch_if to")?;
+            AuthoredOp::BranchIf {
+                scope,
+                reg,
+                pred,
+                to,
+            }
+        }
+        "wait_while" => {
+            let (scope, reg, pred) = parse_pred(req(value, "wait_while", "wait_while")?)?;
+            AuthoredOp::WaitWhile { scope, reg, pred }
+        }
+        "label" => AuthoredOp::Label(text(req(value, "label", "label")?, "label")?),
+        _ => {
+            // "halt"
+            let v = req(value, "halt", "halt")?;
+            if v.as_bool() != Some(true) {
+                return Err(shape(v.offset, "halt"));
+            }
+            AuthoredOp::Halt
+        }
+    };
+    Ok(AuthoredStep {
+        op,
+        origin: Origin::Companion {
+            byte_offset: value.offset,
+        },
+    })
+}
+
 impl<'a> AuthoredScript<'a> {
     pub fn new() -> Self {
         Self::default()
@@ -323,7 +719,180 @@ impl<'a> AuthoredScript<'a> {
         bytes: &'a [u8],
         limits: crate::json::JsonLimits,
     ) -> Result<(), LoadDiagnostic> {
-        let _ = (bytes, limits);
-        todo!("fill 8a")
+        let root = crate::json::parse(bytes, limits).map_err(|e| {
+            diagnostic(
+                Origin::Companion {
+                    byte_offset: e.offset,
+                },
+                DiagnosticKind::Json(e),
+            )
+        })?;
+        check_keys(
+            &root,
+            &["format", "schema", "registers", "sequences", "bindings"],
+            "companion",
+        )?;
+        match root.get("format") {
+            Some(format) if format.as_i32() == Some(COMPANION_FORMAT as i32) => {}
+            Some(format) => {
+                return Err(diagnostic(
+                    Origin::Companion {
+                        byte_offset: format.offset,
+                    },
+                    DiagnosticKind::UnknownFormat,
+                ));
+            }
+            None => {
+                return Err(diagnostic(
+                    Origin::Companion {
+                        byte_offset: root.offset,
+                    },
+                    DiagnosticKind::UnknownFormat,
+                ));
+            }
+        }
+        // Parse into temporaries first: a shape error leaves the
+        // script exactly as it was.
+        let mut requires = None;
+        if let Some(schema) = root.get("schema") {
+            let pair = schema
+                .as_array()
+                .ok_or_else(|| shape(schema.offset, "schema"))?;
+            if pair.len() != 2 {
+                return Err(shape(schema.offset, "schema"));
+            }
+            let part = |v: &Json<'_>| -> Result<u16, LoadDiagnostic> {
+                v.as_i32()
+                    .and_then(|n| u16::try_from(n).ok())
+                    .ok_or_else(|| shape(v.offset, "schema"))
+            };
+            requires = Some(SchemaVersion::new(part(&pair[0])?, part(&pair[1])?));
+        }
+        let mut registers = Vec::new();
+        if let Some(values) = root.get("registers") {
+            for decl in values
+                .as_array()
+                .ok_or_else(|| shape(values.offset, "registers"))?
+            {
+                check_keys(
+                    decl,
+                    &["name", "scope", "kind", "initial", "min", "max"],
+                    "register",
+                )?;
+                let name = text(req(decl, "name", "register name")?, "register name")?;
+                let scope = match decl.get("scope") {
+                    None => Scope::Global,
+                    Some(v) => match text(v, "register scope")?.as_ref() {
+                        "global" => Scope::Global,
+                        "entity" => Scope::Subject,
+                        _ => return Err(shape(v.offset, "register scope")),
+                    },
+                };
+                let kind_value = req(decl, "kind", "register kind")?;
+                let kind = match text(kind_value, "register kind")?.as_ref() {
+                    "int" => RegisterKind::Int {
+                        min: match decl.get("min") {
+                            Some(v) => integer(v, "register min")?,
+                            None => i32::MIN,
+                        },
+                        max: match decl.get("max") {
+                            Some(v) => integer(v, "register max")?,
+                            None => i32::MAX,
+                        },
+                    },
+                    "bits" => {
+                        if decl.get("min").is_some() || decl.get("max").is_some() {
+                            return Err(shape(decl.offset, "register"));
+                        }
+                        RegisterKind::Bits
+                    }
+                    _ => return Err(shape(kind_value.offset, "register kind")),
+                };
+                let initial = match decl.get("initial") {
+                    Some(v) => integer(v, "register initial")?,
+                    None => 0,
+                };
+                registers.push(RegisterDecl {
+                    name,
+                    scope,
+                    kind,
+                    initial,
+                    origin: Origin::Companion {
+                        byte_offset: decl.offset,
+                    },
+                });
+            }
+        }
+        let mut sequences = Vec::new();
+        if let Some(values) = root.get("sequences") {
+            for sequence in values
+                .as_array()
+                .ok_or_else(|| shape(values.offset, "sequences"))?
+            {
+                check_keys(sequence, &["name", "on_busy", "steps"], "sequence")?;
+                let name = text(req(sequence, "name", "sequence name")?, "sequence name")?;
+                let on_busy = match sequence.get("on_busy") {
+                    None => OnBusy::Parallel,
+                    Some(v) => match text(v, "on_busy")?.as_ref() {
+                        "parallel" => OnBusy::Parallel,
+                        "ignore" => OnBusy::Ignore,
+                        "restart" => OnBusy::Restart,
+                        _ => return Err(shape(v.offset, "on_busy")),
+                    },
+                };
+                let steps_value = req(sequence, "steps", "sequence steps")?;
+                let steps = steps_value
+                    .as_array()
+                    .ok_or_else(|| shape(steps_value.offset, "sequence steps"))?
+                    .iter()
+                    .map(parse_step)
+                    .collect::<Result<Vec<_>, _>>()?;
+                sequences.push(AuthoredSequence {
+                    name,
+                    on_busy,
+                    steps,
+                    origin: Origin::Companion {
+                        byte_offset: sequence.offset,
+                    },
+                });
+            }
+        }
+        let mut named_bindings = Vec::new();
+        if let Some(values) = root.get("bindings") {
+            for binding in values
+                .as_array()
+                .ok_or_else(|| shape(values.offset, "bindings"))?
+            {
+                check_keys(binding, &["entity", "on"], "binding")?;
+                let entity_value = req(binding, "entity", "binding entity")?;
+                let entity = if matches!(entity_value.value, JsonValue::Null) {
+                    None
+                } else {
+                    Some(text(entity_value, "binding entity")?)
+                };
+                let on = req(binding, "on", "binding on")?;
+                let JsonValue::Object(entries) = &on.value else {
+                    return Err(shape(on.offset, "binding on"));
+                };
+                let mut handlers = Vec::new();
+                for (event, sequence) in entries {
+                    handlers.push(AuthoredHandler {
+                        event: event.text(),
+                        sequence: text(sequence, "binding on")?,
+                        origin: Origin::Companion {
+                            byte_offset: sequence.offset,
+                        },
+                    });
+                }
+                named_bindings.push((entity, handlers));
+            }
+        }
+        if requires.is_some() {
+            self.requires = requires;
+        }
+        self.registers.extend(registers);
+        self.sequences.extend(sequences);
+        self.named_bindings.extend(named_bindings);
+        Ok(())
     }
 }

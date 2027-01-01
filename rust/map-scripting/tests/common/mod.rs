@@ -218,3 +218,307 @@ pub mod oracle {
         todo!("fill 8b")
     }
 }
+
+use map_scripting::{
+    ActionRegistry, ActionSpec, AuthoredOp, AuthoredScript, AuthoredSequence, AuthoredStep,
+    AuthoredTarget, EntityBinding, OnBusy, Origin, ParamDefault, ParamKind, ParamSpec,
+    SchemaVersion, StepOutcome,
+};
+use std::borrow::Cow;
+
+const DOOR_MOVE_PARAMS: &[ParamSpec] = &[
+    ParamSpec {
+        name: "speed",
+        kind: ParamKind::Float {
+            min: 0.0,
+            max: 2000.0,
+        },
+        default: Some(ParamDefault::Float(100.0)),
+    },
+    ParamSpec {
+        name: "who",
+        kind: ParamKind::EntityRef,
+        default: Some(ParamDefault::NoEntity),
+    },
+];
+const DOOR_TOGGLE_PARAMS: &[ParamSpec] = &[
+    ParamSpec {
+        name: "speed",
+        kind: ParamKind::Float {
+            min: 0.0,
+            max: 2000.0,
+        },
+        default: Some(ParamDefault::Float(100.0)),
+    },
+    ParamSpec {
+        name: "mode",
+        kind: ParamKind::Enum(&["open", "close"]),
+        default: Some(ParamDefault::Enum(0)),
+    },
+    ParamSpec {
+        name: "count",
+        kind: ParamKind::Int { min: -5, max: 5 },
+        default: None,
+    },
+];
+const ANNOUNCE_PARAMS: &[ParamSpec] = &[
+    ParamSpec {
+        name: "msg",
+        kind: ParamKind::Str { max_len: 128 },
+        default: None,
+    },
+    ParamSpec {
+        name: "team",
+        kind: ParamKind::Enum(&["red", "blue"]),
+        default: Some(ParamDefault::Enum(0)),
+    },
+];
+const AWARD_PARAMS: &[ParamSpec] = &[
+    ParamSpec {
+        name: "amount",
+        kind: ParamKind::Int { min: 0, max: 1000 },
+        default: Some(ParamDefault::Int(10)),
+    },
+    ParamSpec {
+        name: "at",
+        kind: ParamKind::Vec3,
+        default: Some(ParamDefault::Vec3([0.0, 0.0, 0.0])),
+    },
+    ParamSpec {
+        name: "flag",
+        kind: ParamKind::Bool,
+        default: Some(ParamDefault::Bool(false)),
+    },
+    ParamSpec {
+        name: "label",
+        kind: ParamKind::Str { max_len: 16 },
+        default: Some(ParamDefault::Str("x")),
+    },
+];
+
+fn record(
+    action: &'static str,
+) -> impl FnMut(&mut FakeGame, &mut map_scripting::Invocation<'_>) -> StepOutcome {
+    move |game: &mut FakeGame, call: &mut map_scripting::Invocation<'_>| {
+        game.calls.push(Call {
+            action,
+            subject: call.subject,
+            activator: call.activator,
+            time_ms: call.time_ms,
+        });
+        if action == "door_move" && game.door_travel_ticks > 0 {
+            game.door_travel_ticks -= 1;
+            return StepOutcome::Pending;
+        }
+        StepOutcome::Done
+    }
+}
+
+/// The fixture game's vocabulary, version 1.2.
+pub fn game_registry() -> ActionRegistry<FakeGame> {
+    let mut registry = ActionRegistry::new(SchemaVersion::new(1, 2));
+    registry
+        .register(
+            ActionSpec {
+                name: "door_move",
+                params: DOOR_MOVE_PARAMS,
+                blocking: true,
+                doc: "move a door",
+            },
+            record("door_move"),
+        )
+        .unwrap();
+    registry
+        .register(
+            ActionSpec {
+                name: "door_toggle",
+                params: DOOR_TOGGLE_PARAMS,
+                blocking: false,
+                doc: "toggle a door",
+            },
+            record("door_toggle"),
+        )
+        .unwrap();
+    registry
+        .register(
+            ActionSpec {
+                name: "announce",
+                params: ANNOUNCE_PARAMS,
+                blocking: false,
+                doc: "print a message",
+            },
+            record("announce"),
+        )
+        .unwrap();
+    registry
+        .register(
+            ActionSpec {
+                name: "light_toggle",
+                params: &[],
+                blocking: false,
+                doc: "toggle a light",
+            },
+            record("light_toggle"),
+        )
+        .unwrap();
+    registry
+        .register(
+            ActionSpec {
+                name: "award_score",
+                params: AWARD_PARAMS,
+                blocking: false,
+                doc: "award score",
+            },
+            record("award_score"),
+        )
+        .unwrap();
+    registry
+        .register(
+            ActionSpec {
+                name: "ping",
+                params: &[],
+                blocking: false,
+                doc: "do nothing, observably",
+            },
+            record("ping"),
+        )
+        .unwrap();
+    for event in ["use", "trigger", "opened", "round_begin", "round_start"] {
+        registry.declare_event(event).unwrap();
+    }
+    registry
+}
+
+fn step(op: AuthoredOp<'static>) -> AuthoredStep<'static> {
+    AuthoredStep {
+        op,
+        origin: Origin::Game,
+    }
+}
+
+fn emit_targets(pick_one: bool) -> AuthoredStep<'static> {
+    step(AuthoredOp::Emit {
+        to: AuthoredTarget::Targets,
+        event: Cow::Borrowed("use"),
+        pick_one,
+    })
+}
+
+/// The fixture game at `ServerGame::init`: walk the stock lump with
+/// world-entities, apply its own classname table (stock keys read
+/// with `FieldValue`), and add the companion file. This is game
+/// policy, written here as a game would write it.
+pub fn stock_script(companion: &'static [u8]) -> AuthoredScript<'static> {
+    let mut script = stock_bindings();
+    script
+        .add_companion(companion, map_scripting::json::JsonLimits::DEFAULT)
+        .expect("fixture companion parses");
+    script
+}
+
+/// The lump walk and classname table only, no companion.
+pub fn stock_bindings() -> AuthoredScript<'static> {
+    let mut script = AuthoredScript::new();
+    for record in world_entities::parse_entity_lump(STOCK_LUMP) {
+        let record = record.expect("fixture lump parses");
+        let index = record.index();
+        let entity = ent(index as i32);
+        let mut binding = EntityBinding::from_pairs(
+            entity,
+            index,
+            record.byte_offset(),
+            record.pairs().map(|(k, v)| (k, v.as_bytes())),
+        )
+        .expect("fixture pairs bind");
+        let classname = record
+            .get_last("classname")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let wait = record
+            .get_last("wait")
+            .map(|v| v.f32_stock())
+            .unwrap_or(0.0);
+        let random = record
+            .get_last("random")
+            .map(|v| v.f32_stock())
+            .unwrap_or(0.0);
+        let spawnflags = record
+            .get_last("spawnflags")
+            .map(|v| v.i32_stock())
+            .unwrap_or(0);
+        let name = format!("stock_{index}");
+        let behavior: Option<(&str, OnBusy, Vec<AuthoredStep<'static>>)> = match classname {
+            "trigger_multiple" => Some((
+                "trigger",
+                OnBusy::Ignore,
+                vec![
+                    emit_targets(false),
+                    step(AuthoredOp::WaitStock {
+                        wait_s: wait,
+                        random_s: random,
+                    }),
+                ],
+            )),
+            "target_relay" => Some((
+                "use",
+                OnBusy::Parallel,
+                vec![emit_targets(spawnflags & 4 != 0)],
+            )),
+            "target_delay" => {
+                let delay = record
+                    .get_last("delay")
+                    .map(|v| v.f32_stock())
+                    .unwrap_or(0.0);
+                Some((
+                    "use",
+                    OnBusy::Restart,
+                    vec![
+                        step(AuthoredOp::WaitStock {
+                            wait_s: delay,
+                            random_s: random,
+                        }),
+                        emit_targets(false),
+                    ],
+                ))
+            }
+            "func_timer" => {
+                // SP_func_timer clamps random to wait - FRAMETIME,
+                // milliseconds from seconds (the stock quirk).
+                let random = if random >= wait { wait - 100.0 } else { random };
+                Some((
+                    "use",
+                    OnBusy::Ignore,
+                    vec![
+                        emit_targets(false),
+                        step(AuthoredOp::WaitStock {
+                            wait_s: wait,
+                            random_s: random,
+                        }),
+                        step(AuthoredOp::Emit {
+                            to: AuthoredTarget::Subject,
+                            event: Cow::Borrowed("use"),
+                            pick_one: false,
+                        }),
+                    ],
+                ))
+            }
+            "trigger_always" => Some(("round_begin", OnBusy::Parallel, vec![emit_targets(false)])),
+            _ => None,
+        };
+        if let Some((event, on_busy, steps)) = behavior {
+            binding.handlers.push(map_scripting::AuthoredHandler {
+                event: Cow::Borrowed(event),
+                sequence: Cow::Owned(name.clone()),
+                origin: Origin::Game,
+            });
+            script.sequences.push(AuthoredSequence {
+                name: Cow::Owned(name),
+                on_busy,
+                steps,
+                origin: Origin::Game,
+            });
+        }
+        script.bindings.push(binding);
+    }
+    script
+}

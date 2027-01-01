@@ -70,8 +70,16 @@ pub struct TimerQueue<T> {
 impl<T> TimerQueue<T> {
     /// Storage reserved now; never grows past `capacity`.
     pub fn with_capacity(capacity: usize) -> Self {
-        let _ = capacity;
-        todo!("fill 8b")
+        // Reserved once here so load can build the queue; the
+        // scheduling behavior is slice 8b. A capacity that cannot be
+        // reserved grows on demand instead of panicking.
+        let mut slots = alloc::vec::Vec::new();
+        let _ = slots.try_reserve(capacity);
+        TimerQueue {
+            slots,
+            capacity,
+            next_seq: 0,
+        }
     }
 
     pub fn capacity(&self) -> usize {
