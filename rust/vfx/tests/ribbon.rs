@@ -104,9 +104,10 @@ fn two_points_match_rail_core() {
                 // coordinate: side normalization associates
                 // differently, and cancellation can leave a small
                 // coordinate carrying error from large inputs, so
-                // the scale is not the coordinate alone. Observed
-                // worst error over this sweep is about one ulp at
-                // that scale.
+                // the scale is not the coordinate alone. Measured
+                // worst error over this sweep is exactly four ulp at
+                // that scale, so the bound has no margin (three ulp
+                // fails).
                 let scale = want_xyz[i]
                     .abs()
                     .max(start[i].abs())

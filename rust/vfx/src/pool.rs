@@ -37,9 +37,7 @@
 //! capacity: the crate steps children of the newest entity in the
 //! same pass, where stock does not, and defers every grandchild to
 //! the next pass, where stock steps those whose parent was not the
-//! newest. Children of older entities match stock order. Whether
-//! both differences are acceptable is Ryan's open question on the
-//! campaign issue; the reviewer's recommendation is to accept them.
+//! newest. Children of older entities match stock order.
 
 use alloc::collections::VecDeque;
 
