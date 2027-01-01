@@ -254,6 +254,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ui"
+version = "0.0.0"
+dependencies = [
+ "idt3-contracts",
+]
+
+[[package]]
 name = "world-entities"
 version = "0.0.0"
 dependencies = [

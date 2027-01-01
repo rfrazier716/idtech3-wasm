@@ -1,0 +1,13 @@
+[package]
+name = "ui"
+version = "0.0.0"
+description = "SDK: aspect-aware 2D virtual canvas with anchors and inverse cursor projection, rect/bar/glyph text drawing with Quake color escapes and measurement, and stateless or game-owned widget steppers returning typed actions"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "ui"
+
+[dependencies]
+contracts = { package = "idt3-contracts", path = "../contracts" }

@@ -220,6 +220,18 @@ path = "rust/world-entities"
 tier = "sdk"
 deps = ["contracts", "deterministic-math", "sync"]
 
+# SDK ui (#210): aspect-aware virtual canvas with anchors and inverse
+# cursor projection, rect/bar/glyph text drawing with Quake color
+# escapes and measurement, and widget steppers over game-owned state
+# returning typed actions. Contracts only (Draw2d, DisplayConfig,
+# KeyEvent, PointerEvent, ShaderHandle, Font); no foundation edge, its
+# arithmetic is plain f32 scale and bias, and no sdk edge. Client side,
+# never linked into the product until a game names it.
+[crate.ui]
+path = "rust/ui"
+tier = "sdk"
+deps = ["contracts"]
+
 # Native proof game (S4, #203): push-cube server and client in
 # the game tier, separate crates so the server side cannot name
 # the client side (game-sides rule). Each depends on contracts
