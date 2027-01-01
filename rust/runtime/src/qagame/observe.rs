@@ -2,8 +2,8 @@
 //! sv_harness.c:399, called after GAME_RUN_FRAME in
 //! sv_main.c:1526), run by the adapter after `FrameStep::Tick` when
 //! the host is running `SV_Frame`'s ticks (not settle ticks): the
-//! entity fault verdict first (velocity[0] += 8 on the chosen bot in
-//! play, before hashing, as C mutates), then hashes and snapshot rows
+//! entity fault verdict first (a push added to velocity[0] of the
+//! chosen bot in play, before hashing), then hashes and snapshot rows
 //! over the same guest bytes C reads, before the store mirrors them.
 //! Without located guest data the hashes are zero and rows carry
 //! seat state only. Harness builds only: the product never pays for
@@ -17,6 +17,10 @@ use engine::server::{
 use server::{SeatOccupant, SeatState};
 
 use crate::guest::GuestAccess;
+
+/// Speed the entity fault adds. Ground friction takes up to 30 a
+/// tick, so a small push on a standing bot left no later trace.
+const ENTITY_FAULT_PUSH: f32 = 800.0;
 
 pub fn tick(
     state: &mut ServerState,
@@ -56,7 +60,7 @@ pub fn tick(
     ) {
         let at = located.players.base as u32 + seat as u32 * located.players.stride as u32 + 32;
         let velocity = guest.float(at);
-        guest.set_float(at, velocity + 8.0);
+        guest.set_float(at, velocity + ENTITY_FAULT_PUSH);
     }
     let mut tick = HarnessTick {
         time,

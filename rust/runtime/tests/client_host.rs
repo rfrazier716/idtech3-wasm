@@ -814,7 +814,7 @@ fn m6_6_local_four_remote_bots_impairment_reconnect_pure_demo() {
     // The assembled scenario itself is the crates-native harness
     // check (one local + four remote ClientHosts, bots, impairment,
     // reconnect, pure/packet-external refusal, demo playback, over
-    // in-memory and UDP transports, with faults and a stub). This
+    // the in-memory transport, with faults and a stub). This
     // test pins the check's contract so the acceptance cannot be
     // deleted or renamed silently; the check runs in the sweep and
     // in B3 with pack assets.
@@ -835,7 +835,6 @@ fn m6_6_local_four_remote_bots_impairment_reconnect_pure_demo() {
         "packet-external-paks",
         "demo-playback",
         "in-memory-transport",
-        "udp-transport",
         "qvm-guests",
         "sequencing",
     ] {
@@ -849,7 +848,6 @@ fn m6_6_local_four_remote_bots_impairment_reconnect_pure_demo() {
         "reconnect",
         "pure",
         "demo",
-        "udp",
         "qvm",
     ] {
         assert!(drive.contains(fault), "fault {fault}");

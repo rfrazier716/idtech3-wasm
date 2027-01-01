@@ -42,8 +42,10 @@ BORROWED = {
 
 def environment():
     """PATH with emcc and cargo; the gate does not source emsdk for checks."""
-    emsdk = Path.home() / "workspace" / "emsdk"
-    extra = [Path.home() / ".cargo" / "bin", emsdk, emsdk / "upstream" / "emscripten"]
+    setup = Path(os.environ.get("EMSDK_DIR") or Path.home() / ".emsdk")
+    extra = [Path.home() / ".cargo" / "bin"]
+    for emsdk in (setup, Path.home() / "workspace" / "emsdk"):
+        extra += [emsdk, emsdk / "upstream" / "emscripten"]
     env = dict(os.environ)
     env["PATH"] = os.pathsep.join([*map(str, extra), env["PATH"]])
     return env
@@ -119,6 +121,14 @@ def in_section(lines: list[str], section: str) -> list[str]:
     return [line for line in lines if line.startswith(section + " ")]
 
 
+def pack_root(dist: Path) -> Path:
+    """The directory whose baseoa/ is a real directory. The debug
+    build links baseoa to the product's, and the C arm lists no
+    packs through a link."""
+    packs = (dist / "baseoa").resolve()
+    return packs.parent if packs.name == "baseoa" else dist.resolve()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dist", type=Path, default=ROOT / "dist-debug")
@@ -126,7 +136,7 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=51)
     ap.add_argument("--negative-test", action="store_true")
     args = ap.parse_args()
-    out, dist = args.out.resolve(), args.dist.resolve()
+    out, dist = args.out.resolve(), pack_root(args.dist)
     shutil.rmtree(out / "corpus", ignore_errors=True)
     (out / "corpus").mkdir(parents=True)
     corpus.generate(out / "corpus", args.seed)

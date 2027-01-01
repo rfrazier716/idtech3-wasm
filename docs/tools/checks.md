@@ -19,7 +19,7 @@ directly from the repo root, for example:
 
 | Check | Crates | Expires | Gate commands | Sweep commands |
 |---|---|---|---|---|
-| [assembled-client](../../harness/checks/assembled-client/README.md)<br>Assembled client check (M6.6) | `idt3-runtime`, `idt3-client`, `idt3-server`, `idt3-netcode`, `idt3-host-native` | 2027-06-30 | `.venv/bin/python harness/checks/assembled-client/check.py --out harness/out/check` | `.venv/bin/python harness/checks/assembled-client/check.py --out harness/out/check --negative-test` |
+| [assembled-client](../../harness/checks/assembled-client/README.md)<br>Assembled client check (M6.6) | `idt3-runtime`, `idt3-client`, `idt3-server`, `idt3-netcode` | 2027-06-30 | `.venv/bin/python harness/checks/assembled-client/check.py --out harness/out/check` | `.venv/bin/python harness/checks/assembled-client/check.py --out harness/out/check --negative-test` |
 | [ban-file](../../harness/checks/ban-file/README.md)<br>Ban file (re-rooted, M2.4a) | `idt3-server` | 2027-07-22 | `.venv/bin/python harness/checks/ban-file/check.py --out harness/out/check` | `.venv/bin/python harness/checks/ban-file/check.py --out harness/out/check --negative-test` |
 | [ban-list](../../harness/checks/ban-list/README.md)<br>Ban list (re-rooted, M2.4a) | `idt3-server` | 2027-07-22 | `.venv/bin/python harness/checks/ban-list/check.py --out harness/out/check` | `.venv/bin/python harness/checks/ban-list/check.py --out harness/out/check --negative-test` |
 | [ban-listing](../../harness/checks/ban-listing/README.md)<br>Ban listing (re-rooted, M2.4a) | `idt3-server` | 2027-07-22 | `.venv/bin/python harness/checks/ban-listing/check.py --out harness/out/check` | `.venv/bin/python harness/checks/ban-listing/check.py --out harness/out/check --negative-test` |

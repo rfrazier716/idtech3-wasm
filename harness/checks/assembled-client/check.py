@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Assembled client check (M6.6): full Rust client hosts (one local,
-four remote) plus bots against the Rust server host, over in-memory
-and UDP transports, virtual clock, impairment, reconnect, pure and
+four remote) plus bots against the Rust server host, over the
+in-memory transport, virtual clock, impairment, reconnect, pure and
 packet-external refusal, demo record/playback, faults and stub.
 Optional --assets DIR adds real QVM/demo evidence from pack pk3s.
 """
@@ -26,7 +26,6 @@ REQUIRED_LEGS = [
     "packet-external-paks",
     "demo-playback",
     "in-memory-transport",
-    "udp-transport",
     "qvm-guests",
     "sequencing",
 ]
@@ -34,17 +33,17 @@ REQUIRED_LEGS = [
 # Clean-run case-volume floors, set from the first clean run and only
 # ever raised. Printed volume is not enforced volume.
 VOLUME_FLOORS = {
-    "clients": 10,
-    "scenarios": 2,
-    "datagrams": 1200,
-    "delivered": 1200,
-    "dropped": 2,
-    "duplicated": 4,
-    "reordered": 6,
-    "delayed": 6,
-    "frames": 150,
-    "snapshots": 600,
-    "usercmds": 500,
+    "clients": 5,
+    "scenarios": 1,
+    "datagrams": 902,
+    "delivered": 902,
+    "dropped": 1,
+    "duplicated": 2,
+    "reordered": 3,
+    "delayed": 3,
+    "frames": 86,
+    "snapshots": 422,
+    "usercmds": 395,
 }
 
 FAULTS = [
@@ -56,7 +55,6 @@ FAULTS = [
     "pure",
     "packet-external-paks",
     "demo",
-    "udp",
     "qvm",
 ]
 
@@ -85,7 +83,6 @@ runtime = {{ package = "idt3-runtime", path = "{ROOT / 'rust' / 'runtime'}", fea
 client = {{ package = "idt3-client", path = "{ROOT / 'rust' / 'client'}" }}
 server = {{ package = "idt3-server", path = "{ROOT / 'rust' / 'server'}" }}
 netcode = {{ package = "idt3-netcode", path = "{ROOT / 'rust' / 'netcode'}" }}
-host-native = {{ package = "idt3-host-native", path = "{ROOT / 'rust' / 'host-native'}" }}
 [workspace]
 """)
     shutil.copyfile(ROOT / "rust" / "Cargo.lock", package / "Cargo.lock")

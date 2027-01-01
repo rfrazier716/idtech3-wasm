@@ -56,7 +56,7 @@ guardrail allows that name, in that file, once, and counts it in every run.
 | `engine` | Typed hosts and composition: drives games only through `contracts`, implements their capabilities over core; the composition root core has. Its `legacy-qvm` feature (off unless `runtime`'s forwards it) compiles the client legacy mechanism |
 | `runtime` | Console, frame order, trap routing, and the QVM adapters (`qagame`, `client_game`) with their legacy capability set; the adapters, trap routing and interpreter sit behind the default-on `legacy-qvm` feature |
 | `host-web` | Browser host adapters: datagram callback transport and embedding surface |
-| `host-native` | Native host adapters: standalone UDP transport and headless running |
+| `host-native` | Native host adapters: filesystem packs and headless running |
 | `pushcube-server` | Push-cube native proof game, server side (game tier): authoritative cube and movement, contracts only |
 | `pushcube-client` | Push-cube native proof game, client side (game tier): application-lifetime shell and session, contracts only |
 | `pushcube-shared` | Push-cube shared game code (game tier, side `shared`): movement step and wire indices both sides use, contracts only |

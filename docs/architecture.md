@@ -469,9 +469,9 @@ recorded beside the service.
 ### Transport
 
 Engine and game code see unreliable, unordered datagrams addressed to
-an opaque endpoint. In-memory transport serves lockstep tests, native
-UDP serves standalone use, and a browser datagram callback serves an
-unordered/unreliable WebRTC DataChannel. Signaling and portal
+an opaque endpoint. In-memory transport serves lockstep tests, and a
+browser datagram callback serves an unordered/unreliable WebRTC
+DataChannel. Signaling and portal
 integration are outside the engine contract.
 
 The adapter supplies endpoint identity, display spelling, local/LAN

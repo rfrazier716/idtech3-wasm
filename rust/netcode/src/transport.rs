@@ -2,7 +2,7 @@
 //! to an opaque endpoint.
 //!
 //! Engine and game code use this contract unchanged over in-memory
-//! transport, native UDP, and a browser callback suitable for an
+//! transport and a browser callback suitable for an
 //! unordered/unreliable WebRTC DataChannel. Sequencing, fragments,
 //! reliable commands, qport, challenge numbers, and rate limiting are
 //! engine protocol above this layer. An adapter must not silently add
