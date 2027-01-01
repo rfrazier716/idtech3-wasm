@@ -22,7 +22,7 @@
 //! `hovered`.
 
 use crate::canvas::Rect;
-use crate::input::UiInput;
+use crate::input::{Nav, PointerButton, UiInput};
 
 /// The sound-shaped hint a reply carries; the game picks the sound.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -96,16 +96,35 @@ impl Reply {
 /// (stock `K_MOUSE1`/`K_MOUSE3`), replies `Activate` with `Moved`
 /// (stock `Menu_ActivateItem` on a non-silent item).
 pub fn step_button(input: UiInput, hovered: bool) -> Reply {
-    let _ = (input, hovered);
-    todo!("fill: Menu_DefaultKey activation arms")
+    let activate = match input {
+        UiInput::Nav(Nav::Accept) => true,
+        UiInput::Press(PointerButton::Primary | PointerButton::Middle) => hovered,
+        _ => false,
+    };
+    if activate {
+        Reply::new(Some(WidgetAction::Activate), Feedback::Moved)
+    } else {
+        Reply::UNHANDLED
+    }
 }
 
 /// A toggle or checkbox (stock `RadioButton_Key`): accept, left, right,
 /// or a primary press while hovered, flips `value` and replies
 /// `Toggle(new)` with `Moved`.
 pub fn step_toggle(value: &mut bool, input: UiInput, hovered: bool) -> Reply {
-    let _ = (value, input, hovered);
-    todo!("fill: transcribe RadioButton_Key")
+    // RadioButton_Key: K_MOUSE1 only with mouse focus; the activate
+    // buttons, enter and left/right always flip.
+    let flip = match input {
+        UiInput::Press(PointerButton::Primary) => hovered,
+        UiInput::Nav(Nav::Accept | Nav::Left | Nav::Right) => true,
+        _ => false,
+    };
+    if flip {
+        *value = !*value;
+        Reply::new(Some(WidgetAction::Toggle(*value)), Feedback::Moved)
+    } else {
+        Reply::UNHANDLED
+    }
 }
 
 /// A slider's range. Keyboard steps by `step`; the pointer sets any
@@ -139,8 +158,44 @@ pub fn step_slider(
     hovered: bool,
     pointer_x: f32,
 ) -> Reply {
-    let _ = (value, spec, input, hovered, pointer_x);
-    todo!("fill: transcribe Slider_Key, track fraction generalizing the SLIDER_RANGE arithmetic")
+    fn clamp(v: f32, spec: &SliderSpec) -> f32 {
+        if v.is_nan() || v < spec.min {
+            spec.min
+        } else if v > spec.max {
+            spec.max
+        } else {
+            v
+        }
+    }
+    match input {
+        UiInput::Nav(Nav::Left) | UiInput::Nav(Nav::Right) => {
+            *value = clamp(*value, spec);
+            let left = matches!(input, UiInput::Nav(Nav::Left));
+            if (left && *value <= spec.min) || (!left && *value >= spec.max) {
+                return Reply::new(None, Feedback::Refused);
+            }
+            let stepped = if left {
+                *value - spec.step
+            } else {
+                *value + spec.step
+            };
+            *value = clamp(stepped, spec);
+            Reply::new(Some(WidgetAction::Value(*value)), Feedback::Moved)
+        }
+        UiInput::Press(PointerButton::Primary) if hovered => {
+            // Slider_Key: (x / (SLIDER_RANGE*SMALLCHAR_WIDTH)) *
+            // (maxvalue-minvalue) + minvalue, clamped; x from track start.
+            let old = clamp(*value, spec);
+            let fraction = (pointer_x - spec.track.x) / spec.track.w;
+            *value = clamp(fraction * (spec.max - spec.min) + spec.min, spec);
+            if *value != old {
+                Reply::new(Some(WidgetAction::Value(*value)), Feedback::Moved)
+            } else {
+                Reply::new(None, Feedback::Silent)
+            }
+        }
+        _ => Reply::UNHANDLED,
+    }
 }
 
 /// A cycle (spin or combo) selector over `count` choices (stock
@@ -149,6 +204,30 @@ pub fn step_slider(
 /// `Moved`. With `count` 0 nothing moves and the input is unhandled; an
 /// out-of-range `index` is first reduced modulo `count`.
 pub fn step_cycle(index: &mut usize, count: usize, input: UiInput, hovered: bool) -> Reply {
-    let _ = (index, count, input, hovered);
-    todo!("fill: transcribe SpinControl_Key")
+    if count == 0 {
+        return Reply::UNHANDLED;
+    }
+    *index %= count;
+    // SpinControl_Key: right and K_MOUSE1 advance with wrap, left
+    // retreats with wrap. The press needs hover here (module docs).
+    let forward = match input {
+        UiInput::Nav(Nav::Right) => Some(true),
+        UiInput::Nav(Nav::Left) => Some(false),
+        UiInput::Press(PointerButton::Primary) if hovered => Some(true),
+        _ => None,
+    };
+    match forward {
+        Some(true) => {
+            *index += 1;
+            if *index >= count {
+                *index = 0;
+            }
+            Reply::new(Some(WidgetAction::Cycle(*index)), Feedback::Moved)
+        }
+        Some(false) => {
+            *index = if *index == 0 { count - 1 } else { *index - 1 };
+            Reply::new(Some(WidgetAction::Cycle(*index)), Feedback::Moved)
+        }
+        None => Reply::UNHANDLED,
+    }
 }

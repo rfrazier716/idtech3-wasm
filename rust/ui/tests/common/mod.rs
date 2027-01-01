@@ -116,3 +116,23 @@ pub fn typed(ch: u8) -> KeyEvent {
         time_ms: 0,
     }
 }
+
+/// Deterministic seeded values for sweeps.
+pub fn lcg(state: &mut u64) -> u64 {
+    *state = state
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    *state >> 33
+}
+
+/// FNV-1a 64, for digests. Lengths and counts are fed as u64 so the
+/// digest does not depend on the target's pointer width.
+pub fn fnv(hash: &mut u64, bytes: &[u8]) {
+    for &b in bytes {
+        *hash ^= b as u64;
+        *hash = hash.wrapping_mul(0x100000001b3);
+    }
+}
+
+/// FNV-1a 64 offset basis.
+pub const FNV_START: u64 = 0xcbf29ce484222325;

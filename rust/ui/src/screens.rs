@@ -87,26 +87,57 @@ impl<S> ScreenStack<S> {
     /// dropped, as stock keeps the one `menuframework_s`; the game resets
     /// focus itself if it wants the stock `cursor = 0`.
     pub fn push_by<K: PartialEq>(&mut self, screen: S, key: impl Fn(&S) -> K) -> StackChange {
-        let _ = (screen, key, self.capacity);
-        todo!("fill: UI_PushMenu dedup by key, capacity")
+        let wanted = key(&screen);
+        if let Some(at) = self.screens.iter().position(|s| key(s) == wanted) {
+            self.screens.truncate(at + 1);
+            return StackChange::Returned;
+        }
+        if self.screens.len() >= self.capacity {
+            return StackChange::Full;
+        }
+        let opened = self.screens.is_empty();
+        self.screens.push(screen);
+        if opened {
+            StackChange::Opened
+        } else {
+            StackChange::Pushed
+        }
     }
 
     /// Pops the top screen.
     pub fn pop(&mut self) -> StackChange {
-        todo!("fill: UI_PopMenu without the fatal underflow")
+        if self.screens.pop().is_none() {
+            StackChange::Unchanged
+        } else if self.screens.is_empty() {
+            StackChange::Emptied
+        } else {
+            StackChange::Popped
+        }
     }
 
     /// Empties the stack (stock `UI_ForceMenuOff`); `Emptied`, or
     /// `Unchanged` when already empty.
     pub fn clear(&mut self) -> StackChange {
-        todo!("fill: clear")
+        if self.screens.is_empty() {
+            StackChange::Unchanged
+        } else {
+            self.screens.clear();
+            StackChange::Emptied
+        }
     }
 
     /// Replaces the top screen in place (`Pushed` semantics for the
     /// game: no stacking), or pushes onto an empty stack (`Opened`).
     pub fn replace(&mut self, screen: S) -> StackChange {
-        let _ = screen;
-        todo!("fill: replace top")
+        if let Some(top) = self.screens.last_mut() {
+            *top = screen;
+            StackChange::Pushed
+        } else if self.capacity == 0 {
+            StackChange::Full
+        } else {
+            self.screens.push(screen);
+            StackChange::Opened
+        }
     }
 }
 
@@ -114,7 +145,19 @@ impl<S: PartialEq> ScreenStack<S> {
     /// [`Self::push_by`] with the whole screen as its key: for a plain
     /// screen enum with its state kept elsewhere.
     pub fn push(&mut self, screen: S) -> StackChange {
-        let _ = screen;
-        todo!("fill: push_by with identity key")
+        if let Some(at) = self.screens.iter().position(|s| *s == screen) {
+            self.screens.truncate(at + 1);
+            return StackChange::Returned;
+        }
+        if self.screens.len() >= self.capacity {
+            return StackChange::Full;
+        }
+        let opened = self.screens.is_empty();
+        self.screens.push(screen);
+        if opened {
+            StackChange::Opened
+        } else {
+            StackChange::Pushed
+        }
     }
 }

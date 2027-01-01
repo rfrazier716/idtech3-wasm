@@ -29,22 +29,39 @@ impl PointerCursor {
     /// `layout.visible()`. A NaN or infinite result leaves the cursor
     /// where it was.
     pub fn apply(&mut self, event: PointerEvent, layout: &CanvasLayout, units_per_count: f32) {
-        let _ = (event, layout, units_per_count);
-        todo!("fill: add, clamp to visible (edges inclusive), reject non-finite")
+        let next = [
+            self.pos[0] + event.dx as f32 * units_per_count,
+            self.pos[1] + event.dy as f32 * units_per_count,
+        ];
+        if next[0].is_finite() && next[1].is_finite() {
+            self.pos = next;
+            self.clamp(layout);
+        }
     }
 
     /// Clamps into `layout.visible()` without moving (after a display
     /// or anchor change).
     pub fn clamp(&mut self, layout: &CanvasLayout) {
-        let _ = layout;
-        todo!("fill: clamp to visible")
+        let v = layout.visible();
+        for (axis, pos) in self.pos.iter_mut().enumerate() {
+            let (lo, size) = if axis == 0 { (v.x, v.w) } else { (v.y, v.h) };
+            let hi = lo + size;
+            if *pos < lo {
+                *pos = lo;
+            } else if *pos > hi {
+                *pos = hi;
+            }
+        }
     }
 
     /// Places the cursor at a physical point (an absolute pointer
     /// position from the game's own source), through
     /// [`CanvasLayout::to_virtual`], clamped.
     pub fn set_physical(&mut self, physical: [f32; 2], layout: &CanvasLayout) {
-        let _ = (physical, layout);
-        todo!("fill: to_virtual then clamp")
+        let next = layout.to_virtual(physical);
+        if next[0].is_finite() && next[1].is_finite() {
+            self.pos = next;
+            self.clamp(layout);
+        }
     }
 }

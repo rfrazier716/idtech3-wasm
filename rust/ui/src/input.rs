@@ -79,6 +79,45 @@ pub enum UiInput {
 /// [`UiInput::Press`], `K_MWHEELUP`/`K_MWHEELDOWN` are
 /// [`UiInput::Wheel`] of plus and minus one.
 pub fn decode_stock(event: KeyEvent) -> Option<UiInput> {
-    let _ = event;
-    todo!("fill: transcribe keycodes.h numbering; K_CHAR_FLAG -> Char; down only")
+    if !event.down || event.key < 0 {
+        return None;
+    }
+    // K_CHAR_FLAG (1024): a typed character, control codes included.
+    if event.key & 1024 != 0 {
+        return Some(UiInput::Char((event.key & !1024) as u8));
+    }
+    // Numbering transcribed from keycodes.h (see the module docs).
+    let nav = match event.key {
+        132 | 161 => Some(Nav::Up),       // K_UPARROW, K_KP_UPARROW
+        133 | 167 => Some(Nav::Down),     // K_DOWNARROW, K_KP_DOWNARROW
+        134 | 163 => Some(Nav::Left),     // K_LEFTARROW, K_KP_LEFTARROW
+        135 | 165 => Some(Nav::Right),    // K_RIGHTARROW, K_KP_RIGHTARROW
+        143 | 160 => Some(Nav::Home),     // K_HOME, K_KP_HOME
+        144 | 166 => Some(Nav::End),      // K_END, K_KP_END
+        142 | 162 => Some(Nav::PageUp),   // K_PGUP, K_KP_PGUP
+        141 | 168 => Some(Nav::PageDown), // K_PGDN, K_KP_PGDN
+        9 => Some(Nav::Next),             // K_TAB
+        // K_ENTER, K_KP_ENTER, K_JOY1..K_JOY4, K_AUX1..K_AUX16: the
+        // activate arms of Menu_DefaultKey.
+        13 | 169 | 185..=188 | 217..=232 => Some(Nav::Accept),
+        27 => Some(Nav::Cancel),        // K_ESCAPE
+        139 | 170 => Some(Nav::Insert), // K_INS, K_KP_INS
+        140 | 171 => Some(Nav::Delete), // K_DEL, K_KP_DEL
+        127 => Some(Nav::Backspace),    // K_BACKSPACE
+        _ => None,
+    };
+    if let Some(nav) = nav {
+        return Some(UiInput::Nav(nav));
+    }
+    match event.key {
+        178 => Some(UiInput::Press(PointerButton::Primary)), // K_MOUSE1
+        179 => Some(UiInput::Press(PointerButton::Secondary)), // K_MOUSE2
+        180 => Some(UiInput::Press(PointerButton::Middle)),  // K_MOUSE3
+        184 => Some(UiInput::Wheel(1)),                      // K_MWHEELUP
+        183 => Some(UiInput::Wheel(-1)),                     // K_MWHEELDOWN
+        // Normal keys arrive as lowercased ASCII; fold capitals anyway
+        // so a shifted letter still names the same key to a field.
+        32..=126 => Some(UiInput::Key((event.key as u8).to_ascii_lowercase())),
+        _ => None,
+    }
 }

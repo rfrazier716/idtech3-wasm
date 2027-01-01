@@ -20,8 +20,9 @@
 
 use alloc::vec::Vec;
 
-use crate::input::{Modifiers, UiInput};
+use crate::input::{Modifiers, Nav, UiInput};
 use crate::widget::Reply;
+use crate::widget::{Feedback, WidgetAction};
 
 /// Which typed characters the field takes (stock `QMF_UPPERCASE`,
 /// `QMF_LOWERCASE`, `QMF_NUMBERSONLY`).
@@ -68,16 +69,213 @@ impl TextFieldState {
     /// One input. `mods` are the held modifiers (shift for
     /// shift-insert paste, ctrl for the ctrl-a/ctrl-e key forms).
     pub fn step(&mut self, input: UiInput, mods: Modifiers) -> Reply {
-        let _ = (input, mods);
-        todo!("fill: MenuField_Key routing, MField_KeyDownEvent, MField_CharEvent")
+        self.normalize();
+        // MenuField_Key routing: accept submits (stock rewrites it to
+        // tab), up/down/tab fall through to focus routing, char events
+        // go through the filter into MField_CharEvent, the rest to
+        // MField_KeyDownEvent.
+        match input {
+            UiInput::Nav(Nav::Accept) => Reply::new(Some(WidgetAction::Submit), Feedback::Moved),
+            UiInput::Nav(Nav::Up | Nav::Down | Nav::Next) => Reply::UNHANDLED,
+            UiInput::Char(ch) => self.char_event(ch, true),
+            UiInput::Nav(Nav::Insert) if mods.shift => {
+                Reply::new(Some(WidgetAction::PasteRequested), Feedback::Silent)
+            }
+            UiInput::Nav(Nav::Insert) => {
+                self.overstrike = !self.overstrike;
+                Reply::new(None, Feedback::Silent)
+            }
+            UiInput::Nav(Nav::Delete) => {
+                if self.cursor < self.buf.len() {
+                    self.buf.remove(self.cursor);
+                    Reply::new(Some(WidgetAction::Edit), Feedback::Silent)
+                } else {
+                    Reply::new(None, Feedback::Silent)
+                }
+            }
+            UiInput::Nav(Nav::Right) => {
+                let before = (self.cursor, self.scroll);
+                if self.cursor < self.buf.len() {
+                    self.cursor += 1;
+                }
+                if self.cursor >= self.scroll + self.width_chars && self.cursor <= self.buf.len() {
+                    self.scroll += 1;
+                }
+                edit_if_changed(self, before)
+            }
+            UiInput::Nav(Nav::Left) => {
+                let before = (self.cursor, self.scroll);
+                if self.cursor > 0 {
+                    self.cursor -= 1;
+                }
+                if self.cursor < self.scroll {
+                    self.scroll -= 1;
+                }
+                edit_if_changed(self, before)
+            }
+            UiInput::Nav(Nav::Home) => {
+                let before = (self.cursor, self.scroll);
+                self.cursor = 0;
+                self.scroll = 0;
+                edit_if_changed(self, before)
+            }
+            UiInput::Nav(Nav::End) => {
+                let before = (self.cursor, self.scroll);
+                self.end();
+                edit_if_changed(self, before)
+            }
+            UiInput::Nav(Nav::Backspace) => self.char_event(8, false),
+            // MField_KeyDownEvent's ctrl-a/ctrl-e key forms.
+            UiInput::Key(b'a') if mods.ctrl => {
+                let before = (self.cursor, self.scroll);
+                self.cursor = 0;
+                self.scroll = 0;
+                edit_if_changed(self, before)
+            }
+            UiInput::Key(b'e') if mods.ctrl => {
+                let before = (self.cursor, self.scroll);
+                self.end();
+                edit_if_changed(self, before)
+            }
+            _ => Reply::UNHANDLED,
+        }
+    }
+
+    fn normalize(&mut self) {
+        if let Some(nul) = self.buf.iter().position(|&b| b == 0) {
+            self.buf.truncate(nul);
+        }
+        self.cursor = self.cursor.min(self.buf.len());
+    }
+
+    fn end(&mut self) {
+        self.cursor = self.buf.len();
+        self.scroll = (self.buf.len() + 1).saturating_sub(self.width_chars);
+        // Stock: scroll = len - width + 1, clamped below at 0. The
+        // saturating form above is that for width >= 1; width 0 keeps
+        // scroll = len + 1 as the C arithmetic does.
+        if self.width_chars == 0 {
+            self.scroll = self.buf.len() + 1;
+        }
+    }
+
+    /// MField_CharEvent, with MenuField_Key's filter applied first
+    /// when `filtered`. Returns the reply; paste reuses it.
+    fn char_event(&mut self, ch: u8, filtered: bool) -> Reply {
+        let mut ch = ch;
+        if filtered {
+            match self.filter {
+                CharFilter::Upper if ch.is_ascii_lowercase() => ch -= b'a' - b'A',
+                CharFilter::Lower if ch.is_ascii_uppercase() => ch += b'a' - b'A',
+                CharFilter::NumbersOnly if ch.is_ascii_alphabetic() => {
+                    return Reply::new(None, Feedback::Refused);
+                }
+                _ => {}
+            }
+        }
+        match ch {
+            22 => return Reply::new(Some(WidgetAction::PasteRequested), Feedback::Silent),
+            3 => {
+                let changed = !self.buf.is_empty() || self.cursor != 0 || self.scroll != 0;
+                self.clear();
+                return if changed {
+                    Reply::new(Some(WidgetAction::Edit), Feedback::Silent)
+                } else {
+                    Reply::new(None, Feedback::Silent)
+                };
+            }
+            8 => {
+                if self.cursor > 0 {
+                    self.cursor -= 1;
+                    self.buf.remove(self.cursor);
+                    if self.cursor < self.scroll {
+                        self.scroll -= 1;
+                    }
+                    return Reply::new(Some(WidgetAction::Edit), Feedback::Silent);
+                }
+                return Reply::new(None, Feedback::Silent);
+            }
+            1 => {
+                let before = (self.cursor, self.scroll);
+                self.cursor = 0;
+                self.scroll = 0;
+                return edit_if_changed(self, before);
+            }
+            5 => {
+                let before = (self.cursor, self.scroll);
+                self.end();
+                return edit_if_changed(self, before);
+            }
+            _ if ch < 32 => return Reply::new(None, Feedback::Silent),
+            _ => {}
+        }
+        // Capacity: MAX_EDIT_LINE - 1 when max_len is 0, else max_len
+        // as stock maxchars, cursor hold included.
+        let cap = if self.max_len == 0 { 255 } else { self.max_len };
+        if self.overstrike {
+            if self.cursor >= cap {
+                return Reply::new(None, Feedback::Silent);
+            }
+            if self.cursor == self.buf.len() {
+                self.buf.push(ch);
+            } else {
+                self.buf[self.cursor] = ch;
+            }
+        } else {
+            if self.buf.len() >= cap {
+                return Reply::new(None, Feedback::Silent);
+            }
+            self.buf.insert(self.cursor, ch);
+        }
+        if self.max_len == 0 || self.cursor + 1 < cap {
+            self.cursor += 1;
+        }
+        if self.cursor >= self.width_chars {
+            self.scroll += 1;
+        }
+        Reply::new(Some(WidgetAction::Edit), Feedback::Silent)
     }
 
     /// Inserts `bytes` at the cursor as typed characters, stopping at
     /// the first byte the field refuses or at `max_len` (stock
     /// `MField_Paste` feeds `MField_CharEvent` one byte at a time).
     pub fn paste(&mut self, bytes: &[u8]) -> Reply {
-        let _ = bytes;
-        todo!("fill: MField_Paste through the char path")
+        self.normalize();
+        // MField_Paste feeds MField_CharEvent one byte at a time,
+        // bypassing MenuField_Key's filter as stock does. Stop at the first
+        // refusal (numbers-only letter, or a full field), where stock
+        // would keep refusing every later byte anyway. A ctrl-v byte
+        // inside the paste does not recurse: it stops the paste and
+        // asks again, which the game can ignore.
+        let mut edited = false;
+        for &byte in bytes {
+            if byte == 0 {
+                break;
+            }
+            let before = (self.buf.len(), self.cursor);
+            let reply = self.char_event(byte, false);
+            if reply.action == Some(WidgetAction::PasteRequested) {
+                return if edited {
+                    Reply::new(Some(WidgetAction::Edit), Feedback::Silent)
+                } else {
+                    reply
+                };
+            }
+            if reply.feedback == Feedback::Refused {
+                break;
+            }
+            if reply.action == Some(WidgetAction::Edit) {
+                edited = true;
+            } else if byte >= 32 && (self.buf.len(), self.cursor) == before {
+                // A printable byte that changed nothing hit capacity.
+                break;
+            }
+        }
+        if edited {
+            Reply::new(Some(WidgetAction::Edit), Feedback::Silent)
+        } else {
+            Reply::new(None, Feedback::Silent)
+        }
     }
 
     /// Empties the field (stock `MField_Clear`).
@@ -89,6 +287,16 @@ impl TextFieldState {
 
     /// The visible slice `buf[scroll..scroll + width_chars]`, clamped.
     pub fn visible(&self) -> &[u8] {
-        todo!("fill: clamp scroll and width to buf")
+        let start = self.scroll.min(self.buf.len());
+        let end = start.saturating_add(self.width_chars).min(self.buf.len());
+        &self.buf[start..end]
+    }
+}
+
+fn edit_if_changed(field: &TextFieldState, before: (usize, usize)) -> Reply {
+    if (field.cursor, field.scroll) != before {
+        Reply::new(Some(WidgetAction::Edit), Feedback::Silent)
+    } else {
+        Reply::new(None, Feedback::Silent)
     }
 }

@@ -4,39 +4,227 @@
 //! `UI_PushMenu` and `UI_PopMenu` in `engine/code/q3_ui/ui_atoms.c`
 //! (dedup pop-back, `MAX_MENUDEPTH`), with the fatal overflow and
 //! underflow replaced by `Full` and `Unchanged`.
-//!
-//! Scaffold: every case is a fill point. The fill writes each body and
-//! removes its `#[ignore]`. Oracles are transcribed from the C named
-//! here (C is the spec), never written from the crate docs.
+
+mod common;
+
+use ui::{FocusState, ScreenStack, StackChange};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Screen {
+    Main,
+    Settings,
+    Controls,
+    Confirm,
+    Credits,
+}
+
+/// UI_PushMenu/UI_PopMenu stack arithmetic over menu identities.
+struct OracleStack {
+    stack: Vec<Screen>,
+    capacity: usize,
+}
+
+impl OracleStack {
+    fn push(&mut self, menu: Screen) -> StackChange {
+        // UI_PushMenu: scan for the menu; if found, menusp = i, then
+        // the menu is pushed again at i. Overflow is fatal in stock.
+        for i in 0..self.stack.len() {
+            if self.stack[i] == menu {
+                self.stack.truncate(i);
+                self.stack.push(menu);
+                return StackChange::Returned;
+            }
+        }
+        if self.stack.len() >= self.capacity {
+            return StackChange::Full;
+        }
+        let opened = self.stack.is_empty();
+        self.stack.push(menu);
+        if opened {
+            StackChange::Opened
+        } else {
+            StackChange::Pushed
+        }
+    }
+    fn pop(&mut self) -> StackChange {
+        if self.stack.pop().is_none() {
+            StackChange::Unchanged
+        } else if self.stack.is_empty() {
+            StackChange::Emptied
+        } else {
+            StackChange::Popped
+        }
+    }
+}
 
 #[test]
-#[ignore = "fill: seeded push/pop streams over a small screen enum: stack contents equal the oracle's, StackChange as documented"]
-fn push_pop_matches_menu_stack() {}
+fn push_pop_matches_menu_stack() {
+    let screens = [
+        Screen::Main,
+        Screen::Settings,
+        Screen::Controls,
+        Screen::Confirm,
+        Screen::Credits,
+    ];
+    let mut state = 0x57ac_u64;
+    for capacity in [1usize, 3, ScreenStack::<Screen>::STOCK_DEPTH] {
+        let mut stack = ScreenStack::new(capacity);
+        let mut oracle = OracleStack {
+            stack: Vec::new(),
+            capacity,
+        };
+        for _ in 0..3000 {
+            let r = common::lcg(&mut state);
+            let (got, expect) = if r.is_multiple_of(3) {
+                (stack.pop(), oracle.pop())
+            } else {
+                let screen = screens[(r >> 8) as usize % screens.len()];
+                (stack.push(screen), oracle.push(screen))
+            };
+            assert_eq!(got, expect, "capacity {capacity}");
+            assert_eq!(stack.screens(), oracle.stack.as_slice());
+            assert_eq!(stack.depth(), oracle.stack.len());
+            assert_eq!(stack.top(), oracle.stack.last());
+            assert_eq!(stack.is_empty(), oracle.stack.is_empty());
+        }
+    }
+}
 
 #[test]
-#[ignore = "fill: push A, B, C, then B: stack A, B; Returned"]
-fn push_existing_returns_to_it() {}
+fn push_existing_returns_to_it() {
+    let mut stack = ScreenStack::new(ScreenStack::<Screen>::STOCK_DEPTH);
+    assert_eq!(stack.push(Screen::Main), StackChange::Opened);
+    assert_eq!(stack.push(Screen::Settings), StackChange::Pushed);
+    assert_eq!(stack.push(Screen::Controls), StackChange::Pushed);
+    assert_eq!(stack.push(Screen::Settings), StackChange::Returned);
+    assert_eq!(stack.screens(), [Screen::Main, Screen::Settings]);
+    assert_eq!(
+        stack.push(Screen::Settings),
+        StackChange::Returned,
+        "already top"
+    );
+    assert_eq!(stack.depth(), 2);
+}
 
 #[test]
-#[ignore = "fill: first push: Opened; popping the last: Emptied; clear: Emptied, then Unchanged"]
-fn opened_and_emptied_bracket_the_shell() {}
+fn opened_and_emptied_bracket_the_shell() {
+    let mut stack = ScreenStack::new(8);
+    assert_eq!(stack.push(Screen::Main), StackChange::Opened);
+    assert_eq!(stack.push(Screen::Settings), StackChange::Pushed);
+    assert_eq!(stack.pop(), StackChange::Popped);
+    assert_eq!(stack.pop(), StackChange::Emptied);
+    assert_eq!(stack.push(Screen::Main), StackChange::Opened);
+    assert_eq!(stack.clear(), StackChange::Emptied);
+    assert_eq!(stack.clear(), StackChange::Unchanged);
+    assert!(stack.is_empty());
+}
 
 #[test]
-#[ignore = "fill: capacity STOCK_DEPTH: ninth distinct push Full, stack unchanged"]
-fn full_refuses() {}
+fn full_refuses() {
+    let mut stack = ScreenStack::new(ScreenStack::<u32>::STOCK_DEPTH);
+    for i in 0..8 {
+        stack.push(i);
+    }
+    assert_eq!(stack.push(99), StackChange::Full);
+    assert_eq!(stack.depth(), 8);
+    assert_eq!(stack.top(), Some(&7));
+    // Returning to a stacked screen still works when full.
+    assert_eq!(stack.push(3), StackChange::Returned);
+    assert_eq!(stack.depth(), 4);
+    let mut zero = ScreenStack::<u32>::new(0);
+    assert_eq!(zero.push(1), StackChange::Full);
+}
 
 #[test]
-#[ignore = "fill: pop on empty: Unchanged, no panic"]
-fn pop_empty_is_unchanged() {}
+fn pop_empty_is_unchanged() {
+    let mut stack = ScreenStack::<Screen>::new(8);
+    assert_eq!(stack.pop(), StackChange::Unchanged);
+    assert_eq!(stack.pop(), StackChange::Unchanged);
+    assert!(stack.is_empty());
+}
 
 #[test]
-#[ignore = "fill: replace on non-empty: top swapped, depth kept; on empty: Opened"]
-fn replace_swaps_top() {}
+fn replace_swaps_top() {
+    let mut stack = ScreenStack::new(8);
+    assert_eq!(stack.replace(Screen::Main), StackChange::Opened);
+    assert_eq!(stack.push(Screen::Settings), StackChange::Pushed);
+    assert_eq!(stack.replace(Screen::Controls), StackChange::Pushed);
+    assert_eq!(stack.screens(), [Screen::Main, Screen::Controls]);
+    assert_eq!(stack.depth(), 2);
+}
 
 #[test]
-#[ignore = "fill: screens carrying a FocusState: popping back restores the lower screen's focus as stored"]
-fn per_screen_state_survives() {}
+fn per_screen_state_survives() {
+    #[derive(Clone, Debug, PartialEq)]
+    struct Stateful {
+        screen: Screen,
+        focus: FocusState,
+    }
+    let mut stack = ScreenStack::new(8);
+    stack.push_by(
+        Stateful {
+            screen: Screen::Main,
+            focus: FocusState {
+                active: 2,
+                prev: 1,
+                pointer: false,
+            },
+        },
+        |s| s.screen,
+    );
+    stack.push_by(
+        Stateful {
+            screen: Screen::Settings,
+            focus: FocusState::default(),
+        },
+        |s| s.screen,
+    );
+    if let Some(top) = stack.top_mut() {
+        top.focus.active = 1;
+    }
+    assert_eq!(stack.pop(), StackChange::Popped);
+    assert_eq!(
+        stack.top().unwrap().focus.active,
+        2,
+        "lower focus as stored"
+    );
+}
 
 #[test]
-#[ignore = "fill: push_by keyed on the screen kind: push Main, move Main's focus, push Settings, push_by Main again: Returned, depth 1, Main's moved focus kept (identity, not contents, as UI_PushMenu compares menu pointers)"]
-fn push_by_dedups_by_identity_not_contents() {}
+fn push_by_dedups_by_identity_not_contents() {
+    #[derive(Clone, Debug, PartialEq)]
+    struct Stateful {
+        screen: Screen,
+        focus: FocusState,
+    }
+    let mut stack = ScreenStack::new(8);
+    stack.push_by(
+        Stateful {
+            screen: Screen::Main,
+            focus: FocusState::default(),
+        },
+        |s| s.screen,
+    );
+    // Main's focus moves while it is on the stack.
+    stack.top_mut().unwrap().focus.active = 3;
+    stack.push_by(
+        Stateful {
+            screen: Screen::Settings,
+            focus: FocusState::default(),
+        },
+        |s| s.screen,
+    );
+    // A fresh Main value (focus reset) pushed by identity returns to
+    // the stored Main with its moved focus, as UI_PushMenu compares
+    // menu pointers, not contents.
+    let change = stack.push_by(
+        Stateful {
+            screen: Screen::Main,
+            focus: FocusState::default(),
+        },
+        |s| s.screen,
+    );
+    assert_eq!(change, StackChange::Returned);
+    assert_eq!(stack.depth(), 1);
+    assert_eq!(stack.top().unwrap().focus.active, 3);
+}

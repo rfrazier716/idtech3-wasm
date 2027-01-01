@@ -21,8 +21,9 @@
 //! only an item that is not mouse-only.
 
 use crate::canvas::Rect;
-use crate::input::UiInput;
+use crate::input::{Nav, PointerButton, UiInput};
 use crate::widget::Reply;
+use crate::widget::{Feedback, WidgetAction};
 
 /// One item as focus routing sees it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -40,8 +41,9 @@ pub struct FocusItem {
 /// The first item in list order containing `pos`, edges included,
 /// skipping grayed and inactive items.
 pub fn hit_test(items: &[FocusItem], pos: [f32; 2]) -> Option<usize> {
-    let _ = (items, pos);
-    todo!("fill: UI_MouseEvent region test order and flags")
+    items
+        .iter()
+        .position(|item| !item.grayed && !item.inactive && item.rect.contains(pos))
 }
 
 /// Which item has focus. Game-owned, per screen.
@@ -60,8 +62,15 @@ impl FocusState {
     /// Focus on the first keyboard-reachable item, or 0 with none
     /// (stock `UI_PushMenu`).
     pub fn first(items: &[FocusItem]) -> Self {
-        let _ = items;
-        todo!("fill: UI_PushMenu initial focus")
+        let active = items
+            .iter()
+            .position(|item| !item.grayed && !item.mouse_only && !item.inactive)
+            .unwrap_or(0);
+        Self {
+            active,
+            prev: 0,
+            pointer: false,
+        }
     }
 
     /// Up, down and next: moves keyboard focus, wrapping when `wrap`
@@ -72,8 +81,48 @@ impl FocusState {
     /// cancels too, as stock `K_MOUSE2` does). Any other input is
     /// unhandled.
     pub fn navigate(&mut self, items: &[FocusItem], input: UiInput, wrap: bool) -> Reply {
-        let _ = (items, input, wrap);
-        todo!("fill: Menu_DefaultKey up/down/tab + Menu_AdjustCursor")
+        if items.is_empty() {
+            return Reply::UNHANDLED;
+        }
+        let dir: i64 = match input {
+            UiInput::Nav(Nav::Up) => -1,
+            UiInput::Nav(Nav::Down | Nav::Next) => 1,
+            UiInput::Nav(Nav::Cancel) => {
+                return Reply::new(Some(WidgetAction::Cancel), Feedback::Out);
+            }
+            _ => return Reply::UNHANDLED,
+        };
+        // Menu_DefaultKey sets cursor_prev, steps, then
+        // Menu_AdjustCursor skips unreachable items, wrapping at most
+        // once and falling back to cursor_prev.
+        let start = self.active.min(items.len() - 1);
+        self.prev = start;
+        let mut cursor = start as i64 + dir;
+        let mut wrapped = false;
+        let landed = loop {
+            while cursor >= 0 && (cursor as usize) < items.len() {
+                let item = &items[cursor as usize];
+                if item.grayed || item.mouse_only || item.inactive {
+                    cursor += dir;
+                } else {
+                    break;
+                }
+            }
+            if cursor >= 0 && (cursor as usize) < items.len() {
+                break cursor as usize;
+            }
+            if !wrap || wrapped {
+                break start;
+            }
+            wrapped = true;
+            cursor = if dir == 1 { 0 } else { items.len() as i64 - 1 };
+        };
+        self.active = landed;
+        if landed != start {
+            Reply::new(Some(WidgetAction::Focus(landed)), Feedback::Moved)
+        } else {
+            Reply::new(None, Feedback::Silent)
+        }
     }
 
     /// The pointer is at virtual `pos`: focus follows it into an item
@@ -81,23 +130,64 @@ impl FocusState {
     /// drops outside every item. Call after [`crate::PointerCursor`]
     /// moved.
     pub fn pointer_moved(&mut self, items: &[FocusItem], pos: [f32; 2]) -> Reply {
-        let _ = (items, pos);
-        todo!("fill: UI_MouseEvent region test and focus/pointer flags")
+        match hit_test(items, pos) {
+            Some(at) => {
+                self.pointer = true;
+                if at != self.active {
+                    self.prev = self.active;
+                    self.active = at;
+                    Reply::new(Some(WidgetAction::Focus(at)), Feedback::Moved)
+                } else {
+                    Reply::new(None, Feedback::Silent)
+                }
+            }
+            None => {
+                self.pointer = false;
+                Reply::UNHANDLED
+            }
+        }
     }
 
     /// Whether `input` activates the focused item: a primary or middle
     /// press under pointer focus, or accept on an item that is not mouse-only;
     /// never a grayed or inactive item.
     pub fn activates(&self, items: &[FocusItem], input: UiInput) -> bool {
-        let _ = (items, input);
-        todo!("fill: Menu_DefaultKey K_MOUSE1/K_MOUSE3 and K_ENTER arms")
+        let Some(item) = items.get(self.active) else {
+            return false;
+        };
+        if item.grayed || item.inactive {
+            return false;
+        }
+        match input {
+            UiInput::Press(PointerButton::Primary | PointerButton::Middle) => self.pointer,
+            UiInput::Nav(Nav::Accept) => !item.mouse_only,
+            _ => false,
+        }
     }
 
     /// Repairs focus after the item list changed: an out-of-range or
     /// unreachable focus moves to the nearest reachable item forward,
     /// then backward.
     pub fn repair(&mut self, items: &[FocusItem]) {
-        let _ = items;
-        todo!("fill: Menu_AdjustCursor forward then backward")
+        if items.is_empty() {
+            *self = Self::default();
+            return;
+        }
+        // A mouse-only item under the pointer is a valid focus; only
+        // an out-of-range, grayed or inactive focus needs repair.
+        if let Some(item) = items.get(self.active)
+            && !item.grayed
+            && !item.inactive
+        {
+            return;
+        }
+        let from = self.active.min(items.len() - 1);
+        let reachable = |item: &FocusItem| !item.grayed && !item.mouse_only && !item.inactive;
+        let found = (from..items.len())
+            .find(|&i| reachable(&items[i]))
+            .or_else(|| (0..from).rev().find(|&i| reachable(&items[i])));
+        self.prev = from;
+        self.active = found.unwrap_or(0);
+        self.pointer = false;
     }
 }

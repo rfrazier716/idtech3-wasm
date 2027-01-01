@@ -94,8 +94,25 @@ impl Iterator for ColorSpans<'_> {
     type Item = Span;
 
     fn next(&mut self) -> Option<Span> {
-        let _ = (self.text, self.at, self.parse);
-        todo!("fill: Q_IsColorString (signed-char and isalnum tests), ColorIndex (c - '0') & 7")
+        let byte = *self.text.get(self.at)?;
+        if byte == 0 {
+            self.at = self.text.len();
+            return None;
+        }
+        // Q_IsColorString: '^' then a byte that is non-negative as a
+        // signed char and isalnum. ColorIndex(c) is (c - '0') & 7.
+        if self.parse
+            && byte == b'^'
+            && let Some(&next) = self.text.get(self.at + 1)
+            && next != 0
+            && (next as i8) >= 0
+            && next.is_ascii_alphanumeric()
+        {
+            self.at += 2;
+            return Some(Span::Color((next.wrapping_sub(b'0')) & 7));
+        }
+        self.at += 1;
+        Some(Span::Glyph(byte))
     }
 }
 
@@ -150,8 +167,30 @@ impl GridFont {
 
 impl Glyphs for GridFont {
     fn glyph(&self, ch: u8) -> GlyphQuad {
-        let _ = ch;
-        todo!("fill: CG_DrawChar cell math; 16x16 gives the stock 0.0625 bits")
+        let cols = self.cols as usize;
+        let rows = self.rows as usize;
+        let index = ch as usize;
+        let visible = ch != b' ' && cols > 0 && rows > 0 && index < cols * rows;
+        let st = if cols > 0 && rows > 0 {
+            let col = (index % cols) as f32;
+            let row = (index / cols) as f32;
+            [
+                col / cols as f32,
+                row / rows as f32,
+                (col + 1.0) / cols as f32,
+                (row + 1.0) / rows as f32,
+            ]
+        } else {
+            [0.0; 4]
+        };
+        GlyphQuad {
+            shader: self.shader,
+            offset: [0.0, 0.0],
+            size: self.cell,
+            st,
+            advance: self.cell[0],
+            visible,
+        }
     }
 }
 
@@ -164,10 +203,30 @@ pub struct MetricFont<'a> {
 
 impl Glyphs for MetricFont<'_> {
     fn glyph(&self, ch: u8) -> GlyphQuad {
-        let _ = ch;
-        todo!(
-            "fill: Text_Paint glyph math with glyph_scale folded in; missing glyph -> invisible, zero advance"
-        )
+        // Text_Paint: yadj = useScale * top with useScale = scale *
+        // glyphScale; the style scale multiplies later, so fold
+        // glyph_scale in here. A byte past the table draws nothing.
+        match self.font.glyphs.get(ch as usize) {
+            Some(g) => {
+                let s = self.font.glyph_scale;
+                GlyphQuad {
+                    shader: g.shader,
+                    offset: [0.0, -(g.top as f32) * s],
+                    size: [g.image_width as f32 * s, g.image_height as f32 * s],
+                    st: [g.s, g.t, g.s2, g.t2],
+                    advance: g.x_skip as f32 * s,
+                    visible: true,
+                }
+            }
+            None => GlyphQuad {
+                shader: ShaderHandle(0),
+                offset: [0.0, 0.0],
+                size: [0.0, 0.0],
+                st: [0.0; 4],
+                advance: 0.0,
+                visible: false,
+            },
+        }
     }
 }
 
@@ -242,8 +301,32 @@ impl Default for TextStyle {
 /// truncation; alignment does not change it). Stock `CG_DrawStrlen`
 /// times the cell width is this for a grid font at scale 1.
 pub fn measure_text(glyphs: &impl Glyphs, text: &[u8], style: &TextStyle) -> f32 {
-    let _ = (glyphs, text, style);
-    todo!("fill: sum advances of drawn spans under truncate")
+    drawn_width(glyphs, text, style).0
+}
+
+/// How many glyphs draw, and their total advance, under truncation.
+/// Escapes after the last drawn glyph are not applied, as stock's
+/// `cnt < maxChars` loop never reaches them.
+fn drawn_width(glyphs: &impl Glyphs, text: &[u8], style: &TextStyle) -> (f32, usize, bool) {
+    let parse = !matches!(style.escapes, Escapes::Literal);
+    let mut width = 0.0f32;
+    let mut count = 0usize;
+    for span in color_spans(text, parse) {
+        if let Span::Glyph(ch) = span {
+            let advance = glyphs.glyph(ch).advance * style.scale;
+            let stop = match style.truncate {
+                Truncate::None => false,
+                Truncate::Chars(n) => count >= n,
+                Truncate::Width(w) => width + advance > w,
+            };
+            if stop {
+                return (width, count, true);
+            }
+            width += advance;
+            count += 1;
+        }
+    }
+    (width, count, false)
 }
 
 impl Canvas<'_> {
@@ -259,8 +342,73 @@ impl Canvas<'_> {
         text: &[u8],
         style: &TextStyle,
     ) -> f32 {
+        let (width, count, cut) = drawn_width(glyphs, text, style);
+        let start_x = match style.align {
+            Align::Left => pos[0],
+            Align::Center => pos[0] - width / 2.0,
+            Align::Right => pos[0] - width,
+        };
+        let parse = !matches!(style.escapes, Escapes::Literal);
         let (draw, layout): (&mut dyn Draw2d, _) = self.raw();
-        let _ = (draw, layout, glyphs, pos, text, style);
-        todo!("fill: measure, align, shadow pass, text pass, reset")
+        let layout = *layout;
+        // One pass over the drawn glyphs at a pen offset. The shadow
+        // pass skips escapes without applying them (CG_DrawStringExt);
+        // the text pass applies them when the style says so.
+        let pass = |draw: &mut dyn Draw2d, offset: [f32; 2], apply: bool| {
+            let mut pen = start_x;
+            let mut drawn = 0usize;
+            for span in color_spans(text, parse) {
+                // A trailing escape at the natural end still
+                // applies, as stock's loop reaches it; an escape
+                // past a truncation cut does not.
+                if cut && drawn >= count {
+                    break;
+                }
+                match span {
+                    Span::Color(index) => {
+                        if apply && let Escapes::Apply(palette) = style.escapes {
+                            let mut color = palette.0[index as usize];
+                            color[3] = style.color[3];
+                            draw.set_color(Some(color));
+                        }
+                    }
+                    Span::Glyph(ch) => {
+                        let quad = glyphs.glyph(ch);
+                        if quad.visible {
+                            let rect = crate::canvas::Rect {
+                                x: pen + offset[0] + quad.offset[0] * style.scale,
+                                y: pos[1] + offset[1] + quad.offset[1] * style.scale,
+                                w: quad.size[0] * style.scale,
+                                h: quad.size[1] * style.scale,
+                            };
+                            let p = layout.to_physical(rect);
+                            draw.draw_pic(p.x, p.y, p.w, p.h, quad.st, quad.shader);
+                        }
+                        pen += quad.advance * style.scale;
+                        drawn += 1;
+                    }
+                }
+            }
+        };
+        if let Some(shadow) = style.shadow {
+            draw.set_color(Some([
+                shadow.rgb[0],
+                shadow.rgb[1],
+                shadow.rgb[2],
+                style.color[3],
+            ]));
+            pass(
+                draw,
+                [
+                    shadow.offset[0] * style.scale,
+                    shadow.offset[1] * style.scale,
+                ],
+                false,
+            );
+        }
+        draw.set_color(Some(style.color));
+        pass(draw, [0.0, 0.0], true);
+        draw.set_color(None);
+        width
     }
 }

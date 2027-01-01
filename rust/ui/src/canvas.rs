@@ -64,8 +64,7 @@ impl Rect {
     /// `UI_MouseEvent`, `engine/code/q3_ui/ui_atoms.c`: `x < left || x >
     /// right` is outside).
     pub fn contains(&self, p: [f32; 2]) -> bool {
-        let _ = p;
-        todo!("fill: inclusive bounds; NaN point is outside")
+        p[0] >= self.x && p[0] <= self.x + self.w && p[1] >= self.y && p[1] <= self.y + self.h
     }
 }
 
@@ -86,32 +85,85 @@ pub struct CanvasLayout {
 impl CanvasLayout {
     /// The layout of `virtual_size` on `display` under `anchor`.
     pub fn new(display: &DisplayConfig, virtual_size: [f32; 2], anchor: Anchor) -> Self {
-        let _ = (display, virtual_size, anchor);
-        todo!(
-            "fill: module docs; stock expressions bit for bit at 640x480; degenerate -> zero scale"
-        )
+        let dw = display.width as f32;
+        let dh = display.height as f32;
+        let (vw, vh) = (virtual_size[0], virtual_size[1]);
+        let valid =
+            dw > 0.0 && dh > 0.0 && vw > 0.0 && vh > 0.0 && vw.is_finite() && vh.is_finite();
+        if !valid {
+            return Self {
+                virtual_size,
+                scale: [0.0, 0.0],
+                bias: [0.0, 0.0],
+                display: [dw, dh],
+            };
+        }
+        // Stretch is cgame's CG_AdjustFrom640: screenXScale is
+        // vidWidth / 640.0 (a division). The other anchors are q3_ui's
+        // UI_Init: vidWidth * (1.0/640.0) (a multiplication). The two
+        // differ in the last bit for some widths, so each keeps its
+        // stock expression, generalized to the virtual size.
+        let (scale, bias_x) = match anchor {
+            Anchor::Stretch => ([dw / vw, dh / vh], 0.0),
+            Anchor::Left | Anchor::Center | Anchor::Right => {
+                let xscale = dw * (1.0 / vw);
+                let yscale = dh * (1.0 / vh);
+                if dw * vh > dh * vw {
+                    let center_bias = 0.5 * (dw - dh * (vw / vh));
+                    let bias = match anchor {
+                        Anchor::Left => 0.0,
+                        Anchor::Center => center_bias,
+                        _ => center_bias * 2.0,
+                    };
+                    ([yscale, yscale], bias)
+                } else {
+                    ([xscale, yscale], 0.0)
+                }
+            }
+        };
+        Self {
+            virtual_size,
+            scale,
+            bias: [bias_x, 0.0],
+            display: [dw, dh],
+        }
     }
 
     /// A virtual rectangle in physical units.
     pub fn to_physical(&self, rect: Rect) -> Rect {
-        let _ = rect;
-        todo!("fill: x * sx + bx, y * sy + by, w * sx, h * sy")
+        Rect {
+            x: rect.x * self.scale[0] + self.bias[0],
+            y: rect.y * self.scale[1] + self.bias[1],
+            w: rect.w * self.scale[0],
+            h: rect.h * self.scale[1],
+        }
     }
 
     /// A physical point in virtual units: the exact inverse of
     /// [`Self::to_physical`] up to rounding; the virtual origin when the
     /// scale is zero.
     pub fn to_virtual(&self, physical: [f32; 2]) -> [f32; 2] {
-        let _ = physical;
-        todo!("fill: (p - bias) / scale, zero scale -> origin")
+        let mut out = [0.0; 2];
+        for axis in 0..2 {
+            if self.scale[axis] != 0.0 {
+                out[axis] = (physical[axis] - self.bias[axis]) / self.scale[axis];
+            }
+        }
+        out
     }
 
     /// The virtual rectangle the whole display covers: wider than the
     /// virtual space when the bias is nonzero (negative `x` on the left
     /// pillar). The pointer clamp and the hit tests both use this.
     pub fn visible(&self) -> Rect {
-        let _ = self;
-        todo!("fill: to_virtual of (0,0) and the display's far corner")
+        let tl = self.to_virtual([0.0, 0.0]);
+        let br = self.to_virtual(self.display);
+        Rect {
+            x: tl[0],
+            y: tl[1],
+            w: br[0] - tl[0],
+            h: br[1] - tl[1],
+        }
     }
 }
 
@@ -170,8 +222,8 @@ impl<'a> Canvas<'a> {
     /// Re-anchors for the draws that follow (HUD: left, center and
     /// right elements in one frame). Re-reads nothing from the host.
     pub fn set_anchor(&mut self, anchor: Anchor) {
-        let _ = (anchor, &self.display);
-        todo!("fill: rebuild the layout from the stored display and virtual size")
+        self.anchor = anchor;
+        self.layout = CanvasLayout::new(&self.display, self.layout.virtual_size, anchor);
     }
 
     /// Passes a color through to `Draw2d::set_color`, for
@@ -183,8 +235,10 @@ impl<'a> Canvas<'a> {
     /// A solid rectangle (stock `CG_FillRect`: texture coordinates all
     /// zero, white shader).
     pub fn fill_rect(&mut self, rect: Rect, color: [f32; 4]) {
-        let _ = (rect, color, self.white);
-        todo!("fill: set, one draw_pic, reset")
+        let p = self.layout.to_physical(rect);
+        self.draw.set_color(Some(color));
+        self.draw.draw_pic(p.x, p.y, p.w, p.h, [0.0; 4], self.white);
+        self.draw.set_color(None);
     }
 
     /// An outline `thickness` virtual units wide, inside `rect` (stock
@@ -192,22 +246,37 @@ impl<'a> Canvas<'a> {
     /// the y scale, then the sides between them scaled by the x scale;
     /// four draws in that order).
     pub fn draw_border(&mut self, rect: Rect, thickness: f32, color: [f32; 4]) {
-        let _ = (rect, thickness, color);
-        todo!("fill: transcribe CG_DrawRect/CG_DrawTopBottom/CG_DrawSides")
+        // CG_DrawTopBottom then CG_DrawSides(x, y + size, w, h - size*2),
+        // each adjusting from virtual and scaling size on its own axis.
+        let p = self.layout.to_physical(rect);
+        let size_y = thickness * self.layout.scale[1];
+        let size_x = thickness * self.layout.scale[0];
+        let side_y = (rect.y + thickness) * self.layout.scale[1] + self.layout.bias[1];
+        let side_h = (rect.h - thickness * 2.0) * self.layout.scale[1];
+        self.draw.set_color(Some(color));
+        for q in [
+            [p.x, p.y, p.w, size_y],
+            [p.x, p.y + p.h - size_y, p.w, size_y],
+            [p.x, side_y, size_x, side_h],
+            [p.x + p.w - size_x, side_y, size_x, side_h],
+        ] {
+            self.draw
+                .draw_pic(q[0], q[1], q[2], q[3], [0.0; 4], self.white);
+        }
+        self.draw.set_color(None);
     }
 
     /// `shader` over `rect` with full texture coordinates, in the
     /// current color (stock `CG_DrawPic`; sets no color).
     pub fn draw_pic(&mut self, rect: Rect, shader: ShaderHandle) {
-        let _ = (rect, shader);
-        todo!("fill: st (0,0,1,1)")
+        self.draw_pic_st(rect, [0.0, 0.0, 1.0, 1.0], shader);
     }
 
     /// `shader` over `rect` with texture coordinates `st` (s1, t1, s2,
     /// t2), in the current color.
     pub fn draw_pic_st(&mut self, rect: Rect, st: [f32; 4], shader: ShaderHandle) {
-        let _ = (rect, st, shader);
-        todo!("fill: map rect, pass st through")
+        let p = self.layout.to_physical(rect);
+        self.draw.draw_pic(p.x, p.y, p.w, p.h, st, shader);
     }
 
     /// A progress or status bar: `back` over the whole of `rect` when
@@ -222,8 +291,33 @@ impl<'a> Canvas<'a> {
         fill: [f32; 4],
         back: Option<[f32; 4]>,
     ) {
-        let _ = (rect, fraction, direction, fill, back);
-        todo!("fill: back then fill, each set/draw/reset")
+        if let Some(back) = back {
+            self.fill_rect(rect, back);
+        }
+        // NaN fraction reads as an empty bar; clamp alone would keep
+        // NaN, so the NaN arm stays separate from the range clamp.
+        let fraction = if fraction.is_nan() {
+            0.0
+        } else {
+            fraction.clamp(0.0, 1.0)
+        };
+        if fraction == 0.0 {
+            return;
+        }
+        let mut r = rect;
+        match direction {
+            BarFill::LeftToRight => r.w = rect.w * fraction,
+            BarFill::RightToLeft => {
+                r.x = rect.x + rect.w * (1.0 - fraction);
+                r.w = rect.w * fraction;
+            }
+            BarFill::BottomToTop => {
+                r.y = rect.y + rect.h * (1.0 - fraction);
+                r.h = rect.h * fraction;
+            }
+            BarFill::TopToBottom => r.h = rect.h * fraction,
+        }
+        self.fill_rect(r, fill);
     }
 
     /// The borrowed `Draw2d`, for the text drawing in [`crate::text`].
