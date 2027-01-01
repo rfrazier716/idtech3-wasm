@@ -264,32 +264,85 @@ export function audioLatencySeconds({ queuedFrames, sampleRate, baseLatency = 0,
   return queuedFrames / sampleRate + baseLatency + outputLatency;
 }
 
+// A browser that blocks autoplay opens the context suspended
+// and leaves it so until a user gesture resumes it.
+function resumeOnGesture(ctx, target = globalThis) {
+  const gestures = ["pointerdown", "keydown"];
+  const resume = () => {
+    if (ctx.state === "suspended") void ctx.resume().catch(() => {});
+    if (ctx.state !== "suspended") {
+      for (const type of gestures) target.removeEventListener?.(type, resume, true);
+    }
+  };
+  for (const type of gestures) target.addEventListener?.(type, resume, true);
+}
+
+// The output ring is the engine's DMA buffer (DMA_RING_FRAMES
+// in host-web). The mixer repaints ahead of the play position
+// each frame, so a submission overwrites the ring where it says:
+// appending it to a queue would play the overlaps twice and fall
+// further behind every frame. The play position follows the
+// device clock whether or not anything was written.
+export const AUDIO_RING_FRAMES = 16384;
+
+export class OutputRing {
+  constructor(ringFrames, channels) {
+    this.ring = ringFrames;
+    this.channels = channels;
+    this.data = new Float32Array(ringFrames * channels);
+    this.played = 0;
+    this.ahead = 0;
+    this.underruns = 0;
+    this.started = false;
+  }
+  write(ringFrame, samples) {
+    const read = this.played % this.ring;
+    const frames = samples.length / this.channels;
+    for (let i = 0; i < frames; i++) {
+      const at = (ringFrame + i) % this.ring;
+      const offset = (at - read + this.ring) % this.ring;
+      // The last quarter is behind the play position: too late.
+      if (offset >= this.ring * 0.75) continue;
+      for (let c = 0; c < this.channels; c++) {
+        this.data[at * this.channels + c] = samples[i * this.channels + c];
+      }
+      if (offset >= this.ahead) this.ahead = offset + 1;
+      this.started = true;
+    }
+  }
+  read(out) {
+    const frames = out[0].length;
+    for (let i = 0; i < frames; i++) {
+      const at = ((this.played + i) % this.ring) * this.channels;
+      for (let c = 0; c < this.channels; c++) {
+        out[c][i] = this.data[at + c];
+        this.data[at + c] = 0;
+      }
+    }
+    this.played += frames;
+    if (this.started && this.ahead < frames) this.underruns++;
+    this.ahead = Math.max(0, this.ahead - frames);
+  }
+}
+
 export async function openAudioOutput({ sampleRate = 48000, channels = 2, context } = {}) {
   const ctx = context ?? new AudioContext({ sampleRate, latencyHint: "interactive" });
   const workletSource = `
+    ${OutputRing.toString()}
     class Idt3Output extends AudioWorkletProcessor {
-      constructor() { super(); this.queue = []; this.queued = 0; this.underruns = 0; this.played = 0;
-        this.port.onmessage = (e) => { this.queue.push(e.data); this.queued += e.data.length; }; }
+      constructor() { super(); this.ring = new OutputRing(${AUDIO_RING_FRAMES}, ${channels});
+        this.port.onmessage = (e) => this.ring.write(e.data.ringFrame, e.data.samples); }
       process(inputs, outputs) {
-        const out = outputs[0]; const frames = out[0].length; const ch = out.length;
-        let done = 0;
-        while (done < frames && this.queue.length) {
-          const buf = this.queue[0]; const avail = buf.length / ch;
-          const take = Math.min(avail, frames - done);
-          for (let c = 0; c < ch; c++)
-            for (let i = 0; i < take; i++) out[c][done + i] = buf[i * ch + c];
-          if (take === avail) this.queue.shift();
-          else this.queue[0] = buf.subarray(take * ch);
-          this.queued -= take * ch; done += take; this.played += take;
-        }
-        if (done < frames) { this.underruns++; for (let c = 0; c < ch; c++) out[c].fill(0, done); }
-        this.port.postMessage({ queuedFrames: this.queued / ch, underruns: this.underruns, playedFrames: this.played });
+        this.ring.read(outputs[0]);
+        this.port.postMessage({ queuedFrames: this.ring.ahead, underruns: this.ring.underruns,
+          playedFrames: this.ring.played });
         return true;
       }
     }
     registerProcessor("idt3-output", Idt3Output);`;
   const url = URL.createObjectURL(new Blob([workletSource], { type: "text/javascript" }));
   await ctx.audioWorklet.addModule(url);
+  if (!context) resumeOnGesture(ctx);
   const node = new AudioWorkletNode(ctx, "idt3-output", { outputChannelCount: [channels] });
   node.connect(ctx.destination);
   let stats = { queuedFrames: 0, underruns: 0, playedFrames: 0 };
@@ -297,7 +350,7 @@ export async function openAudioOutput({ sampleRate = 48000, channels = 2, contex
   return {
     sampleRate: ctx.sampleRate,
     channels,
-    submit(interleavedFloat32) { node.port.postMessage(interleavedFloat32); },
+    submit(samples, ringFrame) { node.port.postMessage({ ringFrame, samples }); },
     latencySeconds() {
       return audioLatencySeconds({
         queuedFrames: stats.queuedFrames,
@@ -308,7 +361,7 @@ export async function openAudioOutput({ sampleRate = 48000, channels = 2, contex
     },
     underruns() { return stats.underruns; },
     playedFrames() { return stats.playedFrames ?? 0; },
-    dmaPosition(ringFrames) { return dmaPosition({ playedFrames: stats.playedFrames ?? 0, ringFrames, channels }); },
+    dmaPosition(ringFrames = AUDIO_RING_FRAMES) { return dmaPosition({ playedFrames: stats.playedFrames ?? 0, ringFrames, channels }); },
     async close() { node.disconnect(); await ctx.close(); },
   };
 }
@@ -2863,7 +2916,7 @@ export function attachBrowserHost(canvas, options = {}) {
         const samples = request.samples ?? [];
         const floats = new Float32Array(samples.length);
         for (let i = 0; i < samples.length; i++) floats[i] = samples[i] / 32768;
-        audioOut.submit(floats);
+        audioOut.submit(floats, request.ringFrame);
         const underruns = audioOut.underruns?.() ?? lastUnderruns;
         if (underruns > lastUnderruns) {
           enqueue({
@@ -2872,7 +2925,7 @@ export function attachBrowserHost(canvas, options = {}) {
           });
           lastUnderruns = underruns;
         }
-        options.onDmaPosition?.(audioOut.dmaPosition?.(16384));
+        options.onDmaPosition?.(audioOut.dmaPosition?.());
         return true;
       }
       case "CloseAudioOutput": {
@@ -3307,10 +3360,11 @@ export function decodeHostRequests(bytes) {
           config: { sampleRate: r.u32(), channels: r.u8() },
         }); break;
       case 11: {
+        const ringFrame = r.u32();
         const count = r.count();
         const samples = new Int16Array(count);
         for (let j = 0; j < count; j++) samples[j] = r.i16();
-        requests.push({ type: "SubmitAudio", samples }); break;
+        requests.push({ type: "SubmitAudio", ringFrame, samples }); break;
       }
       case 12: requests.push({ type: "CloseAudioOutput" }); break;
       case 13: requests.push({ type: "SetAudioCapture", enabled: r.bool() }); break;

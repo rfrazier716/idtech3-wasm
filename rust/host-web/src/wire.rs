@@ -910,8 +910,12 @@ pub fn encode_host_requests(requests: &[HostRequest]) -> Vec<u8> {
                 w.u32(config.sample_rate);
                 w.u8(config.channels);
             }
-            HostRequest::SubmitAudio { samples } => {
+            HostRequest::SubmitAudio {
+                ring_frame,
+                samples,
+            } => {
                 w.u8(11);
+                w.u32(*ring_frame);
                 w.count(samples.len());
                 for s in samples {
                     w.i16(*s);

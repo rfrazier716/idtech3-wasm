@@ -68,6 +68,15 @@ snapshots.
 A check that passes should have been seen to fail: break the
 behaviour (or compare with a take that lacks it) and run it once.
 
+## Sound
+
+`audio.Recording.attach(player)` reloads a `shipped` page with a
+tee on whatever it connects to the speakers. `load_sound` reads a
+sound from the packs and `find` looks for it in the recording:
+the score says how faithfully it played, the offset how long
+after the latest mouse move. It needs an audio server the browser
+can open (PulseAudio or PipeWire).
+
 ## Goldens
 
 Both builds get the same console script and keys, and both pictures
