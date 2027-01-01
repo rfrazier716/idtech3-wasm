@@ -10,10 +10,14 @@
 //! # Time
 //!
 //! Integer server milliseconds (`i32`), the `sync` trajectory time
-//! base. Durations and waits are `i32` milliseconds. Comparisons of a
-//! time against a deadline use the stock plain `>=` on `i32`, so a
-//! deadline that overflows `i32` behaves as stock does (never reached);
-//! no mover here wraps time on its own.
+//! base. Durations and waits are `i32` milliseconds. Deadline
+//! arithmetic wraps as the stock QVM `int` adds do, so a deadline
+//! computed past `i32::MAX` wraps negative and is already reached,
+//! exactly as stock's `level.time >= trTime + trDuration` sees it.
+//! (Stock `wait` is a float of milliseconds, so its
+//! `level.time + wait` loses precision past 2^24 ms, about 4.7 hours;
+//! the integer `wait_ms` here is exact, an adaptation in the game's
+//! favor.)
 //!
 //! # Output
 //!
@@ -33,11 +37,30 @@
 //!
 //! # Teams
 //!
-//! Stock teams move as one: `MatchTeam` sets every member to the same
-//! state at the same time, each with its own duration. The leader's
-//! [`BinaryMover::activate`] decides; the game applies the returned
-//! state and time to each member with [`BinaryMover::set_state`].
-//! Moving the team through the world is [`crate::try_push_mover_team`].
+//! Stock teams move as one, but only the leader thinks:
+//! `G_RunMover` returns at once for a team member, so a member's own
+//! return timer (`Reached_BinaryMover` sets one on every part) never
+//! runs. The orchestration a game must reproduce is:
+//!
+//! - [`BinaryMover::activate`] on the leader only; apply its
+//!   `Activation::Move` state and time to every member with
+//!   [`BinaryMover::set_state`] (stock `MatchTeam`). Each part keeps
+//!   its own duration, so parts arrive at different times.
+//! - Each tick, push the team with [`crate::try_push_mover_team`] --
+//!   except while the leader is stationary on both channels, when
+//!   stock `G_RunMover` skips the team move entirely. That quirk is
+//!   the game's to reproduce: a slower member still travelling after
+//!   the leader has arrived is not pushed and does not formally
+//!   arrive (its trajectory still evaluates to its end for clients)
+//!   until the leader moves again and the team push resumes.
+//! - After a successful push, [`BinaryMover::step_member`] on every
+//!   member (its own arrival, no return timer) and
+//!   [`BinaryMover::step`] on the leader (its arrival plus the
+//!   leader-only return timer). When the leader's return fires, its
+//!   `MoverStep::team_state` carries the `(state, time)` to apply to
+//!   every member with `set_state`, stock `ReturnToPos1`'s
+//!   `MatchTeam`. A member's own `wait_ms` is therefore inert in a
+//!   team, as stock's is; the leader's wait governs.
 
 use crate::Vec3;
 use sync::{Trajectory, TrajectoryKind};
@@ -96,13 +119,18 @@ pub enum Activation {
     HoldOpen { return_at_ms: Option<i32> },
 }
 
-/// What one [`BinaryMover::step`] did. An arrival and a new trajectory
-/// can both happen in one step (a zero wait returns at once); `update`
-/// is the last trajectory set.
+/// What one [`BinaryMover::step`] or [`BinaryMover::step_member`]
+/// did. An arrival and a new trajectory can both happen in one step
+/// (a zero wait returns at once); `update` is the last trajectory set.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct MoverStep {
     pub arrival: Option<Arrival>,
     pub update: Option<MoverUpdate>,
+    /// Leader only: the return timer fired, so every team member
+    /// gets `set_state(state, at_ms)` (stock `ReturnToPos1`'s
+    /// `MatchTeam`). `None` for a member step, and for a leader step
+    /// whose return did not fire.
+    pub team_state: Option<(BinaryMoverState, i32)>,
 }
 
 /// A two-position mover: doors, plats, buttons, and on the angles
@@ -117,7 +145,9 @@ pub struct BinaryMover {
     /// Travel time between the positions, `>= 1`.
     pub duration_ms: i32,
     /// Wait at position 2 before returning (stock `wait`, already in
-    /// milliseconds).
+    /// milliseconds; exact here, where stock's float wait loses
+    /// precision past 2^24 ms). In a team only the leader's wait
+    /// governs; a member's is inert, as stock's is.
     pub wait_ms: i32,
     /// Delay between activation from rest and the start of motion.
     /// Stock is 50 ms ("level.time hasn't been advanced yet" when a
@@ -283,38 +313,35 @@ impl BinaryMover {
     /// `LinearStop`).
     pub fn has_arrived(&self, now_ms: i32) -> bool {
         // G_MoverTeam: TR_LINEAR_STOP and level.time >= trTime +
-        // trDuration. A deadline past i32::MAX is never reached.
+        // trDuration, the add wrapping as QVM int arithmetic does.
         matches!(
             self.state,
             BinaryMoverState::Moving1To2 | BinaryMoverState::Moving2To1
-        ) && self
-            .state_time_ms
-            .checked_add(self.duration_ms)
-            .is_some_and(|deadline| now_ms >= deadline)
+        ) && now_ms >= self.state_time_ms.wrapping_add(self.duration_ms)
     }
 
-    /// One server tick, after the game pushed this mover's team.
-    /// `team_moved` is whether that push succeeded: only then does a
-    /// mover that has run its duration arrive (stock `G_MoverTeam`
-    /// calls `reached` only after a successful move). Arriving at
-    /// position 2 schedules the return at `now + wait_ms`; arriving at
-    /// position 1 schedules nothing. Then, whether or not the push
-    /// succeeded, a due return starts toward position 1 at `now_ms`
-    /// (stock `G_RunThink`: a think time `<= 0` never runs, so a
-    /// return scheduled at or before time 0 is dropped).
-    pub fn step(&mut self, now_ms: i32, team_moved: bool) -> MoverStep {
-        // G_RunMover order: the team move (and Reached_BinaryMover on
-        // success), then G_RunThink for ReturnToPos1.
+    /// Arrival only, for one part after a successful team push
+    /// (stock `Reached_BinaryMover` inside `G_MoverTeam`): a mover
+    /// that has run its own duration enters the position it was
+    /// travelling to and reports the arrival. No return is scheduled
+    /// here; in a team only the leader's return timer ever runs
+    /// (stock `G_RunMover` returns before `G_RunThink` for a member),
+    /// and a lone mover or leader gets its scheduling from
+    /// [`Self::step`], which is this plus the return timer.
+    fn arrive(&mut self, now_ms: i32, team_moved: bool, schedule_return: bool) -> MoverStep {
         let mut out = MoverStep::default();
         if team_moved && self.has_arrived(now_ms) {
             match self.state {
                 BinaryMoverState::Moving1To2 => {
                     out.update = Some(self.set_state(BinaryMoverState::Pos2, now_ms));
                     out.arrival = Some(Arrival::Pos2);
-                    // nextthink = level.time + wait, kept even when
-                    // <= 0: the think rule below drops it, and a later
-                    // activate() at Pos2 reschedules it.
-                    self.return_at_ms = Some(now_ms.wrapping_add(self.wait_ms));
+                    if schedule_return {
+                        // nextthink = level.time + wait, kept even
+                        // when <= 0: the think rule in step() drops
+                        // it, and a later activate() at Pos2
+                        // reschedules it.
+                        self.return_at_ms = Some(now_ms.wrapping_add(self.wait_ms));
+                    }
                 }
                 BinaryMoverState::Moving2To1 => {
                     out.update = Some(self.set_state(BinaryMoverState::Pos1, now_ms));
@@ -323,6 +350,38 @@ impl BinaryMover {
                 _ => {}
             }
         }
+        out
+    }
+
+    /// One server tick for a team member, after the game pushed the
+    /// team: this part's own arrival on its own duration, and
+    /// nothing else. A member never starts back on its own; the
+    /// leader's [`Self::step`] return carries the `team_state` the
+    /// game applies to it. Do not call this in a tick where the team
+    /// push was skipped because the leader is stationary (module
+    /// docs, Teams): stock does not run the member's reached then
+    /// either.
+    pub fn step_member(&mut self, now_ms: i32, team_moved: bool) -> MoverStep {
+        self.arrive(now_ms, team_moved, false)
+    }
+
+    /// One server tick for a lone mover or a team leader, after the
+    /// game pushed the team. `team_moved` is whether that push
+    /// succeeded: only then does a mover that has run its duration
+    /// arrive (stock `G_MoverTeam` calls `reached` only after a
+    /// successful move). Arriving at position 2 schedules the return
+    /// at `now + wait_ms`; arriving at position 1 schedules nothing.
+    /// Then, whether or not the push succeeded, a due return starts
+    /// toward position 1 at `now_ms` (stock `G_RunThink`: a think
+    /// time `<= 0` never runs, so a return scheduled at or before
+    /// time 0 is dropped) and `team_state` carries the
+    /// `(Moving2To1, now_ms)` every member gets via `set_state`.
+    /// Members use [`Self::step_member`] instead; calling this on a
+    /// member would give it a return timer stock never runs.
+    pub fn step(&mut self, now_ms: i32, team_moved: bool) -> MoverStep {
+        // G_RunMover order: the team move (and Reached_BinaryMover on
+        // success), then G_RunThink for ReturnToPos1.
+        let mut out = self.arrive(now_ms, team_moved, true);
         // G_RunThink: thinktime <= 0 never runs; a due think is
         // cleared before it runs.
         if self.state == BinaryMoverState::Pos2
@@ -332,6 +391,7 @@ impl BinaryMover {
         {
             self.return_at_ms = None;
             out.update = Some(self.set_state(BinaryMoverState::Moving2To1, now_ms));
+            out.team_state = Some((BinaryMoverState::Moving2To1, now_ms));
         }
         out
     }
@@ -407,13 +467,18 @@ impl TrainMover {
         self.leg.duration_ms = duration;
         self.leg.wait_ms = 0;
         self.begin_at_ms = None;
-        if leg.wait_ms != 0 {
+        // A wait whose think time is already due (negative wait)
+        // begins in this same frame: stock Reached_Train sets the
+        // think, then G_RunMover's G_RunThink runs it at once. A
+        // think time <= 0 never runs, so that wait holds forever.
+        let begin_at = now_ms.wrapping_add(leg.wait_ms);
+        if leg.wait_ms != 0 && !(begin_at > 0 && begin_at <= now_ms) {
             // Stationary at the corner (stock sets TR_STATIONARY over
             // the 1TO2 trajectory; base and duration are the leg's).
             self.leg.state = BinaryMoverState::Pos1;
             self.leg.state_time_ms = now_ms;
             self.leg.return_at_ms = None;
-            self.begin_at_ms = Some(now_ms.wrapping_add(leg.wait_ms));
+            self.begin_at_ms = Some(begin_at);
             (
                 MoverUpdate {
                     channel: MoverChannel::Origin,
@@ -431,7 +496,9 @@ impl TrainMover {
 
     /// One server tick after the team push: a due corner wait begins
     /// the move (`LinearStop` from `now_ms`); a successful push past
-    /// the leg's duration reports [`Arrival::LegEnd`].
+    /// the leg's duration reports [`Arrival::LegEnd`]. A negative
+    /// corner wait is already due and begins inside
+    /// [`Self::start_leg`], the same frame, as stock's think does.
     pub fn step(&mut self, now_ms: i32, team_moved: bool) -> MoverStep {
         // Team move first (Reached_Train on a successful push past the
         // duration), then the think: Think_BeginMoving sets trTime =

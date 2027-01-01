@@ -214,9 +214,14 @@ pub fn movedir_from_angles(angles: Vec3) -> Vec3 {
 
 /// A read position in a value, for the bg_lib transcriptions. Reading
 /// past the end (or at a NUL byte, which ends the C string) yields 0
-/// and does not advance, so a later read sees the same end; stock
-/// `sscanf` would read past the terminator, which no value from the
-/// lump can make it do.
+/// and does not advance, so a later read sees the same end. That is
+/// an adaptation, stated plainly: stock `_atof` steps past the NUL
+/// whenever a number ends the string, so a vector with fewer than
+/// three numbers makes the next `sscanf` read continue into whatever
+/// spawn string follows in memory -- usually the next key, which
+/// reads as 0, but possibly leftover data from a previous entity.
+/// Missing components reading as 0 is the deterministic choice here;
+/// the leftover-data case is not reproduced.
 struct Cursor<'a> {
     s: &'a [u8],
     pos: usize,

@@ -227,7 +227,7 @@ fn oracle_reached_binary_mover(ent: &mut OracleMover, level_time: i32) -> Arriva
 /// (only on a successful push), then G_RunThink.
 fn oracle_step(ent: &mut OracleMover, level_time: i32, team_moved: bool) -> Option<Arrival> {
     let mut arrival = None;
-    if team_moved && ent.tr_type == 3 && level_time >= ent.tr_time + ent.tr_duration {
+    if team_moved && ent.tr_type == 3 && level_time >= ent.tr_time.wrapping_add(ent.tr_duration) {
         arrival = Some(oracle_reached_binary_mover(ent, level_time));
     }
     // G_RunThink: thinktime <= 0 never runs; future never runs.
@@ -679,7 +679,7 @@ fn train_runs_a_corner_loop() {
         let step = train.step(now, true);
         // Oracle tick: reached when LinearStop ran out; think begins.
         let mut oracle_arrival = None;
-        if oracle.tr_type == 3 && now >= oracle.tr_time + oracle.tr_duration {
+        if oracle.tr_type == 3 && now >= oracle.tr_time.wrapping_add(oracle.tr_duration) {
             oracle_arrival = Some(Arrival::LegEnd);
         } else if oracle.nextthink > 0 && oracle.nextthink <= now {
             oracle.nextthink = 0;
@@ -835,4 +835,198 @@ fn long_running_sine_movers_stay_periodic() {
             assert_eq!(bits(first), bits(later), "at {at}");
         }
     }
+}
+
+/// MatchTeam: SetMoverState on the leader and every member, same
+/// state and time, each keeping its own duration.
+fn oracle_match_team(parts: &mut [OracleMover], mover_state: i32, time: i32) {
+    for part in parts {
+        oracle_set_mover_state(part, mover_state, time);
+    }
+}
+
+/// G_RunMover for a two-part team, with G_MoverTeam and G_RunThink
+/// inlined: a member never runs this (FL_TEAMMEMBER returns); the
+/// team move is skipped while the leader is stationary; on a
+/// successful push each part's Reached_BinaryMover runs on its own
+/// duration; then only the leader's think (ReturnToPos1, MatchTeam
+/// 2TO1) can run. Returns (leader arrival, member arrival).
+fn oracle_run_mover_team(
+    parts: &mut [OracleMover; 2],
+    level_time: i32,
+    push_succeeds: bool,
+) -> (Option<Arrival>, Option<Arrival>) {
+    let mut arrivals = [None, None];
+    // if stationary at one of the positions, don't move anything
+    // (apos is stationary throughout this fixture).
+    if parts[0].tr_type != 0 {
+        // G_MoverTeam: reached per part, only if the push succeeded.
+        if push_succeeds {
+            for (i, part) in parts.iter_mut().enumerate() {
+                if part.tr_type == 3 && level_time >= part.tr_time.wrapping_add(part.tr_duration) {
+                    arrivals[i] = Some(oracle_reached_binary_mover(part, level_time));
+                }
+            }
+        }
+    }
+    // G_RunThink(leader) only.
+    let thinktime = parts[0].nextthink;
+    if thinktime > 0 && thinktime <= level_time {
+        parts[0].nextthink = 0;
+        if parts[0].think_return {
+            // ReturnToPos1.
+            oracle_match_team(parts, M2TO1, level_time);
+        }
+    }
+    (arrivals[0], arrivals[1])
+}
+
+#[test]
+fn unequal_duration_team_matches_g_run_mover() {
+    // Leader fast / member slow and leader slow / member fast. The
+    // member's wait differs from the leader's and must stay inert:
+    // only the leader's return timer runs.
+    for (leader_speed, member_speed) in [(200.0f32, 100.0f32), (100.0, 200.0)] {
+        let leader_pos = ([0.0, 0.0, 0.0], [0.0, 56.0, 0.0]);
+        let member_pos = ([64.0, 0.0, 0.0], [64.0, -56.0, 0.0]);
+        let mut leader = BinaryMover::new(
+            MoverChannel::Origin,
+            leader_pos.0,
+            leader_pos.1,
+            leader_speed,
+            2000,
+        );
+        let mut member = BinaryMover::new(
+            MoverChannel::Origin,
+            member_pos.0,
+            member_pos.1,
+            member_speed,
+            500,
+        );
+        let mut oracle = [
+            OracleMover::init(leader_pos.0, leader_pos.1, leader_speed, 2000),
+            OracleMover::init(member_pos.0, member_pos.1, member_speed, 500),
+        ];
+        assert_ne!(leader.duration_ms, member.duration_ms);
+        let mut leader_arrivals = Vec::new();
+        let mut member_arrivals = Vec::new();
+        let mut return_started = None;
+        for tick in 0..200 {
+            let now = 1000 + tick * 50;
+            if tick == 0 || tick == 160 {
+                // Use_BinaryMover on the leader; MatchTeam on a Move.
+                let oracle_directive = oracle_use_binary_mover(&mut oracle[0], now);
+                match leader.activate(now) {
+                    Activation::Move { state, at_ms, .. } => {
+                        let (code, oracle_at) = oracle_directive.unwrap();
+                        assert_eq!(at_ms, oracle_at);
+                        member.set_state(state, at_ms);
+                        oracle_set_mover_state(&mut oracle[1], code, oracle_at);
+                    }
+                    Activation::HoldOpen { .. } => assert!(oracle_directive.is_none()),
+                }
+            }
+            // Stock orchestration: push skipped while leader stationary.
+            let push_attempted = matches!(
+                leader.state,
+                BinaryMoverState::Moving1To2 | BinaryMoverState::Moving2To1
+            );
+            let moved = push_attempted;
+            let leader_step = leader.step(now, moved);
+            let member_step = if push_attempted {
+                member.step_member(now, moved)
+            } else {
+                Default::default()
+            };
+            if let Some((state, at_ms)) = leader_step.team_state {
+                if return_started.is_none() {
+                    return_started = Some(now);
+                }
+                member.set_state(state, at_ms);
+            }
+            let (oracle_leader, oracle_member) = oracle_run_mover_team(&mut oracle, now, true);
+            assert_eq!(leader_step.arrival, oracle_leader, "tick {tick} leader");
+            assert_eq!(member_step.arrival, oracle_member, "tick {tick} member");
+            assert_eq!(leader.state, oracle[0].state(), "tick {tick} leader");
+            assert_eq!(member.state, oracle[1].state(), "tick {tick} member");
+            assert_traj_eq(&leader.trajectory(), &oracle[0].trajectory());
+            assert_traj_eq(&member.trajectory(), &oracle[1].trajectory());
+            if let Some(arrival) = leader_step.arrival {
+                leader_arrivals.push((now, arrival));
+            }
+            if let Some(arrival) = member_step.arrival {
+                member_arrivals.push((now, arrival));
+            }
+        }
+        // The return starts at leader arrival + leader wait, never at
+        // member arrival + member wait.
+        let leader_pos2 = leader_arrivals
+            .iter()
+            .find(|(_, a)| *a == Arrival::Pos2)
+            .map(|(t, _)| *t)
+            .expect("leader arrives pos2");
+        assert_eq!(return_started, Some(leader_pos2 + 2000));
+        if leader_speed > member_speed {
+            // Slow member: team push stops when the leader arrives,
+            // so the member never formally arrives at either end
+            // before the leader's return / next activation MatchTeam.
+            assert!(
+                member_arrivals.is_empty(),
+                "slow member arrivals {member_arrivals:?}"
+            );
+        } else {
+            // Fast member arrives on its own duration, ahead of the
+            // leader, and does not start back on its own wait.
+            let member_pos2 = member_arrivals
+                .iter()
+                .find(|(_, a)| *a == Arrival::Pos2)
+                .map(|(t, _)| *t)
+                .expect("fast member arrives pos2");
+            assert!(member_pos2 < leader_pos2);
+            assert_eq!(member.return_at_ms, None);
+        }
+    }
+}
+
+#[test]
+fn arrival_deadline_wraps_like_qvm_int() {
+    // trTime + trDuration past i32::MAX wraps negative in QVM int
+    // arithmetic, so stock's >= sees the mover as already arrived.
+    let (mut mover, _) = door();
+    mover.set_state(BinaryMoverState::Moving1To2, i32::MAX - 100);
+    assert!(mover.has_arrived(i32::MAX - 50));
+    let step = mover.step(i32::MAX - 50, true);
+    assert_eq!(step.arrival, Some(Arrival::Pos2));
+}
+
+#[test]
+fn train_negative_corner_wait_begins_same_frame() {
+    // Reached_Train sets nextthink = level.time + wait * 1000, then
+    // G_RunMover's G_RunThink runs it the same frame when due.
+    let mut train = TrainMover::new([0.0; 3], 120.0);
+    let (update, _) = train.start_leg(
+        TrainLeg {
+            from: [0.0; 3],
+            to: [256.0, 0.0, 0.0],
+            speed: 0.0,
+            wait_ms: -500,
+        },
+        10000,
+    );
+    assert_eq!(update.trajectory.kind, TrajectoryKind::LinearStop);
+    assert_eq!(update.trajectory.time_ms, 10000);
+    assert_eq!(train.begin_at_ms, None);
+    // A wait landing the think time at or before 0 never runs.
+    let mut train = TrainMover::new([0.0; 3], 120.0);
+    let (update, _) = train.start_leg(
+        TrainLeg {
+            from: [0.0; 3],
+            to: [256.0, 0.0, 0.0],
+            speed: 0.0,
+            wait_ms: -20000,
+        },
+        10000,
+    );
+    assert_eq!(update.trajectory.kind, TrajectoryKind::Stationary);
+    assert_eq!(train.step(100000, true).update, None);
 }

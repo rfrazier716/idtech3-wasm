@@ -35,8 +35,15 @@
 //!    non-rider it would push, without moving or saving it.
 //! 5. On a block the game decides ([`PushWorld::blocked`]):
 //!    [`BlockResponse::Ignore`] goes on to the next candidate (stock
-//!    sine movers crush and never stop; the damage is the game's),
-//!    [`BlockResponse::Stop`] fails the team.
+//!    sine movers crush and never stop; the damage is the game's, and
+//!    dealing it inside the callback is stock order),
+//!    [`BlockResponse::Stop`] fails the team. The callback runs
+//!    before the rollback, where stock's `ent->blocked` runs after
+//!    it, so a game answering `Stop` must apply its policy (damage,
+//!    freeing the obstacle, reversing) only after
+//!    [`try_push_mover_team`] returns `Err`; acting inside the
+//!    callback would have the rollback restore an entity already
+//!    killed or freed.
 //!
 //! On failure every saved entity is restored in reverse order
 //! ([`PushWorld::restore`], so an entity pushed twice ends where it
@@ -261,7 +268,13 @@ pub trait PushWorld {
     fn commit(&mut self, entity: EntityNum);
 
     /// `obstacle` blocks `mover`; the game's blocking policy decides
-    /// what happens to the team.
+    /// what happens to the team. This runs before any rollback
+    /// (stock's `ent->blocked` runs after it): answering
+    /// [`BlockResponse::Ignore`] may deal sine-mover crush damage
+    /// here, as stock does, but a [`BlockResponse::Stop`] policy
+    /// (damage, freeing, reversing) must wait until
+    /// [`try_push_mover_team`] has returned `Err`, or the rollback
+    /// restores an entity already killed or freed.
     fn blocked(&mut self, mover: EntityNum, obstacle: EntityNum) -> BlockResponse;
 }
 
@@ -413,6 +426,9 @@ pub fn try_push_mover_team<W: PushWorld>(
 /// trajectory starting `frame_ms` later (stock `trTime += level.time -
 /// level.previousTime` on both channels, wrapping), so the part resumes
 /// from where it stopped. The game stores the result on the channel.
+/// Restoring placed parts plus this hold agrees with stock
+/// re-evaluating every part, except on a frame where a trajectory was
+/// replaced mid-frame, where stock overwrites the position anyway.
 pub fn hold_trajectory(trajectory: Trajectory, frame_ms: i32) -> Trajectory {
     Trajectory {
         time_ms: trajectory.time_ms.wrapping_add(frame_ms),

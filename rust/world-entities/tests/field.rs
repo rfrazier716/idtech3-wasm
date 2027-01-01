@@ -167,6 +167,9 @@ fn oracle_underscore_atof(string_ptr: &mut &[u8]) -> f32 {
 }
 
 /// sscanf(buffer, "%f %f %f"): the format walk assigns all three.
+/// Adaptation, matching the crate: a read at the end yields 0 and
+/// does not advance, where stock `_atof` steps past the NUL into the
+/// following spawn string (see the crate's Cursor docs).
 fn oracle_sscanf_vec3(buffer: &[u8]) -> [f32; 3] {
     let mut buffer = buffer;
     [

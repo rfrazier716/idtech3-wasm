@@ -270,13 +270,16 @@ fn doors_plat_train_run_for_a_minute() {
         200.0,
         2000,
     );
+    // Unequal durations (leader 280 ms, member 560 ms) and a member
+    // wait that must stay inert: only the leader's return timer runs.
     let mut door_member = BinaryMover::new(
         MoverChannel::Origin,
         [128.0, 0.0, 32.0],
         [128.0, -56.0, 32.0],
-        200.0,
-        2000,
+        100.0,
+        500,
     );
+    assert_ne!(door.duration_ms, door_member.duration_ms);
     let mut plat_mover = BinaryMover::new(
         MoverChannel::Origin,
         [256.0, 0.0, 0.0],
@@ -358,17 +361,35 @@ fn doors_plat_train_run_for_a_minute() {
         {
             replicated.apply(plat, update);
         }
-        // Door team.
-        let parts = [
-            team_part(&world, &replicated, door_a, now),
-            team_part(&world, &replicated, door_b, now),
-        ];
-        let moved = try_push_mover_team(&parts, &mut world, &mut scratch).is_ok();
+        // Door team, stock orchestration: the team push is skipped
+        // while the leader is stationary (G_RunMover), each part
+        // arrives on its own duration after a successful push, and
+        // only the leader's return timer runs, carrying the
+        // MatchTeam state for the member.
+        let leader_moving = matches!(
+            door.state,
+            world_entities::BinaryMoverState::Moving1To2
+                | world_entities::BinaryMoverState::Moving2To1
+        );
+        let moved = leader_moving && {
+            let parts = [
+                team_part(&world, &replicated, door_a, now),
+                team_part(&world, &replicated, door_b, now),
+            ];
+            try_push_mover_team(&parts, &mut world, &mut scratch).is_ok()
+        };
         let step = door.step(now, moved);
         if let Some(update) = step.update {
             replicated.apply(door_a, update);
-            // The member follows the leader's state (MatchTeam).
-            let member_update = door_member.set_state(door.state, door.state_time_ms);
+        }
+        if leader_moving {
+            let member_step = door_member.step_member(now, moved);
+            if let Some(update) = member_step.update {
+                replicated.apply(door_b, update);
+            }
+        }
+        if let Some((state, at_ms)) = step.team_state {
+            let member_update = door_member.set_state(state, at_ms);
             replicated.apply(door_b, member_update);
         }
         match step.arrival {
