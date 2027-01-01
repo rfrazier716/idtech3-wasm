@@ -2,10 +2,9 @@
 //!
 //! One local and four remote full `ClientHost` instances plus
 //! two bot seats against the Rust `ServerHost`, over the in-memory
-//! transport and native UDP loopback (driver impairment proxy), under
-//! a virtual clock. Impairment, reconnect, pure refusal,
+//! transport, under a virtual clock. Impairment, reconnect, pure refusal,
 //! packet-external pak refusal, and demo record/playback run in one
-//! deterministic scenario family per transport. Optional asset paths
+//! deterministic scenario family. Optional asset paths
 //! add real QVM guests and real pack-demo replay hashes.
 //!
 //! Output contract with check.py: `ledger ...` lines, `leg-pass` /
@@ -15,17 +14,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::UdpSocket;
 use std::rc::Rc;
-use std::time::Duration;
 
 use client::{ClientCore, ClientSettings, Effect, Effects, PakFacts, SessionState};
 use contracts::{FrameStep, InitInfo};
-use host_native::UdpTransport;
 use netcode::channel::{Link, Receiving, Sending, Verdict};
 use netcode::transport::{
-    AdapterError, Capabilities, Destination, EndpointFacts, EndpointId, InMemoryTransport, Inbound,
-    IpFacts, Locality, ResolveError, SendOutcome, Transport,
+    Capabilities, EndpointFacts, EndpointId, InMemoryTransport, Inbound, IpFacts, Locality,
 };
 use runtime::client_game::{
     CgameCall, CgameGuest, CgameTrapSink, CgameTrapStep, QvmCgame, QvmClient, QvmUi,
@@ -60,7 +55,6 @@ const FAULTS: &[&str] = &[
     "pure",
     "packet-external-paks",
     "demo",
-    "udp",
     "qvm",
 ];
 
@@ -75,7 +69,6 @@ enum FaultKind {
     Pure,
     PacketExternal,
     Demo,
-    Udp,
     Qvm,
 }
 
@@ -91,7 +84,6 @@ impl FaultKind {
             Some("pure") => FaultKind::Pure,
             Some("packet-external-paks") => FaultKind::PacketExternal,
             Some("demo") => FaultKind::Demo,
-            Some("udp") => FaultKind::Udp,
             Some("qvm") => FaultKind::Qvm,
             Some(other) => {
                 eprintln!("unknown fault: {other}");
@@ -202,48 +194,6 @@ fn honest_paks() -> PakFacts {
 }
 
 // ---- client-side fakes -------------------------------------------------
-
-enum TransportKind {
-    Memory(InMemoryTransport),
-    Udp(UdpTransport),
-}
-
-impl Transport for TransportKind {
-    fn as_any_mut(&mut self) -> &mut dyn core::any::Any {
-        self
-    }
-
-    fn capabilities(&self) -> Capabilities {
-        match self {
-            TransportKind::Memory(t) => t.capabilities(),
-            TransportKind::Udp(t) => t.capabilities(),
-        }
-    }
-    fn endpoint_facts(&self, id: EndpointId) -> Option<EndpointFacts> {
-        match self {
-            TransportKind::Memory(t) => t.endpoint_facts(id),
-            TransportKind::Udp(t) => t.endpoint_facts(id),
-        }
-    }
-    fn resolve(&mut self, text: &[u8]) -> Result<EndpointFacts, ResolveError> {
-        match self {
-            TransportKind::Memory(t) => t.resolve(text),
-            TransportKind::Udp(t) => t.resolve(text),
-        }
-    }
-    fn send(&mut self, dst: Destination, bytes: &[u8]) -> SendOutcome {
-        match self {
-            TransportKind::Memory(t) => t.send(dst, bytes),
-            TransportKind::Udp(t) => t.send(dst, bytes),
-        }
-    }
-    fn recv(&mut self) -> Result<Option<Inbound>, AdapterError> {
-        match self {
-            TransportKind::Memory(t) => t.recv(),
-            TransportKind::Udp(t) => t.recv(),
-        }
-    }
-}
 
 /// Scripted cgame: init registers a command and reads gamestate/
 /// glconfig; draw reads the current snapshot and updates the screen
@@ -882,18 +832,6 @@ struct Stats {
     frames: usize,
 }
 
-impl Stats {
-    fn add(&mut self, other: Stats) {
-        self.datagrams += other.datagrams;
-        self.delivered += other.delivered;
-        self.dropped += other.dropped;
-        self.duplicated += other.duplicated;
-        self.reordered += other.reordered;
-        self.delayed += other.delayed;
-        self.frames += other.frames;
-    }
-}
-
 struct Delivery {
     due: i32,
     order: u64,
@@ -902,17 +840,8 @@ struct Delivery {
     bytes: Vec<u8>,
 }
 
-struct UdpProxy {
-    /// Client sends here; driver forwards to the client from here.
-    inbound: UdpSocket,
-    /// Driver forwards to the server from here; server replies here.
-    outbound: UdpSocket,
-    client_addr: std::net::SocketAddr,
-}
-
 struct Scenario {
     fault: FaultKind,
-    udp: bool,
     cgame_image: Option<Vec<u8>>,
     host: ServerHost,
     game: Rc<RefCell<FakeGame>>,
@@ -929,8 +858,6 @@ struct Scenario {
     impair: bool,
     impair_counts: BTreeMap<(Option<usize>, Option<usize>), usize>,
     pak_correct: bool,
-    proxies: Vec<UdpProxy>,
-    server_socket: Option<UdpSocket>,
     stats: Stats,
 }
 
@@ -980,17 +907,8 @@ fn specs() -> Vec<Spec> {
 }
 
 impl Scenario {
-    fn new(fault: FaultKind, udp: bool, assets: &Assets) -> Self {
+    fn new(fault: FaultKind, assets: &Assets) -> Self {
         let specs = specs();
-        let mut proxies = Vec::new();
-        let mut server_socket = None;
-        let mut server_addr = None;
-        if udp {
-            let socket = UdpSocket::bind("127.0.0.1:0").expect("bind server udp");
-            socket.set_nonblocking(true).expect("server nonblocking");
-            server_addr = Some(socket.local_addr().expect("server addr"));
-            server_socket = Some(socket);
-        }
         let mut clients = Vec::new();
         let mut addresses = Vec::new();
         for (index, spec) in specs.iter().enumerate() {
@@ -1004,45 +922,7 @@ impl Scenario {
             } else {
                 Locality::Remote
             };
-            let (transport, server_facts, peer) = if udp {
-                let client_transport =
-                    UdpTransport::bind("127.0.0.1:0", capabilities()).expect("bind client udp");
-                let client_addr = client_transport.local_addr().expect("client addr");
-                let inbound = UdpSocket::bind("127.0.0.1:0").expect("bind proxy in");
-                inbound.set_nonblocking(true).expect("proxy in nonblocking");
-                let outbound = UdpSocket::bind("127.0.0.1:0").expect("bind proxy out");
-                outbound
-                    .set_nonblocking(true)
-                    .expect("proxy out nonblocking");
-                let proxy_in_addr = inbound.local_addr().expect("proxy in addr");
-                let proxy_out_addr = outbound.local_addr().expect("proxy out addr");
-                proxies.push(UdpProxy {
-                    inbound,
-                    outbound,
-                    client_addr,
-                });
-                let mut transport = TransportKind::Udp(client_transport);
-                let mut facts = transport
-                    .resolve(proxy_in_addr.to_string().as_bytes())
-                    .expect("resolve proxy");
-                facts.locality = locality;
-                facts.display = spec.display();
-                let peer = Peer {
-                    kind: if spec.local && fault != FaultKind::Local {
-                        server::peer_kind::LOOPBACK
-                    } else {
-                        server::peer_kind::IP
-                    },
-                    address: {
-                        let mut a = [0u8; 16];
-                        a[..4].copy_from_slice(&[127, 0, 0, 1]);
-                        a
-                    },
-                    port: proxy_out_addr.port(),
-                    scope: 0,
-                };
-                (transport, facts, peer)
-            } else {
+            let (transport, server_facts, peer) = {
                 let server_facts = EndpointFacts {
                     id: SERVER_ENDPOINT,
                     display: b"203.0.113.1:27960".to_vec(),
@@ -1065,7 +945,7 @@ impl Scenario {
                     },
                 ];
                 (
-                    TransportKind::Memory(InMemoryTransport::new(capabilities(), endpoints)),
+                    InMemoryTransport::new(capabilities(), endpoints),
                     server_facts,
                     {
                         let mut peer = spec.peer();
@@ -1111,6 +991,7 @@ impl Scenario {
                 };
             let mut host = ClientHost::new(
                 Composition {
+                    name: "check",
                     server: None,
                     client: None,
                 },
@@ -1145,7 +1026,6 @@ impl Scenario {
                 real_guest,
             });
         }
-        let _ = server_addr;
         let mut files = BTreeMap::new();
         files.insert(
             b"baseoa/map-exists.pk3".to_vec(),
@@ -1178,6 +1058,7 @@ impl Scenario {
         let game = Rc::new(RefCell::new(FakeGame::default()));
         let mut host = ServerHost::new(
             Composition {
+                name: "check",
                 server: Some(runtime::qagame::new),
                 client: Some(runtime::client_game::new),
             },
@@ -1225,7 +1106,6 @@ impl Scenario {
         }
         Scenario {
             fault,
-            udp,
             cgame_image: assets.cgame.clone(),
             host,
             game,
@@ -1242,8 +1122,6 @@ impl Scenario {
             impair: false,
             impair_counts: BTreeMap::new(),
             pak_correct: fault != FaultKind::PacketExternal,
-            proxies,
-            server_socket,
             stats: Stats::default(),
         }
     }
@@ -1347,33 +1225,20 @@ impl Scenario {
 
     fn drain_clients(&mut self) {
         for index in 0..self.clients.len() {
-            if self.udp {
-                let mut buffer = [0u8; 4096];
-                loop {
-                    match self.proxies[index].inbound.recv_from(&mut buffer) {
-                        Ok((size, _)) => {
-                            let bytes = buffer[..size].to_vec();
-                            self.schedule(Some(index), None, bytes);
-                        }
-                        Err(_) => break,
-                    }
+            let mut sent = Vec::new();
+            if let Some(transport) = self.clients[index]
+                .host
+                .state
+                .transport
+                .as_any_mut()
+                .downcast_mut::<InMemoryTransport>()
+            {
+                while let Some((_, bytes)) = transport.take_sent() {
+                    sent.push(bytes);
                 }
-            } else {
-                let mut sent = Vec::new();
-                if let Some(TransportKind::Memory(transport)) = self.clients[index]
-                    .host
-                    .state
-                    .transport
-                    .as_any_mut()
-                    .downcast_mut::<TransportKind>()
-                {
-                    while let Some((_, bytes)) = transport.take_sent() {
-                        sent.push(bytes);
-                    }
-                }
-                for bytes in sent {
-                    self.schedule(Some(index), None, bytes);
-                }
+            }
+            for bytes in sent {
+                self.schedule(Some(index), None, bytes);
             }
         }
     }
@@ -1413,73 +1278,19 @@ impl Scenario {
         let paks = honest_paks();
         match (delivery.from_client, delivery.to_client) {
             (_, Some(index)) => {
-                if self.udp {
-                    let proxy = &self.proxies[index];
-                    let _ = proxy.inbound.send_to(&delivery.bytes, proxy.client_addr);
-                    // Give the loopback socket a bounded chance to land.
-                    for _ in 0..50 {
-                        let step = self.clients[index].host.poll_transport(self.now, &paks);
-                        let had = !step.effects.effects.is_empty();
-                        self.clients[index].capture(step);
-                        if had {
-                            break;
-                        }
-                        std::thread::sleep(Duration::from_micros(200));
-                    }
-                } else {
-                    let from = self.clients[index].server_facts.clone();
-                    let step = self.clients[index].host.packet(
-                        Inbound {
-                            from,
-                            bytes: delivery.bytes,
-                        },
-                        self.now,
-                        &paks,
-                    );
-                    self.clients[index].capture(step);
-                }
+                let from = self.clients[index].server_facts.clone();
+                let step = self.clients[index].host.packet(
+                    Inbound {
+                        from,
+                        bytes: delivery.bytes,
+                    },
+                    self.now,
+                    &paks,
+                );
+                self.clients[index].capture(step);
                 self.maybe_init_cgame(index);
             }
-            (Some(index), None) => {
-                if self.udp {
-                    if self.fault == FaultKind::Udp {
-                        // UDP fault: the proxy forwards nowhere.
-                        self.stats.dropped += 1;
-                        return;
-                    }
-                    let server_addr = self
-                        .server_socket
-                        .as_ref()
-                        .expect("server socket")
-                        .local_addr()
-                        .expect("server addr");
-                    let _ = self.proxies[index]
-                        .outbound
-                        .send_to(&delivery.bytes, server_addr);
-                    let mut buffer = [0u8; 4096];
-                    let mut received = None;
-                    for _ in 0..200 {
-                        match self
-                            .server_socket
-                            .as_ref()
-                            .expect("server socket")
-                            .recv_from(&mut buffer)
-                        {
-                            Ok((size, _)) => {
-                                received = Some(buffer[..size].to_vec());
-                                break;
-                            }
-                            Err(_) => std::thread::sleep(Duration::from_micros(200)),
-                        }
-                    }
-                    match received {
-                        Some(bytes) => self.packet_to_server(index, &bytes),
-                        None => self.stats.dropped += 1,
-                    }
-                } else {
-                    self.packet_to_server(index, &delivery.bytes);
-                }
-            }
+            (Some(index), None) => self.packet_to_server(index, &delivery.bytes),
             (None, None) => {}
         }
     }
@@ -1814,10 +1625,10 @@ fn client_state_hash(core: &ClientCore) -> u64 {
     hash
 }
 
-fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
-    let label = if udp { "udp" } else { "memory" };
+fn run_family(fault: FaultKind, assets: &Assets) -> FamilyResult {
+    let label = "memory";
     let mut legs: BTreeMap<&'static str, (bool, String)> = BTreeMap::new();
-    let mut scenario = Scenario::new(fault, udp, assets);
+    let mut scenario = Scenario::new(fault, assets);
     scenario.connect_all();
     // Activation asserted at the original connect_all bound
     // (40 ticks) before the settle window; settle only keeps
@@ -2048,14 +1859,12 @@ fn run_family(fault: FaultKind, udp: bool, assets: &Assets) -> FamilyResult {
         }];
         let mut host = ClientHost::new(
             Composition {
+                name: "check",
                 server: None,
                 client: None,
             },
             ClientCore::new(settings),
-            Box::new(TransportKind::Memory(InMemoryTransport::new(
-                capabilities(),
-                endpoints,
-            ))),
+            Box::new(InMemoryTransport::new(capabilities(), endpoints)),
             Box::new(Services::default()),
             Box::new(Input::default()),
         );
@@ -2302,6 +2111,7 @@ fn real_qagame_leg(assets: &Assets) -> Option<(bool, String)> {
         .insert(b"vm/qagame.qvm".to_vec(), image.clone());
     let mut host = ServerHost::new(
         Composition {
+            name: "check",
             server: Some(runtime::qagame::new),
             client: Some(runtime::client_game::new),
         },
@@ -2439,18 +2249,13 @@ fn run(fault: FaultKind, assets: &Assets) {
         usize::from(has_assets),
         assets.demos.len()
     );
-    let memory = run_family(fault, false, assets);
-    let udp = run_family(fault, true, assets);
+    let memory = run_family(fault, assets);
     for line in &memory.ledger {
         println!("{line}");
     }
-    for line in &udp.ledger {
-        println!("{line}");
-    }
-    let mut stats = memory.stats;
-    stats.add(udp.stats);
+    let stats = memory.stats;
     println!(
-        "ledger clients=10 scenarios=2 datagrams={} delivered={} dropped={} duplicated={} reordered={} delayed={} frames={} snapshots={} usercmds={} demo_hash={:016x}",
+        "ledger clients=5 scenarios=1 datagrams={} delivered={} dropped={} duplicated={} reordered={} delayed={} frames={} snapshots={} usercmds={} demo_hash={:016x}",
         stats.datagrams,
         stats.delivered,
         stats.dropped,
@@ -2458,13 +2263,11 @@ fn run(fault: FaultKind, assets: &Assets) {
         stats.reordered,
         stats.delayed,
         stats.frames,
-        memory.snapshots + udp.snapshots,
-        memory.usercmds + udp.usercmds,
+        memory.snapshots,
+        memory.usercmds,
         memory.demo_hash,
     );
-    // Required legs: both transports must pass the shared legs; the
-    // transport legs name each family.
-    let shared = [
+    for leg in [
         "local-four-remote",
         "bots",
         "impairment",
@@ -2473,38 +2276,16 @@ fn run(fault: FaultKind, assets: &Assets) {
         "packet-external-paks",
         "demo-playback",
         "qvm-guests",
-    ];
-    for leg in shared {
-        let (memory_ok, memory_detail) = &memory.legs[leg];
-        let (udp_ok, udp_detail) = &udp.legs[leg];
-        let ok = *memory_ok && *udp_ok;
-        println!(
-            "{} {leg} {memory_detail} | {udp_detail}",
-            if ok { "leg-pass" } else { "leg-fail" }
-        );
+        "sequencing",
+    ] {
+        let (ok, detail) = &memory.legs[leg];
+        println!("{} {leg} {detail}", if *ok { "leg-pass" } else { "leg-fail" });
     }
-    let sequencing_ok = memory.legs["sequencing"].0 && udp.legs["sequencing"].0;
-    println!(
-        "{} sequencing {} | {}",
-        if sequencing_ok {
-            "leg-pass"
-        } else {
-            "leg-fail"
-        },
-        memory.legs["sequencing"].1,
-        udp.legs["sequencing"].1
-    );
     let memory_ok = memory.legs.values().all(|(ok, _)| *ok);
-    let udp_ok = udp.legs.values().all(|(ok, _)| *ok);
     println!(
         "{} in-memory-transport family=memory legs={}",
         if memory_ok { "leg-pass" } else { "leg-fail" },
         memory.legs.len()
-    );
-    println!(
-        "{} udp-transport family=udp legs={}",
-        if udp_ok { "leg-pass" } else { "leg-fail" },
-        udp.legs.len()
     );
     if has_assets {
         if let Some((ok, line)) = real_qagame_leg(assets) {

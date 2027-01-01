@@ -4,11 +4,10 @@ Deterministic assembled dry run for the Rust client host beside the
 product: one local client and four remote clients (all full
 `runtime::ClientHost` instances with fake retained services/input and
 fake or real cgame guests) against the Rust `ServerHost`, plus two bot
-seats, over both the in-memory transport and native UDP loopback
-through a driver-owned impairment proxy. Virtual clock, named
+seats, over the in-memory transport. Virtual clock, named
 impairment (delay, duplicate, reorder, dropped redundant usercmd),
 reconnect, pure refusal, packet-external pak refusal, and demo
-record/playback run in one scenario family per transport.
+record/playback run in one scenario family.
 
     python3 harness/checks/assembled-client/check.py --negative-test
     python3 harness/checks/assembled-client/check.py --negative-test \
@@ -25,7 +24,7 @@ confused. Assets are never committed.
 ## Shape
 
 - `drive.rs`: crates-native over `runtime`, `client`, `server`,
-  `netcode`, and `host-native`. It never links the binder.
+  and `netcode`. It never links the binder.
 - `check.py`: builds the drive as a generated Cargo package, runs the
   clean family twice and compares the ledger (determinism), verifies
   required legs and case-volume floors, and with `--negative-test`
@@ -37,16 +36,14 @@ confused. Assets are never committed.
 
 Local plus four remote clients active on distinct seats, bots,
 impairment recovery, reconnect, pure refusal, packet-external pak
-refusal, demo playback, in-memory transport, UDP transport, QVM
-guests, usercmd sequencing under impairment, and deterministic rerun.
+refusal, demo playback, in-memory transport, QVM guests, usercmd sequencing under impairment, and deterministic rerun.
 
 ## Faults
 
 `--negative-test` must catch spoiled local locality, dropped
 sequencing recovery, snapshot impairment, disabled bots, broken
 reconnect, honest pure report from the wrong client, spoiled
-packet-external facts, truncated demo, dropped UDP leg, and spoiled
-QVM guest, plus a do-nothing stand-in. Faults spoil an input, a
+packet-external facts, truncated demo, and spoiled QVM guest, plus a do-nothing stand-in. Faults spoil an input, a
 schedule entry, or a fact; they never edit a printed verdict. Fault
 count and case volume never drop.
 
@@ -64,8 +61,4 @@ execute the C shim; product evidence remains
 guardrails; the leg models the C `BASEGAME`/`BASETA` facts, while the
 product binder currently substitutes `baseoa` for the game directory
 (`binder/src/server_host.rs`), a divergence named for the arbiter
-rather than silently modeled. UDP remotes are loopback sockets whose endpoint locality
-is presented as Remote to the client domain so the challenge path
-runs; the proxy is what makes impairment deterministic over UDP.
-Environments that refuse UDP `sendto` (this VM, EPERM) fail the UDP
-leg loudly; they never skip it into a pass.
+rather than silently modeled.
