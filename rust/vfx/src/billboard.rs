@@ -34,8 +34,48 @@ pub struct Billboard {
 /// The quad's four vertices in stock corner order.
 /// `view_axis` is the camera's forward, left, up rows.
 pub fn billboard_quad(billboard: &Billboard, view_axis: &[Vec3; 3]) -> [SceneVertex; 4] {
-    let _ = (billboard, view_axis);
-    todo!("fill: transcribe RB_SurfaceSprite + RB_AddQuadStampExt")
+    use deterministic_math::{ma, scale};
+    let (left, up) = if billboard.rotation_deg == 0.0 {
+        (
+            scale(view_axis[1], billboard.half_width),
+            scale(view_axis[2], billboard.half_height),
+        )
+    } else {
+        // Stock: ang = M_PI * rotation / 180, then the left and up
+        // vectors rotated in the view plane (RB_SurfaceSprite).
+        let ang = core::f32::consts::PI * billboard.rotation_deg / 180.0;
+        let (s, c) = deterministic_math::sin_cos(ang);
+        (
+            ma(
+                scale(view_axis[1], c * billboard.half_width),
+                -s * billboard.half_width,
+                view_axis[2],
+            ),
+            ma(
+                scale(view_axis[2], c * billboard.half_height),
+                s * billboard.half_height,
+                view_axis[1],
+            ),
+        )
+    };
+    let o = billboard.origin;
+    let corner = |ls: f32, us: f32, st: [f32; 2]| SceneVertex {
+        xyz: [
+            o[0] + ls * left[0] + us * up[0],
+            o[1] + ls * left[1] + us * up[1],
+            o[2] + ls * left[2] + us * up[2],
+        ],
+        st,
+        modulate: billboard.rgba,
+    };
+    // Stock corner order and st (RB_AddQuadStampExt). The sign
+    // multiplies are exact, so unrotated corners keep stock bits.
+    [
+        corner(1.0, 1.0, [0.0, 0.0]),
+        corner(-1.0, 1.0, [1.0, 0.0]),
+        corner(-1.0, -1.0, [1.0, 1.0]),
+        corner(1.0, -1.0, [0.0, 1.0]),
+    ]
 }
 
 /// Builds [`billboard_quad`] and submits it as one polygon.
@@ -45,6 +85,5 @@ pub fn emit_billboard(
     billboard: &Billboard,
     view_axis: &[Vec3; 3],
 ) {
-    let _ = (scene, shader, billboard, view_axis);
-    todo!("fill: scene.add_poly(shader, &billboard_quad(..))")
+    scene.add_poly(shader, &billboard_quad(billboard, view_axis));
 }

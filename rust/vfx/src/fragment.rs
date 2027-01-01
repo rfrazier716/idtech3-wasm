@@ -37,7 +37,7 @@
 //! hit time and the stop rule, as in stock.
 
 use contracts::{TraceResult, Vec3};
-use sync::Trajectory;
+use sync::{Trajectory, TrajectoryKind};
 
 /// A fragment's motion: its trajectory (the game builds it with its own
 /// gravity) and how much speed survives a bounce. Game-owned, usually a
@@ -52,7 +52,7 @@ pub struct FragmentMotion {
 impl FragmentMotion {
     /// Resting: the trajectory is stationary and no trace is made.
     pub fn resting(&self) -> bool {
-        todo!("fill: pos.kind == Stationary")
+        self.pos.kind == TrajectoryKind::Stationary
     }
 }
 
@@ -93,8 +93,9 @@ pub enum FragmentOutcome {
 /// the plane `normal` (`v - 2 (v . n) n`), then scaled by
 /// `bounce_factor`, in stock operation order.
 pub fn reflect_velocity(velocity: Vec3, normal: Vec3, bounce_factor: f32) -> Vec3 {
-    let _ = (velocity, normal, bounce_factor);
-    todo!("fill: VectorMA(v, -2*dot, n) then VectorScale(bounce)")
+    let dot = deterministic_math::dot(velocity, normal);
+    let reflected = deterministic_math::ma(velocity, -2.0 * dot, normal);
+    deterministic_math::scale(reflected, bounce_factor)
 }
 
 /// Advances `frag` to `now_ms`, `frame_ms` after the previous frame.
@@ -114,6 +115,35 @@ pub fn step_fragment<T, E>(
 where
     T: FnMut(Vec3, Vec3) -> Result<TraceResult, E>,
 {
-    let _ = (frag, drawn, now_ms, frame_ms, params, trace);
-    todo!("fill: transcribe CG_AddFragment / CG_ReflectVelocity")
+    if frag.resting() {
+        return Ok(FragmentOutcome::Resting);
+    }
+    let target = frag.pos.position_at(now_ms);
+    let result = trace(drawn, target)?;
+    if result.fraction == 1.0 {
+        return Ok(FragmentOutcome::Moved { origin: target });
+    }
+    // Stock hit time, in f32 with truncation, precision loss past
+    // 2^24 ms kept: cg.time - cg.frametime + cg.frametime * fraction.
+    let hit_time =
+        (now_ms.wrapping_sub(frame_ms) as f32 + frame_ms as f32 * result.fraction) as i32;
+    let velocity = frag.pos.velocity_at(hit_time);
+    let reflected = reflect_velocity(velocity, result.plane.normal, frag.bounce_factor);
+    // Stock stop rule, with up and the threshold parameterized:
+    // allsolid, or an up-facing plane and the upward speed under the
+    // threshold or under -frametime * vz.
+    let up_speed = deterministic_math::dot(reflected, params.up);
+    let stopped = result.all_solid
+        || (deterministic_math::dot(result.plane.normal, params.up) > 0.0
+            && (up_speed < params.rest_speed || up_speed < -(frame_ms as f32) * up_speed));
+    frag.pos.base = result.end_pos;
+    frag.pos.time_ms = now_ms;
+    frag.pos.delta = reflected;
+    if stopped {
+        frag.pos.kind = TrajectoryKind::Stationary;
+    }
+    Ok(FragmentOutcome::Bounced {
+        trace: result,
+        stopped,
+    })
 }

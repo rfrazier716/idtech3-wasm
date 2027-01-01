@@ -29,9 +29,9 @@ pub struct DepthOrder {
 
 impl DepthOrder {
     pub fn with_capacity(capacity: usize) -> Self {
-        Self {
-            keys: Vec::with_capacity(capacity),
-        }
+        let mut keys = Vec::new();
+        let _ = keys.try_reserve_exact(capacity);
+        Self { keys }
     }
 
     /// Orders `positions` (in pool age order, oldest first, as
@@ -43,8 +43,14 @@ impl DepthOrder {
         eye: Vec3,
         forward: Vec3,
     ) {
-        let _ = (positions, eye, forward);
-        todo!("fill: depth keys, sort_unstable_by (total_cmp desc, index asc)")
+        self.keys.clear();
+        for (index, position) in positions.into_iter().enumerate() {
+            let delta = deterministic_math::sub(position, eye);
+            let depth = deterministic_math::dot(delta, forward);
+            self.keys.push((depth, index as u32));
+        }
+        self.keys
+            .sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     }
 
     /// Age indices, farthest first ([`crate::EffectPool::get`]).

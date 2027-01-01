@@ -15,15 +15,17 @@
 //! closure answering `false`, and a double free cannot be expressed.
 //!
 //! Kept: capacity never grows; a spawn into a full pool evicts the
-//! oldest live effect; iteration and stepping run oldest to newest;
-//! effects spawned during a step are stepped in the same pass, after
-//! every older effect, in spawn order.
+//! oldest live effect; iteration and stepping run oldest to newest.
 //!
-//! Deliberate difference: an effect spawned during a step is stepped
-//! once in that pass, but effects *it* spawns wait for the next pass,
-//! so a self-replicating effect cannot loop forever within one frame
-//! (stock would). Work per pass is therefore at most twice the
-//! capacity.
+//! Deliberate differences: effects spawned during a step are stepped
+//! in the same pass, after every older effect, in spawn order. In
+//! stock an entity allocated during the walk is linked at the head
+//! and the walk, which grabbed its next pointer before stepping,
+//! never reaches it that frame, so stock children first step next
+//! frame; the crate makes the same-frame trail/puff pattern direct
+//! instead. Effects *those* children spawn wait for the next pass,
+//! so a self-replicating effect cannot loop forever within one
+//! frame. Work per pass is therefore at most twice the capacity.
 
 use alloc::collections::VecDeque;
 
@@ -42,8 +44,9 @@ pub struct EffectPool<T> {
 /// Spawns children from inside [`EffectPool::step`].
 ///
 /// A spawned effect joins the pool after every effect already live and
-/// is stepped later in the same pass. If the pool is full when it
-/// joins, the oldest live effect is evicted and dropped.
+/// is stepped later in the same pass (a deliberate difference from
+/// stock; module docs). If the pool is full when it joins, the
+/// oldest live effect is evicted and dropped.
 pub struct Spawner<'a, T> {
     pending: &'a mut VecDeque<T>,
     capacity: usize,
@@ -54,8 +57,13 @@ impl<T> Spawner<'_, T> {
     /// spawns in one pass, the earliest queued spawn is dropped, so
     /// the pass still ends with the newest effects.
     pub fn spawn(&mut self, item: T) {
-        let _ = (&mut self.pending, self.capacity, item);
-        todo!("fill: queue into pending, oldest-evicting at capacity")
+        if self.capacity == 0 {
+            return;
+        }
+        if self.pending.len() >= self.capacity {
+            self.pending.pop_front();
+        }
+        self.pending.push_back(item);
     }
 }
 
@@ -64,8 +72,17 @@ impl<T> EffectPool<T> {
     /// reserved now. A zero capacity holds nothing: every spawn is
     /// handed straight back.
     pub fn with_capacity(capacity: usize) -> Self {
-        let _ = capacity;
-        todo!("fill: reserve live and pending to capacity")
+        // `try_reserve` so a hostile huge capacity cannot panic here;
+        // storage then grows on demand instead of up front.
+        let mut live = VecDeque::new();
+        let _ = live.try_reserve_exact(capacity);
+        let mut pending = VecDeque::new();
+        let _ = pending.try_reserve_exact(capacity);
+        Self {
+            live,
+            pending,
+            capacity,
+        }
     }
 
     pub fn capacity(&self) -> usize {
@@ -85,8 +102,16 @@ impl<T> EffectPool<T> {
     /// `CG_AllocLocalEntity` freeing `cg_activeLocalEntities.prev`);
     /// with zero capacity `item` itself comes back.
     pub fn spawn(&mut self, item: T) -> Option<T> {
-        let _ = item;
-        todo!("fill: evict front when full, push back")
+        if self.capacity == 0 {
+            return Some(item);
+        }
+        let evicted = if self.live.len() >= self.capacity {
+            self.live.pop_front()
+        } else {
+            None
+        };
+        self.live.push_back(item);
+        evicted
     }
 
     /// The newest effect, for setting it up right after a spawn.
@@ -119,19 +144,67 @@ impl<T> EffectPool<T> {
     /// Steps every effect oldest to newest; an effect whose closure
     /// answers `false` is removed. Relative order of survivors is
     /// kept. No spawning; see [`Self::step`] for that.
-    pub fn retain_step(&mut self, f: impl FnMut(&mut T) -> bool) {
-        let _ = f;
-        todo!("fill: retain_mut over live")
+    pub fn retain_step(&mut self, mut f: impl FnMut(&mut T) -> bool) {
+        self.live.retain_mut(|item| f(item));
     }
 
     /// Steps every effect oldest to newest with a [`Spawner`] for
     /// children; an effect whose closure answers `false` is removed.
     /// Children spawned during the pass join after every older effect,
     /// evicting the oldest when full, and are stepped once in this
-    /// same pass (stock walk order). Children they spawn join too but
-    /// are first stepped next pass. No allocation.
-    pub fn step(&mut self, f: impl FnMut(&mut T, &mut Spawner<'_, T>) -> bool) {
-        let _ = f;
-        todo!("fill: step live, merge pending with eviction, step merged once")
+    /// same pass. Children they spawn join too but are first stepped
+    /// next pass. No allocation.
+    pub fn step(&mut self, mut f: impl FnMut(&mut T, &mut Spawner<'_, T>) -> bool) {
+        let Self {
+            live,
+            pending,
+            capacity,
+        } = self;
+        let capacity = *capacity;
+        pending.clear();
+        // Pass 1: every effect live at entry, oldest to newest.
+        live.retain_mut(|item| {
+            let mut spawner = Spawner { pending, capacity };
+            f(item, &mut spawner)
+        });
+        // Merge children, evicting the oldest (already stepped) when
+        // full; they form the tail segment.
+        let mut merged = 0usize;
+        while let Some(item) = pending.pop_front() {
+            if capacity == 0 {
+                break;
+            }
+            if live.len() >= capacity {
+                live.pop_front();
+            }
+            live.push_back(item);
+            merged += 1;
+        }
+        // Pass 2: the merged children, once, in spawn order. What
+        // they spawn queues in `pending` and is merged below without
+        // being stepped this pass (module docs).
+        let mut index = live.len() - merged;
+        while index < live.len() {
+            let keep = {
+                let item = &mut live[index];
+                let mut spawner = Spawner { pending, capacity };
+                f(item, &mut spawner)
+            };
+            if keep {
+                index += 1;
+            } else {
+                live.remove(index);
+            }
+        }
+        // Merge grandchildren for the next pass.
+        while let Some(item) = pending.pop_front() {
+            if capacity == 0 {
+                break;
+            }
+            if live.len() >= capacity {
+                live.pop_front();
+            }
+            live.push_back(item);
+        }
     }
 }

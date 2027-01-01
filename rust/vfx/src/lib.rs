@@ -15,7 +15,8 @@
 //! oldest live effect (stock `CG_AllocLocalEntity`). Iteration is
 //! always oldest to newest, and [`EffectPool::step`] lets a stepping
 //! effect spawn children that are stepped in the same pass, after every
-//! older effect, as stock `CG_AddLocalEntities` walks its list.
+//! older effect (a deliberate difference from the stock walk, which
+//! never reaches entities allocated during it; see [`pool`]).
 //!
 //! **Curves** ([`curve`]): [`FadeCurve`] answers a 0..=1 fade at an
 //! integer millisecond time with an optional fade-in ramp and a

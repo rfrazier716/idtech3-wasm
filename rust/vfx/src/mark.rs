@@ -79,17 +79,19 @@ impl MarkPoly {
         color: [f32; 4],
         points: &[SceneVertex],
     ) -> Self {
-        let _ = (
+        let mut verts = [ZERO_VERTEX; MARK_MAX_VERTS];
+        let num_verts = points.len().min(MARK_MAX_VERTS);
+        verts[..num_verts].copy_from_slice(&points[..num_verts]);
+        Self {
             shader,
             created_ms,
             lifetime_ms,
             fade_ms,
             alpha_fade,
             color,
-            points,
-            ZERO_VERTEX,
-        );
-        todo!("fill: copy up to MARK_MAX_VERTS")
+            verts,
+            num_verts: num_verts as u8,
+        }
     }
 
     pub fn verts(&self) -> &[SceneVertex] {
@@ -113,8 +115,9 @@ pub struct MarkPool {
 impl MarkPool {
     /// A pool of at most `capacity` marks, storage reserved now.
     pub fn with_capacity(capacity: usize) -> Self {
-        let _ = capacity;
-        todo!("fill: reserve")
+        let mut marks = VecDeque::new();
+        let _ = marks.try_reserve_exact(capacity);
+        Self { marks, capacity }
     }
 
     pub fn capacity(&self) -> usize {
@@ -138,8 +141,21 @@ impl MarkPool {
     /// (stock). Answers how many were evicted. Zero capacity stores
     /// nothing and answers 0.
     pub fn add(&mut self, mark: MarkPoly) -> usize {
-        let _ = mark;
-        todo!("fill: group eviction from the front, push back")
+        if self.capacity == 0 {
+            return 0;
+        }
+        let mut evicted = 0usize;
+        if self.marks.len() >= self.capacity {
+            // Stock CG_AllocMark: free the oldest and every following
+            // mark stamped with the same time.
+            let oldest_time = self.marks.front().map(|m| m.created_ms);
+            while self.marks.front().map(|m| m.created_ms) == oldest_time {
+                self.marks.pop_front();
+                evicted += 1;
+            }
+        }
+        self.marks.push_back(mark);
+        evicted
     }
 
     /// Oldest to newest.
@@ -158,16 +174,51 @@ impl MarkPool {
     /// with its end-of-life fade applied (module docs). Answers the
     /// number of polygons submitted. No allocation.
     pub fn submit(&mut self, now_ms: i32, scene: &mut dyn Scene) -> usize {
-        let _ = (now_ms, scene);
-        todo!("fill: transcribe CG_AddMarks with per-mark times")
+        // Stock CG_AddMarks: remove when now > created + lifetime,
+        // strictly after, in wrapping arithmetic.
+        self.marks
+            .retain(|mark| now_ms.wrapping_sub(mark.created_ms) <= mark.lifetime_ms);
+        let mut submitted = 0usize;
+        for mark in self.marks.iter().rev() {
+            // Remaining life; stock t = created + TOTAL - now.
+            let remaining = mark
+                .lifetime_ms
+                .wrapping_sub(now_ms.wrapping_sub(mark.created_ms));
+            let mut verts = mark.verts;
+            if mark.fade_ms > 0 && remaining < mark.fade_ms {
+                // Stock integer fade: 255 * t / FADE_TIME. Here t is
+                // in 0..fade_ms for a live mark, so no overflow beyond
+                // what stock's int arithmetic would do at huge fades;
+                // widening keeps hostile fade_ms from panicking.
+                let fade = (255i64 * remaining as i64 / mark.fade_ms as i64) as i32;
+                if mark.alpha_fade {
+                    for vert in &mut verts[..mark.num_verts as usize] {
+                        vert.modulate[3] = fade as u8;
+                    }
+                } else {
+                    for vert in &mut verts[..mark.num_verts as usize] {
+                        vert.modulate[0] = (mark.color[0] * fade as f32) as u8;
+                        vert.modulate[1] = (mark.color[1] * fade as f32) as u8;
+                        vert.modulate[2] = (mark.color[2] * fade as f32) as u8;
+                    }
+                }
+            }
+            scene.add_poly(mark.shader, &verts[..mark.num_verts as usize]);
+            submitted += 1;
+        }
+        submitted
     }
 }
 
 /// Stock `colors[i] = c * 255` bytes for a 0..=1 color (C
 /// float-to-byte; saturating here).
 pub fn color_bytes(color: [f32; 4]) -> [u8; 4] {
-    let _ = color;
-    todo!("fill: (c * 255.0) as u8 per channel")
+    [
+        (color[0] * 255.0) as u8,
+        (color[1] * 255.0) as u8,
+        (color[2] * 255.0) as u8,
+        (color[3] * 255.0) as u8,
+    ]
 }
 
 /// The texture frame around one impact (stock `CG_ImpactMark` before
@@ -183,30 +234,125 @@ pub struct ImpactFrame {
     pub radius: f32,
 }
 
+/// Stock `PerpendicularVector` (q_math.c): project the least-aligned
+/// axis onto the plane of the unit `src`, then normalize.
+fn perpendicular(src: Vec3) -> Vec3 {
+    let mut pos = 0usize;
+    let mut minelem = 1.0f32;
+    for (i, lane) in src.iter().enumerate() {
+        if lane.abs() < minelem {
+            pos = i;
+            minelem = lane.abs();
+        }
+    }
+    let mut temp = [0.0f32; 3];
+    temp[pos] = 1.0;
+    // ProjectPointOnPlane.
+    let inv_denom = 1.0 / deterministic_math::dot(src, src);
+    let d = deterministic_math::dot(src, temp) * inv_denom;
+    let n = deterministic_math::scale(src, inv_denom);
+    let projected = [temp[0] - d * n[0], temp[1] - d * n[1], temp[2] - d * n[2]];
+    deterministic_math::normalize(projected).0
+}
+
+/// Stock `RotatePointAroundVector` (q_math.c), matrix form, with
+/// deterministic sine and cosine.
+fn rotate_around(dir: Vec3, point: Vec3, degrees: f32) -> Vec3 {
+    let vf = dir;
+    let vr = perpendicular(dir);
+    let vup = deterministic_math::cross(vr, vf);
+    // m columns are vr, vup, vf; im is its transpose.
+    let m = [
+        [vr[0], vup[0], vf[0]],
+        [vr[1], vup[1], vf[1]],
+        [vr[2], vup[2], vf[2]],
+    ];
+    let im = [
+        [m[0][0], m[1][0], m[2][0]],
+        [m[0][1], m[1][1], m[2][1]],
+        [m[0][2], m[1][2], m[2][2]],
+    ];
+    let rad = degrees * core::f32::consts::PI / 180.0;
+    let (s, c) = deterministic_math::sin_cos(rad);
+    let zrot = [[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]];
+    let multiply = |a: [[f32; 3]; 3], b: [[f32; 3]; 3]| {
+        let mut out = [[0.0f32; 3]; 3];
+        for i in 0..3 {
+            for j in 0..3 {
+                out[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
+            }
+        }
+        out
+    };
+    let rot = multiply(multiply(m, zrot), im);
+    [
+        rot[0][0] * point[0] + rot[0][1] * point[1] + rot[0][2] * point[2],
+        rot[1][0] * point[0] + rot[1][1] * point[1] + rot[1][2] * point[2],
+        rot[2][0] * point[0] + rot[2][1] * point[1] + rot[2][2] * point[2],
+    ]
+}
+
 impl ImpactFrame {
     /// The frame at `origin` facing `dir` with the texture rotated
     /// `orientation_deg` about it. `None` when `radius <= 0` (stock
     /// `CG_Error`) or `dir` is zero.
     pub fn new(origin: Vec3, dir: Vec3, orientation_deg: f32, radius: f32) -> Option<Self> {
-        let _ = (origin, dir, orientation_deg, radius);
-        todo!("fill: VectorNormalize2, PerpendicularVector, RotatePointAroundVector, CrossProduct")
+        if radius.partial_cmp(&0.0) != Some(core::cmp::Ordering::Greater) {
+            return None;
+        }
+        let (axis0, length) = deterministic_math::normalize(dir);
+        if length == 0.0 || !length.is_finite() {
+            return None;
+        }
+        let perp = perpendicular(axis0);
+        let axis2 = rotate_around(axis0, perp, orientation_deg);
+        let axis1 = deterministic_math::cross(axis0, axis2);
+        Some(Self {
+            origin,
+            dir,
+            axis: [axis0, axis1, axis2],
+            radius,
+        })
     }
 
     /// The square to clip, in stock order: `-a1-a2`, `+a1-a2`,
     /// `+a1+a2`, `-a1+a2` (each times `radius`, about `origin`).
     pub fn corners(&self) -> [Vec3; 4] {
-        todo!("fill: stock originalPoints")
+        let (o, a1, a2, r) = (self.origin, self.axis[1], self.axis[2], self.radius);
+        let corner = |s1: f32, s2: f32| {
+            [
+                o[0] + s1 * r * a1[0] + s2 * r * a2[0],
+                o[1] + s1 * r * a1[1] + s2 * r * a2[1],
+                o[2] + s1 * r * a1[2] + s2 * r * a2[2],
+            ]
+        };
+        // Stock originalPoints order; sign multiplies are exact, but
+        // s * r * a associates as (s * r) * a, matching origin -+-
+        // radius * axis in stock up to the exact sign.
+        [
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+        ]
     }
 
     /// The clip projection, `dir * -depth` (stock depth 20).
     pub fn projection(&self, depth: f32) -> Vec3 {
-        let _ = depth;
-        todo!("fill: VectorScale(dir, -depth)")
+        deterministic_math::scale(self.dir, -depth)
     }
 
     /// A clipped point textured in this frame with color `rgba`.
     pub fn vertex(&self, xyz: Vec3, rgba: [u8; 4]) -> SceneVertex {
-        let _ = (xyz, rgba);
-        todo!("fill: st = 0.5 + delta . axis * (0.5 * 1.0 / radius)")
+        let delta = deterministic_math::sub(xyz, self.origin);
+        let tex_coord_scale = 0.5 * 1.0 / self.radius;
+        SceneVertex {
+            xyz,
+            st: [
+                0.5 + deterministic_math::dot(delta, self.axis[1]) * tex_coord_scale,
+                0.5 + deterministic_math::dot(delta, self.axis[2]) * tex_coord_scale,
+            ],
+            modulate: rgba,
+        }
     }
 }

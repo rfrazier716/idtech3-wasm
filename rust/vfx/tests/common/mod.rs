@@ -115,8 +115,63 @@ impl PlaneWorld {
     }
 
     pub fn trace(&mut self, start: Vec3, end: Vec3) -> TraceResult {
-        let _ = (start, end);
-        todo!("fill: segment vs half-spaces, all_solid/start_solid, stock fraction")
+        self.traces.push((start, end));
+        // Solid is normal . p <= dist. The hit is the smallest
+        // fraction at which the segment enters a half-space.
+        let mut best: Option<(f32, Plane)> = None;
+        for plane in &self.planes {
+            let d0 = plane.normal[0] * start[0]
+                + plane.normal[1] * start[1]
+                + plane.normal[2] * start[2]
+                - plane.dist;
+            let d1 = plane.normal[0] * end[0] + plane.normal[1] * end[1] + plane.normal[2] * end[2]
+                - plane.dist;
+            if d0 <= 0.0 {
+                // Starting inside: stock allsolid/startsolid, fraction 0.
+                return TraceResult {
+                    all_solid: true,
+                    start_solid: true,
+                    fraction: 0.0,
+                    end_pos: start,
+                    plane: *plane,
+                    surface_flags: 0,
+                    contents: 1,
+                    entity_num: ENTITYNUM_WORLD,
+                };
+            }
+            if d1 < 0.0 {
+                let fraction = d0 / (d0 - d1);
+                if best.is_none_or(|(f, _)| fraction < f) {
+                    best = Some((fraction, *plane));
+                }
+            }
+        }
+        match best {
+            None => TraceResult {
+                all_solid: false,
+                start_solid: false,
+                fraction: 1.0,
+                end_pos: end,
+                plane: Plane::default(),
+                surface_flags: 0,
+                contents: 0,
+                entity_num: ENTITYNUM_NONE,
+            },
+            Some((fraction, plane)) => TraceResult {
+                all_solid: false,
+                start_solid: false,
+                fraction,
+                end_pos: [
+                    start[0] + fraction * (end[0] - start[0]),
+                    start[1] + fraction * (end[1] - start[1]),
+                    start[2] + fraction * (end[2] - start[2]),
+                ],
+                plane,
+                surface_flags: 0,
+                contents: 1,
+                entity_num: ENTITYNUM_WORLD,
+            },
+        }
     }
 }
 

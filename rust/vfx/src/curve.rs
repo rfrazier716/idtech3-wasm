@@ -65,14 +65,27 @@ impl FadeCurve {
     /// The fade at `now_ms`, clamped to `0.0..=1.0` (stock arithmetic
     /// inside the curve; module docs).
     pub fn sample(&self, now_ms: i32) -> f32 {
-        let _ = now_ms;
-        todo!("fill: stock fade-in / lifeRate arithmetic, clamped outside start..end")
+        let age = now_ms.wrapping_sub(self.start_ms);
+        let remaining = self.end_ms.wrapping_sub(now_ms);
+        if age < 0 || remaining <= 0 {
+            return 0.0;
+        }
+        let c = if self.fade_in_ms > 0 && age < self.fade_in_ms {
+            // Stock: 1.0 - (fadeInTime - time) / (fadeInTime - startTime).
+            1.0 - (self.fade_in_ms - age) as f32 / self.fade_in_ms as f32
+        } else if self.fade_out_ms > 0 && remaining <= self.fade_out_ms {
+            // Stock: (endTime - time) * lifeRate, lifeRate the
+            // reciprocal of the window, in that operation order.
+            remaining as f32 * (1.0 / self.fade_out_ms as f32)
+        } else {
+            1.0
+        };
+        c.clamp(0.0, 1.0)
     }
 
     /// Stock `cg.time >= le->endTime`: the effect should be removed.
     pub fn expired(&self, now_ms: i32) -> bool {
-        let _ = now_ms;
-        todo!("fill: now - end >= 0 under wrapping")
+        now_ms.wrapping_sub(self.end_ms) >= 0
     }
 }
 
@@ -88,8 +101,7 @@ pub struct ScaleCurve {
 
 impl ScaleCurve {
     pub fn at(&self, fade: f32) -> f32 {
-        let _ = fade;
-        todo!("fill: growth * (1.0 - fade) + base")
+        self.growth * (1.0 - fade) + self.base
     }
 }
 
@@ -97,6 +109,5 @@ impl ScaleCurve {
 /// conversion; out-of-range values saturate here, where C is
 /// undefined).
 pub fn fade_byte(fade: f32, alpha: f32) -> u8 {
-    let _ = (fade, alpha);
-    todo!("fill: (255.0 * fade * alpha) as u8")
+    (255.0 * fade * alpha) as u8
 }

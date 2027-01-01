@@ -55,8 +55,57 @@ pub fn emit_ribbon(
     points: &[RibbonPoint],
     view_origin: Vec3,
 ) -> usize {
-    let _ = (scene, shader, points, view_origin);
-    todo!("fill: per-point sides, shared edges, fan order a+ a- b- b+")
+    if points.len() < 2 {
+        return 0;
+    }
+    // A point's own side, or None when degenerate (module docs).
+    let raw_side = |index: usize| -> Option<Vec3> {
+        let point = points[index].origin;
+        let tangent = if index == 0 {
+            deterministic_math::sub(points[1].origin, point)
+        } else if index + 1 == points.len() {
+            deterministic_math::sub(point, points[index - 1].origin)
+        } else {
+            deterministic_math::sub(points[index + 1].origin, points[index - 1].origin)
+        };
+        let view_dir = deterministic_math::sub(point, view_origin);
+        let crossed = deterministic_math::cross(view_dir, tangent);
+        let (side, length) = deterministic_math::normalize(crossed);
+        if length > 0.0 && length.is_finite() {
+            Some(side)
+        } else {
+            None
+        }
+    };
+    // Leading degenerate points borrow the first valid side; with no
+    // valid side at all nothing is emitted.
+    let Some(first_side) = (0..points.len()).find_map(raw_side) else {
+        return 0;
+    };
+    let vertex = |point: &RibbonPoint, side: Vec3, sign: f32, t: f32| contracts::SceneVertex {
+        xyz: deterministic_math::ma(point.origin, sign * point.half_width, side),
+        st: [point.u, t],
+        modulate: point.rgba,
+    };
+    let mut submitted = 0usize;
+    let mut prev_side = raw_side(0).unwrap_or(first_side);
+    for index in 1..points.len() {
+        let side = raw_side(index).unwrap_or(prev_side);
+        let a = &points[index - 1];
+        let b = &points[index];
+        // Fan order a+, a-, b-, b+; the b edge is recomputed as the
+        // next quad's a edge from the same side, bit for bit.
+        let quad = [
+            vertex(a, prev_side, 1.0, 0.0),
+            vertex(a, prev_side, -1.0, 1.0),
+            vertex(b, side, -1.0, 1.0),
+            vertex(b, side, 1.0, 0.0),
+        ];
+        scene.add_poly(shader, &quad);
+        submitted += 1;
+        prev_side = side;
+    }
+    submitted
 }
 
 /// A bounded history of ribbon points with the time each was laid,
@@ -72,8 +121,15 @@ pub struct RibbonTrail {
 
 impl RibbonTrail {
     pub fn with_capacity(capacity: usize) -> Self {
-        let _ = capacity;
-        todo!("fill: reserve both rings")
+        let mut points = VecDeque::new();
+        let _ = points.try_reserve_exact(capacity);
+        let mut times = VecDeque::new();
+        let _ = times.try_reserve_exact(capacity);
+        Self {
+            points,
+            times,
+            capacity,
+        }
     }
 
     pub fn capacity(&self) -> usize {
@@ -96,15 +152,28 @@ impl RibbonTrail {
     /// Lays `point` at `time_ms` as the newest, dropping the oldest when
     /// full. Zero capacity keeps nothing.
     pub fn push(&mut self, time_ms: i32, point: RibbonPoint) {
-        let _ = (time_ms, point);
-        todo!("fill: evict front when full, push back")
+        if self.capacity == 0 {
+            return;
+        }
+        if self.points.len() >= self.capacity {
+            self.points.pop_front();
+            self.times.pop_front();
+        }
+        self.points.push_back(point);
+        self.times.push_back(time_ms);
     }
 
     /// Drops points laid more than `max_age_ms` before `now_ms`
     /// (wrapping difference).
     pub fn expire(&mut self, now_ms: i32, max_age_ms: i32) {
-        let _ = (now_ms, max_age_ms);
-        todo!("fill: pop front while now - time > max_age")
+        while let Some(&time) = self.times.front() {
+            if now_ms.wrapping_sub(time) > max_age_ms {
+                self.times.pop_front();
+                self.points.pop_front();
+            } else {
+                break;
+            }
+        }
     }
 
     /// Points oldest first, with mutable access so the game can fade or
@@ -125,7 +194,6 @@ impl RibbonTrail {
         shader: ShaderHandle,
         view_origin: Vec3,
     ) -> usize {
-        let _ = (scene, shader, view_origin);
-        todo!("fill: emit_ribbon over make_contiguous")
+        emit_ribbon(scene, shader, self.points.make_contiguous(), view_origin)
     }
 }
