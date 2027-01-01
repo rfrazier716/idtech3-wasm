@@ -95,8 +95,9 @@ fn narrow_display_falls_back_to_stretch() {
             let layout = CanvasLayout::new(&d, [640.0, 480.0], anchor);
             assert_eq!(layout.bias, [0.0, 0.0], "{anchor:?}");
             assert_eq!(bits(layout.scale), bits(stretch.scale), "{anchor:?}");
-            // 480 up to the f32 rounding of h / (h * (1/480)).
-            assert!((layout.visible().h - 480.0).abs() <= 0.001);
+            // Exact virtual y edge, not h / (h * (1/480)) rounding.
+            assert_eq!(layout.visible().h, 480.0);
+            assert_eq!(layout.visible().y, 0.0);
         }
     }
 }
@@ -162,7 +163,7 @@ fn visible_covers_the_display() {
     assert_eq!(v.x.to_bits(), (-layout.bias[0] / layout.scale[0]).to_bits());
     assert!((v.x + v.w - (640.0 + layout.bias[0] / layout.scale[0])).abs() <= 0.001);
     assert_eq!(v.y, 0.0);
-    assert!((v.h - 480.0).abs() <= 0.001, "480 up to f32 rounding");
+    assert_eq!(v.h, 480.0, "exact virtual y edge");
     for (w, h, anchor) in [
         (1600, 900, Anchor::Stretch),
         (800, 600, Anchor::Center),
@@ -171,7 +172,7 @@ fn visible_covers_the_display() {
         let v = CanvasLayout::new(&display(w, h), [640.0, 480.0], anchor).visible();
         assert_eq!([v.x, v.y], [0.0, 0.0], "{w}x{h} {anchor:?}");
         assert!(
-            (v.w - 640.0).abs() <= 0.001 && (v.h - 480.0).abs() <= 0.001,
+            (v.w - 640.0).abs() <= 0.001 && v.h == 480.0,
             "{w}x{h} {anchor:?} {v:?}"
         );
     }
@@ -187,6 +188,10 @@ fn degenerate_display_never_nans() {
         (640, 480, [0.0, 480.0]),
         (640, 480, [640.0, f32::NAN]),
         (640, 480, [f32::INFINITY, 480.0]),
+        // Positive but subnormal: 1.0 / vw is infinite, so the scale
+        // would be infinite and coordinates NaN.
+        (640, 480, [1e-45, 480.0]),
+        (640, 480, [640.0, 1e-45]),
     ] {
         let layout = CanvasLayout::new(&display(w, h), virtual_size, Anchor::Center);
         assert_eq!(layout.scale, [0.0, 0.0], "{w}x{h} {virtual_size:?}");

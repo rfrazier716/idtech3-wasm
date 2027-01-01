@@ -388,8 +388,11 @@ fn name_field_edits_and_submits() {
     for ch in b"Fotonix" {
         game.key_event(*ch as i32 | 1024);
     }
+    // Stock host backspace: key-down 127, then ctrl-h char event.
     game.key_event(K_BACKSPACE);
-    assert_eq!(game.name.buf, b"Fotoni");
+    assert_eq!(game.name.buf, b"Fotonix", "key-down half does not delete");
+    game.key_event(8 | 1024);
+    assert_eq!(game.name.buf, b"Fotoni", "one press, one character");
     game.key_event(K_HOME);
     game.key_event(K_END);
     // Ctrl-v char event requests the clipboard; the game pastes.

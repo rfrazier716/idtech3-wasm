@@ -30,13 +30,20 @@ pub enum Nav {
     /// Next item (stock `K_TAB`, moves like down).
     Next,
     /// Enter, keypad enter, and the stock activate buttons `K_JOY1`
-    /// to `K_JOY4` and `K_AUX1` to `K_AUX16`.
+    /// to `K_JOY4` and `K_AUX1` to `K_AUX16`. Widgets cannot tell an
+    /// auxiliary button from enter, so where stock treats them
+    /// differently (a toggle flips only on enter, a text field's
+    /// enter-to-tab rewrite leaves auxiliary buttons out) the widget
+    /// docs name the generalization.
     Accept,
     /// Escape (stock also pops on `K_MOUSE2`; that is the game's call,
     /// see [`PointerButton::Secondary`]).
     Cancel,
     Insert,
     Delete,
+    /// The key-down half of a stock backspace press. The delete is
+    /// the ctrl-h character that follows it ([`UiInput::Char`]`(8)`);
+    /// text fields ignore this, as stock `MField_KeyDownEvent` does.
     Backspace,
 }
 

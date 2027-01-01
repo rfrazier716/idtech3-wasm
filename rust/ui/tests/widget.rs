@@ -299,6 +299,9 @@ fn slider_nan_value_clamps_to_min() {
     let reply = step_slider(&mut value, &spec, UiInput::Nav(Nav::Left), false, 0.0);
     assert_eq!(value, 2.0, "clamped to min, then refused");
     assert_eq!(reply.feedback, Feedback::Refused);
+    // The clamp rewrote the value, so the reply carries it: the game
+    // is told, not left with a silently changed value.
+    assert_eq!(reply.action, Some(WidgetAction::Value(2.0)));
     let mut value = f32::NAN;
     step_slider(
         &mut value,

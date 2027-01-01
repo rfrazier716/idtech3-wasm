@@ -110,7 +110,10 @@ pub fn step_button(input: UiInput, hovered: bool) -> Reply {
 
 /// A toggle or checkbox (stock `RadioButton_Key`): accept, left, right,
 /// or a primary press while hovered, flips `value` and replies
-/// `Toggle(new)` with `Moved`.
+/// `Toggle(new)` with `Moved`. Accept includes the auxiliary buttons,
+/// which stock only runs the item's activate callback for without
+/// flipping; that is a generalization of [`Nav::Accept`], which cannot
+/// tell an auxiliary button from enter.
 pub fn step_toggle(value: &mut bool, input: UiInput, hovered: bool) -> Reply {
     // RadioButton_Key: K_MOUSE1 only with mouse focus; the activate
     // buttons, enter and left/right always flip.
@@ -141,10 +144,13 @@ pub struct SliderSpec {
 }
 
 /// A slider (stock `Slider_Key`): left and right step by `spec.step`
-/// and refuse at the ends (`Refused`, value unchanged); a primary press
+/// and refuse at the ends (`Refused`); a primary press
 /// while hovered at virtual `pointer_x` sets the value from the track,
 /// `Moved` when it changed and `Silent` when not. Replies `Value(new)`
-/// when the value changed. A NaN `value` is first clamped to `min`.
+/// whenever the value changed, including when a refused step or a
+/// press first clamped a NaN or out-of-range `value` into range, so
+/// the game is told about the rewrite rather than left with a
+/// silently changed value.
 ///
 /// Not kept: a stock press that leaves the value unchanged returns no
 /// sound from `Slider_Key`, so `Menu_DefaultKey` falls through to
@@ -169,10 +175,18 @@ pub fn step_slider(
     }
     match input {
         UiInput::Nav(Nav::Left) | UiInput::Nav(Nav::Right) => {
+            let before = *value;
             *value = clamp(*value, spec);
             let left = matches!(input, UiInput::Nav(Nav::Left));
             if (left && *value <= spec.min) || (!left && *value >= spec.max) {
-                return Reply::new(None, Feedback::Refused);
+                // Refused, but clamping may have rewritten a NaN or
+                // out-of-range value; carry it so the game knows.
+                let action = if *value != before {
+                    Some(WidgetAction::Value(*value))
+                } else {
+                    None
+                };
+                return Reply::new(action, Feedback::Refused);
             }
             let stepped = if left {
                 *value - spec.step
@@ -185,10 +199,10 @@ pub fn step_slider(
         UiInput::Press(PointerButton::Primary) if hovered => {
             // Slider_Key: (x / (SLIDER_RANGE*SMALLCHAR_WIDTH)) *
             // (maxvalue-minvalue) + minvalue, clamped; x from track start.
-            let old = clamp(*value, spec);
+            let before = *value;
             let fraction = (pointer_x - spec.track.x) / spec.track.w;
             *value = clamp(fraction * (spec.max - spec.min) + spec.min, spec);
-            if *value != old {
+            if *value != before {
                 Reply::new(Some(WidgetAction::Value(*value)), Feedback::Moved)
             } else {
                 Reply::new(None, Feedback::Silent)

@@ -56,10 +56,22 @@ impl PointerCursor {
 
     /// Places the cursor at a physical point (an absolute pointer
     /// position from the game's own source), through
-    /// [`CanvasLayout::to_virtual`], clamped.
+    /// [`CanvasLayout::to_virtual`], clamped. A point at or past a
+    /// display edge lands exactly on the matching
+    /// [`CanvasLayout::visible`] edge, so the bottom edge is the exact
+    /// virtual height rather than its f32 inverse rounding.
     pub fn set_physical(&mut self, physical: [f32; 2], layout: &CanvasLayout) {
-        let next = layout.to_virtual(physical);
+        let mut next = layout.to_virtual(physical);
         if next[0].is_finite() && next[1].is_finite() {
+            let v = layout.visible();
+            for axis in 0..2 {
+                let (lo, size) = if axis == 0 { (v.x, v.w) } else { (v.y, v.h) };
+                if layout.display[axis] > 0.0 && physical[axis] <= 0.0 {
+                    next[axis] = lo;
+                } else if layout.display[axis] > 0.0 && physical[axis] >= layout.display[axis] {
+                    next[axis] = lo + size;
+                }
+            }
             self.pos = next;
             self.clamp(layout);
         }

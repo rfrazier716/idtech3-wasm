@@ -15,8 +15,19 @@
 //! reads the host's global `trap_Key_GetOverstrikeMode`); paste is
 //! [`crate::WidgetAction::PasteRequested`] and [`TextFieldState::paste`] (stock
 //! reads the clipboard trap itself); accept replies
-//! [`crate::WidgetAction::Submit`] (stock rewrites it into tab). Up, down and
-//! tab are unhandled, for focus routing, as stock.
+//! [`crate::WidgetAction::Submit`] (stock rewrites it into tab, and
+//! stock's enter-to-tab rewrite leaves the auxiliary buttons out, so
+//! an auxiliary-button accept submitting here is a generalization of
+//! [`crate::Nav::Accept`]). Up, down and tab are unhandled, for focus
+//! routing, as stock.
+//!
+//! Backspace is the character, not the key: the stock host sends one
+//! press as two events, key-down 127 ([`crate::Nav::Backspace`]) and a
+//! ctrl-h character ([`crate::UiInput::Char`]`(8)`), and stock
+//! `MField_KeyDownEvent` ignores the key-down and lets the character
+//! delete. The field does the same, so one press deletes one
+//! character; a game with its own key mapping must send `Char(8)`,
+//! not `Nav::Backspace`, to delete.
 
 use alloc::vec::Vec;
 
@@ -98,8 +109,10 @@ impl TextFieldState {
                 if self.cursor < self.buf.len() {
                     self.cursor += 1;
                 }
-                if self.cursor >= self.scroll + self.width_chars && self.cursor <= self.buf.len() {
-                    self.scroll += 1;
+                if self.cursor >= self.scroll.saturating_add(self.width_chars)
+                    && self.cursor <= self.buf.len()
+                {
+                    self.scroll = self.scroll.saturating_add(1);
                 }
                 edit_if_changed(self, before)
             }
@@ -124,7 +137,9 @@ impl TextFieldState {
                 self.end();
                 edit_if_changed(self, before)
             }
-            UiInput::Nav(Nav::Backspace) => self.char_event(8, false),
+            // Nav::Backspace is the key-down half of the stock
+            // two-event press; it falls through unhandled and the
+            // Char(8) half deletes (module docs).
             // MField_KeyDownEvent's ctrl-a/ctrl-e key forms.
             UiInput::Key(b'a') if mods.ctrl => {
                 let before = (self.cursor, self.scroll);
@@ -231,28 +246,29 @@ impl TextFieldState {
             self.cursor += 1;
         }
         if self.cursor >= self.width_chars {
-            self.scroll += 1;
+            self.scroll = self.scroll.saturating_add(1);
         }
         Reply::new(Some(WidgetAction::Edit), Feedback::Silent)
     }
 
-    /// Inserts `bytes` at the cursor as typed characters, stopping at
-    /// the first byte the field refuses or at `max_len` (stock
-    /// `MField_Paste` feeds `MField_CharEvent` one byte at a time).
+    /// Inserts `bytes` at the cursor as typed characters (stock
+    /// `MField_Paste` feeds `MField_CharEvent` one byte at a time,
+    /// bypassing the character filter). Every byte is fed: a printable
+    /// byte refused at capacity does not stop later bytes, so control
+    /// bytes after it (ctrl-c, ctrl-h, ctrl-a, ctrl-e) still apply, as
+    /// stock. A ctrl-v byte inside the paste does not recurse: it
+    /// stops the paste and, when nothing edited yet, answers
+    /// [`WidgetAction::PasteRequested`] again. The game must not honor
+    /// a `PasteRequested` that came from `paste` itself, only one from
+    /// [`Self::step`], or a clipboard starting with ctrl-v would ask
+    /// forever.
     pub fn paste(&mut self, bytes: &[u8]) -> Reply {
         self.normalize();
-        // MField_Paste feeds MField_CharEvent one byte at a time,
-        // bypassing MenuField_Key's filter as stock does. Stop at the first
-        // refusal (numbers-only letter, or a full field), where stock
-        // would keep refusing every later byte anyway. A ctrl-v byte
-        // inside the paste does not recurse: it stops the paste and
-        // asks again, which the game can ignore.
         let mut edited = false;
         for &byte in bytes {
             if byte == 0 {
                 break;
             }
-            let before = (self.buf.len(), self.cursor);
             let reply = self.char_event(byte, false);
             if reply.action == Some(WidgetAction::PasteRequested) {
                 return if edited {
@@ -261,14 +277,8 @@ impl TextFieldState {
                     reply
                 };
             }
-            if reply.feedback == Feedback::Refused {
-                break;
-            }
             if reply.action == Some(WidgetAction::Edit) {
                 edited = true;
-            } else if byte >= 32 && (self.buf.len(), self.cursor) == before {
-                // A printable byte that changed nothing hit capacity.
-                break;
             }
         }
         if edited {

@@ -151,6 +151,11 @@ fn replace_swaps_top() {
     assert_eq!(stack.replace(Screen::Controls), StackChange::Pushed);
     assert_eq!(stack.screens(), [Screen::Main, Screen::Controls]);
     assert_eq!(stack.depth(), 2);
+    // Replacing with a screen already lower on the stack returns to
+    // it instead of duplicating it, as push does.
+    assert_eq!(stack.replace(Screen::Main), StackChange::Returned);
+    assert_eq!(stack.screens(), [Screen::Main]);
+    assert_eq!(stack.depth(), 1);
 }
 
 #[test]
@@ -227,4 +232,55 @@ fn push_by_dedups_by_identity_not_contents() {
     assert_eq!(change, StackChange::Returned);
     assert_eq!(stack.depth(), 1);
     assert_eq!(stack.top().unwrap().focus.active, 3);
+}
+
+#[test]
+fn replace_by_guards_duplicates_by_identity() {
+    #[derive(Clone, Debug, PartialEq)]
+    struct Stateful {
+        screen: Screen,
+        focus: FocusState,
+    }
+    let mut stack = ScreenStack::new(8);
+    stack.push_by(
+        Stateful {
+            screen: Screen::Main,
+            focus: FocusState {
+                active: 2,
+                prev: 1,
+                pointer: false,
+            },
+        },
+        |s| s.screen,
+    );
+    stack.push_by(
+        Stateful {
+            screen: Screen::Settings,
+            focus: FocusState::default(),
+        },
+        |s| s.screen,
+    );
+    // Replacing the top with a lower screen's identity returns to the
+    // stored screen, state intact, instead of duplicating it.
+    let change = stack.replace_by(
+        Stateful {
+            screen: Screen::Main,
+            focus: FocusState::default(),
+        },
+        |s| s.screen,
+    );
+    assert_eq!(change, StackChange::Returned);
+    assert_eq!(stack.depth(), 1);
+    assert_eq!(stack.top().unwrap().focus.active, 2);
+    // Replacing the top with its own identity updates it in place.
+    let change = stack.replace_by(
+        Stateful {
+            screen: Screen::Main,
+            focus: FocusState::default(),
+        },
+        |s| s.screen,
+    );
+    assert_eq!(change, StackChange::Pushed);
+    assert_eq!(stack.depth(), 1);
+    assert_eq!(stack.top().unwrap().focus.active, 0);
 }

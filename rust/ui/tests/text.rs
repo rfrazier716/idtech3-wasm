@@ -515,6 +515,21 @@ fn truncate_chars_counts_glyphs_not_escapes() {
         calls.contains(&Call::SetColor(Some([0.0, 1.0, 0.0, 1.0]))),
         "^2 applied"
     );
+    // Exactly n glyphs then an escape: stock's cnt < maxChars loop
+    // stops before the escape, so no extra set_color is emitted.
+    let (calls, width) = draw((640, 480), [0.0, 0.0], b"ab^1", &style);
+    assert_eq!(width, 16.0);
+    assert!(
+        !calls.contains(&Call::SetColor(Some([1.0, 0.0, 0.0, 1.0]))),
+        "^1 at the cut not applied: {calls:?}"
+    );
+    // Without truncation the trailing escape still applies, as
+    // stock's loop reaches it.
+    let (calls, _) = draw((640, 480), [0.0, 0.0], b"ab^1", &TextStyle::default());
+    assert!(
+        calls.contains(&Call::SetColor(Some([1.0, 0.0, 0.0, 1.0]))),
+        "trailing ^1 applied without a cut"
+    );
 }
 
 #[test]

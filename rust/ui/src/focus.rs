@@ -81,15 +81,17 @@ impl FocusState {
     /// cancels too, as stock `K_MOUSE2` does). Any other input is
     /// unhandled.
     pub fn navigate(&mut self, items: &[FocusItem], input: UiInput, wrap: bool) -> Reply {
+        // Cancel first: stock Menu_DefaultKey pops on escape before
+        // its empty-menu check, so an itemless screen backs out.
+        if input == UiInput::Nav(Nav::Cancel) {
+            return Reply::new(Some(WidgetAction::Cancel), Feedback::Out);
+        }
         if items.is_empty() {
             return Reply::UNHANDLED;
         }
         let dir: i64 = match input {
             UiInput::Nav(Nav::Up) => -1,
             UiInput::Nav(Nav::Down | Nav::Next) => 1,
-            UiInput::Nav(Nav::Cancel) => {
-                return Reply::new(Some(WidgetAction::Cancel), Feedback::Out);
-            }
             _ => return Reply::UNHANDLED,
         };
         // Menu_DefaultKey sets cursor_prev, steps, then

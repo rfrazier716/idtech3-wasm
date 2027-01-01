@@ -26,7 +26,8 @@
 //! `vw / vh`, which are the stock expressions bit for bit at 640x480.
 //!
 //! Degenerate inputs (a display or virtual size that is zero, negative
-//! or not finite) give a layout with zero scale: everything draws at
+//! or not finite, or so small its reciprocal or the resulting scale is
+//! not finite) give a layout with zero scale: everything draws at
 //! zero size and [`CanvasLayout::to_virtual`] answers the virtual
 //! origin. Nothing produces NaN from a bad display.
 
@@ -88,8 +89,17 @@ impl CanvasLayout {
         let dw = display.width as f32;
         let dh = display.height as f32;
         let (vw, vh) = (virtual_size[0], virtual_size[1]);
-        let valid =
-            dw > 0.0 && dh > 0.0 && vw > 0.0 && vh > 0.0 && vw.is_finite() && vh.is_finite();
+        // A positive but subnormal virtual size has an infinite
+        // reciprocal, which would make the scale infinite and the
+        // drawn coordinates NaN; that is degenerate too.
+        let valid = dw > 0.0
+            && dh > 0.0
+            && vw > 0.0
+            && vh > 0.0
+            && vw.is_finite()
+            && vh.is_finite()
+            && (1.0 / vw).is_finite()
+            && (1.0 / vh).is_finite();
         if !valid {
             return Self {
                 virtual_size,
@@ -121,6 +131,14 @@ impl CanvasLayout {
                 }
             }
         };
+        if !scale[0].is_finite() || !scale[1].is_finite() || !bias_x.is_finite() {
+            return Self {
+                virtual_size,
+                scale: [0.0, 0.0],
+                bias: [0.0, 0.0],
+                display: [dw, dh],
+            };
+        }
         Self {
             virtual_size,
             scale,
@@ -155,14 +173,24 @@ impl CanvasLayout {
     /// The virtual rectangle the whole display covers: wider than the
     /// virtual space when the bias is nonzero (negative `x` on the left
     /// pillar). The pointer clamp and the hit tests both use this.
+    ///
+    /// The y edge is exact: no anchor letterboxes vertically and the
+    /// y bias is always 0, so the display covers `0..virtual height`
+    /// exactly, not the f32 rounding of `h / (h * (1.0 / vh))` (which
+    /// is 479.99997 at 800x600, where stock's integer clamp says 480).
     pub fn visible(&self) -> Rect {
         let tl = self.to_virtual([0.0, 0.0]);
         let br = self.to_virtual(self.display);
+        let (y, h) = if self.scale[1] != 0.0 && self.bias[1] == 0.0 {
+            (0.0, self.virtual_size[1])
+        } else {
+            (tl[1], br[1] - tl[1])
+        };
         Rect {
             x: tl[0],
-            y: tl[1],
+            y,
             w: br[0] - tl[0],
-            h: br[1] - tl[1],
+            h,
         }
     }
 }

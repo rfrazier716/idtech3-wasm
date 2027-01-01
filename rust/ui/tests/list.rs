@@ -234,8 +234,13 @@ fn press_selects_hovered_row() {
     );
     let reply = list.step(60, UiInput::Press(PointerButton::Primary), Some(25));
     assert_eq!(reply, Reply::new(None, Feedback::Silent), "absorbed");
+    // A primary press with no row under it is absorbed silently
+    // (stock menu_null_sound under mouse focus), not routed on to
+    // activate the list.
     let reply = list.step(60, UiInput::Press(PointerButton::Primary), None);
-    assert_eq!(reply, Reply::UNHANDLED);
+    assert_eq!(reply, Reply::new(None, Feedback::Silent));
+    let reply = list.step(60, UiInput::Press(PointerButton::Primary), Some(60));
+    assert_eq!(reply, Reply::new(None, Feedback::Silent), "past count");
     let reply = list.step(60, UiInput::Press(PointerButton::Middle), Some(30));
     assert_eq!(reply, Reply::UNHANDLED);
     assert_eq!(list.selected, 25);
@@ -269,6 +274,13 @@ fn row_at_maps_the_rect() {
         list.row_at(rect, 16.0, 25, [150.0, 150.0]),
         None,
         "past count"
+    );
+    // Bottom edge: stock's edge-inclusive test would select row 30,
+    // which is not drawn (visible 20..30); the crate excludes it.
+    assert_eq!(
+        list.row_at(rect, 16.0, 60, [150.0, 210.0]),
+        None,
+        "bottom edge is past the last drawn row"
     );
     assert_eq!(list.row_at(rect, 0.0, 60, [150.0, 100.0]), None);
     assert_eq!(list.row_at(rect, f32::NAN, 60, [150.0, 100.0]), None);
@@ -350,8 +362,54 @@ fn zero_rows_is_inert() {
         }
         assert_eq!(
             list.step(count, UiInput::Press(PointerButton::Primary), None),
-            Reply::UNHANDLED
+            Reply::new(None, Feedback::Silent),
+            "primary press is absorbed"
         );
         list.repair(count);
     }
+}
+
+#[test]
+fn hostile_sizes_do_not_overflow() {
+    // visible_rows past i64::MAX, extreme selected/top/count geometry:
+    // saturating arithmetic, no debug panic or release wrap.
+    for visible_rows in [1usize << 63, usize::MAX] {
+        let mut list = ListState {
+            selected: 5,
+            top: 0,
+            visible_rows,
+        };
+        for input in [
+            UiInput::Nav(Nav::End),
+            UiInput::Nav(Nav::PageUp),
+            UiInput::Nav(Nav::PageDown),
+            UiInput::Nav(Nav::Down),
+            UiInput::Nav(Nav::Up),
+            UiInput::Wheel(1),
+            UiInput::Wheel(-1),
+            UiInput::Nav(Nav::Home),
+        ] {
+            list.step(60, input, None);
+            assert!(list.selected < 60, "{visible_rows} {input:?} {list:?}");
+            assert!(list.top < 60, "{visible_rows} {input:?} {list:?}");
+        }
+        list.repair(60);
+        assert!(list.selected < 60 && list.top < 60);
+    }
+    let mut list = ListState {
+        selected: usize::MAX,
+        top: usize::MAX,
+        visible_rows: usize::MAX,
+    };
+    list.step(60, UiInput::Nav(Nav::Down), None);
+    assert!(list.selected < 60 && list.top <= 60, "{list:?}");
+    list.repair(60);
+    assert!(list.selected < 60 && list.top < 60, "{list:?}");
+    // Extreme geometry in row_at: tiny row height, huge top.
+    let rect = Rect::new(0.0, 0.0, 100.0, 100.0);
+    let list = ListState::new(10);
+    assert_eq!(list.row_at(rect, 1e-30, 60, [50.0, 50.0]), None);
+    let mut list = ListState::new(10);
+    list.top = usize::MAX;
+    assert_eq!(list.row_at(rect, 16.0, 60, [50.0, 50.0]), None);
 }

@@ -128,7 +128,19 @@ impl<S> ScreenStack<S> {
 
     /// Replaces the top screen in place (`Pushed` semantics for the
     /// game: no stacking), or pushes onto an empty stack (`Opened`).
-    pub fn replace(&mut self, screen: S) -> StackChange {
+    /// Replacing with a screen whose `key` is already lower on the
+    /// stack returns to that screen instead of duplicating it
+    /// ([`StackChange::Returned`], stored screen kept, as
+    /// [`Self::push_by`]); replacing the top with its own key updates
+    /// it in place.
+    pub fn replace_by<K: PartialEq>(&mut self, screen: S, key: impl Fn(&S) -> K) -> StackChange {
+        let wanted = key(&screen);
+        if let Some(at) = self.screens.iter().position(|s| key(s) == wanted)
+            && at + 1 < self.screens.len()
+        {
+            self.screens.truncate(at + 1);
+            return StackChange::Returned;
+        }
         if let Some(top) = self.screens.last_mut() {
             *top = screen;
             StackChange::Pushed
@@ -158,6 +170,26 @@ impl<S: PartialEq> ScreenStack<S> {
             StackChange::Opened
         } else {
             StackChange::Pushed
+        }
+    }
+
+    /// [`Self::replace_by`] with the whole screen as its key: for a
+    /// plain screen enum with its state kept elsewhere.
+    pub fn replace(&mut self, screen: S) -> StackChange {
+        if let Some(at) = self.screens.iter().position(|s| *s == screen)
+            && at + 1 < self.screens.len()
+        {
+            self.screens.truncate(at + 1);
+            return StackChange::Returned;
+        }
+        if let Some(top) = self.screens.last_mut() {
+            *top = screen;
+            StackChange::Pushed
+        } else if self.capacity == 0 {
+            StackChange::Full
+        } else {
+            self.screens.push(screen);
+            StackChange::Opened
         }
     }
 }

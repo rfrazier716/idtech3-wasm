@@ -9,7 +9,11 @@
 //! of cells out itself over [`ListState`] indices.
 //!
 //! The list holds no items: the game passes the item count each call
-//! and draws rows `top..top + visible_rows` itself.
+//! and draws rows `top..top + visible_rows` itself. Stock's ascii
+//! type-ahead (jump to the first item starting with a typed letter) is
+//! not carried, because the list holds no item names; a game that
+//! wants it searches its own names and sets `selected`, then calls
+//! [`ListState::repair`].
 
 use core::ops::Range;
 
@@ -41,30 +45,40 @@ impl ListState {
     /// One input over `count` items. `hovered_row` is the row under the
     /// pointer, from [`Self::row_at`], for a primary press. Replies
     /// `Select(row)` when the selection moved, `Scroll(top)` when only
-    /// the view moved.
+    /// the view moved. A primary press with no row under it (none, or
+    /// past `count`) is absorbed silently, as stock's
+    /// `menu_null_sound` under mouse focus, so routing it on cannot
+    /// activate the list; route a primary press here only when the
+    /// list is the focused or hovered widget.
     pub fn step(&mut self, count: usize, input: UiInput, hovered_row: Option<usize>) -> Reply {
-        // ScrollList_Key, columns == 1, in signed arithmetic so the
-        // stock end cases (count 0, height 0) cannot underflow.
-        let h = self.visible_rows as i64;
-        let n = count as i64;
-        let mut sel = self.selected as i64;
-        let mut top = self.top as i64;
+        // ScrollList_Key, columns == 1, in signed saturating
+        // arithmetic so the stock end cases (count 0, height 0) and
+        // hostile sizes past i64::MAX cannot underflow or overflow.
+        fn clamp_i64(v: usize) -> i64 {
+            v.min(i64::MAX as usize) as i64
+        }
+        let h = clamp_i64(self.visible_rows);
+        let n = clamp_i64(count);
+        let mut sel = clamp_i64(self.selected);
+        let mut top = clamp_i64(self.top);
         if n > 0 {
             sel = sel.min(n - 1);
         }
+        top = top.min(n);
         let old_sel = sel;
         let old_top = top;
         let reply = match input {
             UiInput::Press(PointerButton::Primary) => match hovered_row {
-                Some(row) if (row as i64) < n => {
-                    sel = row as i64;
+                Some(row) if row < count => {
+                    sel = clamp_i64(row);
                     if sel != old_sel {
                         Reply::new(Some(WidgetAction::Select(sel as usize)), Feedback::Moved)
                     } else {
                         Reply::new(None, Feedback::Silent)
                     }
                 }
-                _ => return Reply::UNHANDLED,
+                // Absorbed, silent (stock menu_null_sound).
+                _ => Reply::new(None, Feedback::Silent),
             },
             UiInput::Nav(Nav::Home) => {
                 sel = 0;
@@ -82,7 +96,7 @@ impl ListState {
                     return Reply::new(None, Feedback::Refused);
                 }
                 sel = n - 1;
-                top = sel - (h - 1);
+                top = sel.saturating_sub(h.saturating_sub(1));
                 if top < 0 {
                     top = 0;
                 }
@@ -96,7 +110,7 @@ impl ListState {
             }
             UiInput::Nav(Nav::PageUp) => {
                 if sel > 0 {
-                    sel -= h - 1;
+                    sel = sel.saturating_sub(h.saturating_sub(1));
                     if sel < 0 {
                         sel = 0;
                     }
@@ -108,11 +122,11 @@ impl ListState {
             }
             UiInput::Nav(Nav::PageDown) => {
                 if sel < n - 1 {
-                    sel += h - 1;
+                    sel = sel.saturating_add(h.saturating_sub(1));
                     if sel > n - 1 {
                         sel = n - 1;
                     }
-                    top = sel - (h - 1);
+                    top = sel.saturating_sub(h.saturating_sub(1));
                     if top < 0 {
                         top = 0;
                     }
@@ -134,11 +148,11 @@ impl ListState {
                 }
             }
             UiInput::Wheel(notches) if notches < 0 => {
-                if top < n - h {
+                if top < n.saturating_sub(h) {
                     let scroll = if h < 6 { 1 } else { 3 };
-                    top += scroll;
-                    if top > n - h {
-                        top = n - h;
+                    top = top.saturating_add(scroll);
+                    if top > n.saturating_sub(h) {
+                        top = n.saturating_sub(h);
                     }
                     Reply::new(Some(WidgetAction::Scroll(top as usize)), Feedback::Silent)
                 } else {
@@ -161,8 +175,8 @@ impl ListState {
                     Reply::new(None, Feedback::Refused)
                 } else {
                     sel += 1;
-                    if sel >= top + h {
-                        top += 1;
+                    if sel >= top.saturating_add(h) {
+                        top = top.saturating_add(1);
                     }
                     Reply::new(Some(WidgetAction::Select(sel as usize)), Feedback::Moved)
                 }
@@ -177,8 +191,11 @@ impl ListState {
     }
 
     /// The item row at virtual `pos` in a list drawn in `rect` with rows
-    /// `row_height` tall from `top`; `None` outside the rect or past
-    /// `count`.
+    /// `row_height` tall from `top`; `None` outside the rect, past
+    /// `count`, or on a row that is not drawn (`top + visible_rows`
+    /// and beyond, which includes the rect's bottom edge when the rect
+    /// is exactly `visible_rows` rows tall: stock's edge-inclusive
+    /// test selects that undrawn row, here it does not).
     pub fn row_at(
         &self,
         rect: Rect,
@@ -193,8 +210,14 @@ impl ListState {
         // ScrollList_Key: cursory = (uis.cursory - y) / SMALLCHAR_HEIGHT
         // in integer units; here the division is floored in virtual
         // units, and the rect test is UI_CursorInRect (edges included).
-        let row = self.top + ((pos[1] - rect.y) / row_height) as usize;
-        if row < count { Some(row) } else { None }
+        let row = self
+            .top
+            .saturating_add(((pos[1] - rect.y) / row_height) as usize);
+        if row < count && row < self.top.saturating_add(self.visible_rows) {
+            Some(row)
+        } else {
+            None
+        }
     }
 
     /// The rows to draw.
@@ -219,8 +242,13 @@ impl ListState {
         self.top = self.top.min(count.saturating_sub(self.visible_rows));
         if self.selected < self.top {
             self.top = self.selected;
-        } else if self.visible_rows > 0 && self.selected >= self.top + self.visible_rows {
-            self.top = self.selected + 1 - self.visible_rows;
+        } else if self.visible_rows > 0
+            && self.selected >= self.top.saturating_add(self.visible_rows)
+        {
+            self.top = self
+                .selected
+                .saturating_add(1)
+                .saturating_sub(self.visible_rows);
         }
     }
 }

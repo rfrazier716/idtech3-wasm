@@ -441,3 +441,51 @@ fn visible_slice_clamps() {
     field.width_chars = 100;
     assert_eq!(field.visible(), b"0123456789");
 }
+
+#[test]
+fn backspace_two_event_stream_deletes_once() {
+    // Stock host: key-down 127, then ctrl-h char event. Only the
+    // character deletes (MField_KeyDownEvent ignores 127).
+    let mut field = TextFieldState::new(0, 10);
+    for ch in b"hello" {
+        field.step(UiInput::Char(*ch), Modifiers::default());
+    }
+    let key_down = decode_stock(common::press(127)).unwrap();
+    assert_eq!(key_down, UiInput::Nav(Nav::Backspace));
+    assert_eq!(
+        field.step(key_down, Modifiers::default()),
+        Reply::UNHANDLED,
+        "key-down half does not delete"
+    );
+    assert_eq!(field.buf, b"hello");
+    let char_event = decode_stock(common::press(8 | 1024)).unwrap();
+    assert_eq!(char_event, UiInput::Char(8));
+    let reply = field.step(char_event, Modifiers::default());
+    assert_eq!(reply.action, Some(WidgetAction::Edit));
+    assert_eq!(field.buf, b"hell", "one press, one character");
+}
+
+#[test]
+fn hostile_width_chars_does_not_overflow() {
+    let mut field = TextFieldState::new(0, usize::MAX);
+    field.paste(b"abc");
+    field.cursor = 0;
+    field.scroll = 2;
+    let reply = field.step(UiInput::Nav(Nav::Right), Modifiers::default());
+    assert_eq!(reply.action, Some(WidgetAction::Edit));
+    assert_eq!(field.cursor, 1);
+    assert_eq!(field.scroll, 2, "never-scroll width keeps scroll");
+    assert_eq!(field.visible(), b"c");
+}
+
+#[test]
+fn paste_control_bytes_apply_after_capacity_refusal() {
+    // Stock feeds every clipboard byte to MField_CharEvent: a printable
+    // byte refused at capacity does not stop later control bytes.
+    let mut field = TextFieldState::new(5, 10);
+    field.paste(b"abcde");
+    field.cursor = 5;
+    let reply = field.paste(b"z\x08y");
+    assert_eq!(reply.action, Some(WidgetAction::Edit));
+    assert_eq!(field.buf, b"abcdy");
+}

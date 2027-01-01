@@ -371,13 +371,18 @@ fn repair_after_list_change() {
 }
 
 #[test]
-fn empty_list_is_inert() {
+fn empty_list_still_cancels() {
+    // Menu_DefaultKey pops on escape before its empty-menu check, so a
+    // screen with no items can still be backed out of.
     let mut focus = FocusState::default();
+    assert_eq!(
+        focus.navigate(&[], UiInput::Nav(Nav::Cancel), true),
+        Reply::new(Some(WidgetAction::Cancel), Feedback::Out)
+    );
     for input in [
         UiInput::Nav(Nav::Up),
         UiInput::Nav(Nav::Down),
         UiInput::Nav(Nav::Next),
-        UiInput::Nav(Nav::Cancel),
         UiInput::Nav(Nav::Accept),
     ] {
         assert_eq!(

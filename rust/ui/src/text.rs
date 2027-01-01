@@ -326,7 +326,16 @@ fn drawn_width(glyphs: &impl Glyphs, text: &[u8], style: &TextStyle) -> (f32, us
             count += 1;
         }
     }
-    (width, count, false)
+    // The string ended exactly at the limit: stock's cnt < maxChars
+    // loop stops before a trailing escape there, so it is a cut even
+    // though no glyph triggered the stop. A trailing escape short of
+    // the limit still applies, as stock's loop reaches it.
+    let cut = match style.truncate {
+        Truncate::None => false,
+        Truncate::Chars(n) => count >= n,
+        Truncate::Width(w) => width >= w,
+    };
+    (width, count, cut)
 }
 
 impl Canvas<'_> {

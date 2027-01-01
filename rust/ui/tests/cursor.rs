@@ -48,15 +48,10 @@ fn motion_matches_mouse_event_at_4_3() {
         let dy = (common::lcg(&mut state) % 401) as i32 - 200;
         cursor.apply(PointerEvent { dx, dy }, &layout, 1.0);
         oracle = oracle_mouse_event(oracle, [dx, dy], 0);
-        // x matches the integer oracle exactly; y matches to the
-        // f32 rounding of 600 / (600 * (1/480)) = 479.99997, where
-        // stock's integer clamp says 480.
-        assert_eq!(cursor.pos[0], oracle[0] as f32);
-        assert!(
-            (cursor.pos[1] - oracle[1] as f32).abs() <= 0.001,
-            "{:?} vs {oracle:?}",
-            cursor.pos
-        );
+        // Both axes match the integer oracle exactly: visible()
+        // returns the exact virtual y edge (0..480), not the f32
+        // rounding of 600 / (600 * (1/480)) = 479.99997.
+        assert_eq!(cursor.pos, [oracle[0] as f32, oracle[1] as f32]);
     }
 }
 
@@ -170,5 +165,5 @@ fn clamp_after_display_change() {
     cursor.pos = [700.0, 500.0];
     cursor.clamp(&narrow);
     assert_eq!(cursor.pos[0], 640.0);
-    assert!((cursor.pos[1] - 480.0).abs() <= 0.001);
+    assert_eq!(cursor.pos[1], 480.0);
 }
