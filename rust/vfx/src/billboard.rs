@@ -13,7 +13,10 @@
 //! [`SceneVertex`]es submitted through `Scene::add_poly`, in the stock
 //! corner order; a mirrored view passes its own axes.
 //!
-//! Roll uses `deterministic-math` sine and cosine, not libm.
+//! Roll uses `deterministic-math` sine and cosine, not libm, and the
+//! angle is formed in f32 where the renderer forms it from `M_PI` in
+//! double precision, so a rolled corner can differ from stock by an
+//! ulp.
 
 use contracts::{Scene, SceneVertex, ShaderHandle, Vec3};
 

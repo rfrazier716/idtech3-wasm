@@ -10,13 +10,17 @@
 //! session frame, and drops them whole at session end.
 //!
 //! **Pools** ([`pool`]): [`EffectPool<T>`] is a fixed-capacity pool of
-//! the game's own effect type. Storage is reserved once at
-//! construction and never grows; spawning into a full pool evicts the
-//! oldest live effect (stock `CG_AllocLocalEntity`). Iteration is
-//! always oldest to newest, and [`EffectPool::step`] lets a stepping
-//! effect spawn children that are stepped in the same pass, after every
-//! older effect (a deliberate difference from the stock walk, which
-//! never reaches entities allocated during it; see [`pool`]).
+//! the game's own effect type. Storage is reserved at construction
+//! when the capacity is reservable and never grows past it; spawning
+//! into a full pool evicts the oldest live effect (stock
+//! `CG_AllocLocalEntity`). Iteration is always oldest to newest, and
+//! [`EffectPool::step`] lets a stepping effect spawn children that
+//! are stepped in the same pass, after every older effect. Stock's
+//! walk also reaches children of older entities the same frame; the
+//! crate differs only for children of the newest entity (stepped
+//! here, missed by stock) and grandchildren (deferred here, stepped
+//! by stock when their parent was not the newest), bounding work
+//! per pass where stock's walk can run forever (see [`pool`]).
 //!
 //! **Curves** ([`curve`]): [`FadeCurve`] answers a 0..=1 fade at an
 //! integer millisecond time with an optional fade-in ramp and a
@@ -66,7 +70,9 @@
 //! Deterministic: `no_std` plus `alloc`, no statics, no clocks and no
 //! randomness. Time is integer milliseconds the game passes in; any
 //! jitter an effect wants comes from the game's own seeded generator
-//! before it reaches this crate. Pools allocate at construction only.
+//! before it reaches this crate. Pools with reservable capacities
+//! allocate at construction only; an unreservable capacity grows on
+//! demand instead of panicking (see [`pool`]).
 #![no_std]
 #![forbid(unsafe_code)]
 

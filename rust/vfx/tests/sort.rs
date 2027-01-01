@@ -16,7 +16,9 @@ fn oracle(positions: &[Vec3], eye: Vec3, forward: Vec3) -> Vec<usize> {
         .enumerate()
         .map(|(index, p)| {
             let delta = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
-            let depth = delta[0] * forward[0] + delta[1] * forward[1] + delta[2] * forward[2];
+            // `+ 0.0` folds -0.0 to 0.0, as the crate does, so equal
+            // zero depths keep age order under the stable sort.
+            let depth = delta[0] * forward[0] + delta[1] * forward[1] + delta[2] * forward[2] + 0.0;
             (index, depth)
         })
         .collect();
@@ -57,6 +59,17 @@ fn equal_depths_keep_age_order() {
         order.indices().collect::<Vec<_>>(),
         (0..10).collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn signed_zero_depths_keep_age_order() {
+    // At the eye with a negative forward, depth is -0.0; beside it,
+    // depth is +0.0. They are equal depths, so age order decides,
+    // not total order splitting -0.0 below +0.0.
+    let positions = [[0.0, 0.0, 0.0], [1.0, -1.0, 0.0]];
+    let mut order = DepthOrder::default();
+    order.sort_back_to_front(positions, [0.0; 3], [-1.0, -1.0, -1.0]);
+    assert_eq!(order.indices().collect::<Vec<_>>(), [0, 1]);
 }
 
 #[test]

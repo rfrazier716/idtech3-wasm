@@ -12,7 +12,8 @@
 //! `(depth descending by total order, age index ascending)`: a total
 //! order, so the result is fully determined (equal depths keep pool
 //! age order, NaN depths sort deterministically) and no allocation
-//! happens once the scratch list has reached the pool's capacity.
+//! happens once the scratch list has reached the pool's capacity
+//! (an unreservable capacity grows on demand instead of panicking).
 //! Cost is O(n log n) per call; a game calls it only for the pools
 //! that need it.
 
@@ -46,7 +47,9 @@ impl DepthOrder {
         self.keys.clear();
         for (index, position) in positions.into_iter().enumerate() {
             let delta = deterministic_math::sub(position, eye);
-            let depth = deterministic_math::dot(delta, forward);
+            // `+ 0.0` folds -0.0 to 0.0 so equal zero depths keep
+            // age order instead of total order splitting them.
+            let depth = deterministic_math::dot(delta, forward) + 0.0;
             self.keys.push((depth, index as u32));
         }
         self.keys

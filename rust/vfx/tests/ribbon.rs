@@ -100,11 +100,23 @@ fn two_points_match_rail_core() {
         assert_eq!(verts.len(), 4);
         for (vert, want_xyz) in verts.iter().zip(&want) {
             for i in 0..3 {
-                // 1e-5 plus a few ulp at the coordinate magnitude:
-                // side normalization associates differently.
+                // Four ulp at the scale of the inputs feeding this
+                // coordinate: side normalization associates
+                // differently, and cancellation can leave a small
+                // coordinate carrying error from large inputs, so
+                // the scale is not the coordinate alone. Observed
+                // worst error over this sweep is about one ulp at
+                // that scale.
+                let scale = want_xyz[i]
+                    .abs()
+                    .max(start[i].abs())
+                    .max(end[i].abs())
+                    .max(width)
+                    .max(1.0);
+                let ulp = f32::from_bits(scale.to_bits() + 1) - scale;
                 assert!(
-                    (vert.xyz[i] - want_xyz[i]).abs() <= 1e-5 + want_xyz[i].abs() * 1e-6,
-                    "{vert:?} vs {want_xyz:?}"
+                    (vert.xyz[i] - want_xyz[i]).abs() <= 4.0 * ulp,
+                    "{vert:?} vs {want_xyz:?} scale {scale} ulp {ulp}"
                 );
             }
         }

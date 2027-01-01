@@ -113,7 +113,9 @@ pub struct MarkPool {
 }
 
 impl MarkPool {
-    /// A pool of at most `capacity` marks, storage reserved now.
+    /// A pool of at most `capacity` marks, storage reserved now when
+    /// reservable; an unreservable capacity grows on demand instead
+    /// of panicking, as in [`crate::EffectPool`].
     pub fn with_capacity(capacity: usize) -> Self {
         let mut marks = VecDeque::new();
         let _ = marks.try_reserve_exact(capacity);

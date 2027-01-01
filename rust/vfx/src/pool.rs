@@ -10,22 +10,36 @@
 //!
 //! Not carried over: the intrusive linked lists, the static array, the
 //! `memset` on allocation and the `CG_Error` on a double free. Here the
-//! pool is an age-ordered ring reserved once at construction (the
-//! game's own `T`, no per-effect allocation), removal is the step
-//! closure answering `false`, and a double free cannot be expressed.
+//! pool is an age-ordered ring whose storage is reserved at
+//! construction when the capacity is reservable (the game's own `T`,
+//! no per-effect allocation), removal is the step closure answering
+//! `false`, and a double free cannot be expressed. A capacity too
+//! large to reserve does not panic; storage then grows on demand up
+//! to that capacity, so the no-allocation-after-construction
+//! guarantee covers reservable capacities only.
 //!
 //! Kept: capacity never grows; a spawn into a full pool evicts the
 //! oldest live effect; iteration and stepping run oldest to newest.
 //!
-//! Deliberate differences: effects spawned during a step are stepped
-//! in the same pass, after every older effect, in spawn order. In
-//! stock an entity allocated during the walk is linked at the head
-//! and the walk, which grabbed its next pointer before stepping,
-//! never reaches it that frame, so stock children first step next
-//! frame; the crate makes the same-frame trail/puff pattern direct
-//! instead. Effects *those* children spawn wait for the next pass,
-//! so a self-replicating effect cannot loop forever within one
-//! frame. Work per pass is therefore at most twice the capacity.
+//! Spawn chains: in stock, the walk goes oldest to newest through
+//! `prev`, and an entity allocated during the walk is linked at the
+//! head, rewriting the then-newest entity's `prev` to point at the
+//! child, so the walk reaches children of older entities in the same
+//! frame ("will be present this frame"). The one exception is a
+//! child of whichever entity is newest when it is walked: that
+//! entity's next pointer was already grabbed as the sentinel, so
+//! stock misses the child until next frame. Grandchildren follow the
+//! same rule: stock steps any grandchild whose parent was not the
+//! newest when walked, and with two self-replicating effects the
+//! stock walk never ends, because eviction keeps feeding it.
+//!
+//! Deliberate differences, both bounding work per pass at twice the
+//! capacity: the crate steps children of the newest entity in the
+//! same pass, where stock does not, and defers every grandchild to
+//! the next pass, where stock steps those whose parent was not the
+//! newest. Children of older entities match stock order. Whether
+//! both differences are acceptable is Ryan's open question on the
+//! campaign issue; the reviewer's recommendation is to accept them.
 
 use alloc::collections::VecDeque;
 
@@ -44,8 +58,9 @@ pub struct EffectPool<T> {
 /// Spawns children from inside [`EffectPool::step`].
 ///
 /// A spawned effect joins the pool after every effect already live and
-/// is stepped later in the same pass (a deliberate difference from
-/// stock; module docs). If the pool is full when it joins, the
+/// is stepped later in the same pass (module docs give the stock
+/// walk rule and the two deliberate differences). If the pool is
+/// full when it joins, the
 /// oldest live effect is evicted and dropped.
 pub struct Spawner<'a, T> {
     pending: &'a mut VecDeque<T>,
@@ -69,7 +84,8 @@ impl<T> Spawner<'_, T> {
 
 impl<T> EffectPool<T> {
     /// A pool that holds at most `capacity` effects, with its storage
-    /// reserved now. A zero capacity holds nothing: every spawn is
+    /// reserved now when reservable (module docs). A zero capacity
+    /// holds nothing: every spawn is
     /// handed straight back.
     pub fn with_capacity(capacity: usize) -> Self {
         // `try_reserve` so a hostile huge capacity cannot panic here;
@@ -153,7 +169,8 @@ impl<T> EffectPool<T> {
     /// Children spawned during the pass join after every older effect,
     /// evicting the oldest when full, and are stepped once in this
     /// same pass. Children they spawn join too but are first stepped
-    /// next pass. No allocation.
+    /// next pass. No allocation once storage is reserved (module
+    /// docs).
     pub fn step(&mut self, mut f: impl FnMut(&mut T, &mut Spawner<'_, T>) -> bool) {
         let Self {
             live,
@@ -182,18 +199,20 @@ impl<T> EffectPool<T> {
         }
         // Pass 2: the merged children, once, in spawn order. What
         // they spawn queues in `pending` and is merged below without
-        // being stepped this pass (module docs).
-        let mut index = live.len() - merged;
-        while index < live.len() {
+        // being stepped this pass (module docs). Rotating the child
+        // segment to the front lets each child pop, step, and push
+        // back if it survives, restoring age order in linear work
+        // instead of a shifting `remove` per dead child.
+        let older = live.len() - merged;
+        live.rotate_left(older);
+        for _ in 0..merged {
+            let mut item = live.pop_front().expect("merged child");
             let keep = {
-                let item = &mut live[index];
                 let mut spawner = Spawner { pending, capacity };
-                f(item, &mut spawner)
+                f(&mut item, &mut spawner)
             };
             if keep {
-                index += 1;
-            } else {
-                live.remove(index);
+                live.push_back(item);
             }
         }
         // Merge grandchildren for the next pass.

@@ -319,6 +319,15 @@ fn reflect_velocity_matches_stock() {
 
 /// One bounce against a synthetic trace answer.
 fn bounce_with(trace: TraceResult, velocity: Vec3, frame_ms: i32) -> (FragmentMotion, bool) {
+    bounce_with_params(trace, velocity, frame_ms, &BounceParams::STOCK)
+}
+
+fn bounce_with_params(
+    trace: TraceResult,
+    velocity: Vec3,
+    frame_ms: i32,
+    params: &BounceParams,
+) -> (FragmentMotion, bool) {
     let mut frag = FragmentMotion {
         pos: Trajectory {
             kind: TrajectoryKind::Linear,
@@ -334,7 +343,7 @@ fn bounce_with(trace: TraceResult, velocity: Vec3, frame_ms: i32) -> (FragmentMo
         [0.0, 0.0, 10.0],
         frame_ms,
         frame_ms,
-        &BounceParams::STOCK,
+        params,
         &mut |_, _| Ok::<_, ()>(trace),
     )
     .unwrap();
@@ -373,12 +382,39 @@ fn stop_rule_matches_stock() {
     // Up-facing, fast rebound continues.
     let (_, stopped) = bounce_with(hit([0.0, 0.0, 1.0], false), [0.0, 0.0, -300.0], 16);
     assert!(!stopped);
-    // The -frametime * vz arm: a fragment still moving down after
-    // reflection (normal tilted so reflection keeps downward speed)
-    // stops when vz < -frame * vz. With vz = -10 and frame 16:
-    // -10 < 160, stops even though |vz| is small.
+    // Still moving down after reflection (vz = -10) stops, but at
+    // stock settings the first arm (vz < 40) already decides it:
+    // the -frametime * vz arm can never be the sole cause with a
+    // rest speed of 40 and a non-negative frame length, since
+    // vz >= 40 makes -frame * vz <= 0 <= vz. It is unreachable in
+    // stock play and only bites through the crate's parameters.
     let (_, stopped) = bounce_with(hit([0.0, 0.0, 1.0], false), [0.0, 0.0, 10.0], 16);
     assert!(stopped);
+    // Isolate the second arm with a negative rest speed: reflected
+    // vz = -10 is not under -50, so the first arm does not stop,
+    // but -10 < -16 * -10 stops through the second arm alone.
+    // Removing that arm from the stop rule fails this case.
+    let negative_rest = BounceParams {
+        up: [0.0, 0.0, 1.0],
+        rest_speed: -50.0,
+    };
+    let (_, stopped) = bounce_with_params(
+        hit([0.0, 0.0, 1.0], false),
+        [0.0, 0.0, 10.0],
+        16,
+        &negative_rest,
+    );
+    assert!(stopped);
+    // Same speeds with a negative frame length: -10 < -(-16) * -10
+    // is -10 < -160, false, and the first arm still does not stop,
+    // so the fragment continues. This pins the arm's sign.
+    let (_, stopped) = bounce_with_params(
+        hit([0.0, 0.0, 1.0], false),
+        [0.0, 0.0, 10.0],
+        -16,
+        &negative_rest,
+    );
+    assert!(!stopped);
     // Down-facing (ceiling) and wall planes never stop by speed.
     let (_, stopped) = bounce_with(hit([0.0, 0.0, -1.0], false), [0.0, 0.0, 30.0], 16);
     assert!(!stopped);

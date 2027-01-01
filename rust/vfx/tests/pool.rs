@@ -6,13 +6,17 @@
 //! an index array (the linked lists as `prev`/`next` indices),
 //! recording the visit order and which entity each alloc evicts.
 //!
-//! One deliberate difference from stock is pinned by
-//! `children_spawned_in_step_are_stepped_same_pass` and
-//! `grandchildren_wait_for_next_pass`: in stock, an entity allocated
-//! during the walk is linked at the head and the walk, which grabbed
-//! its `next` before stepping, never reaches it that frame. The
-//! crate steps children spawned during a pass in that pass (the
-//! scaffold's design), but grandchildren wait, bounding the work.
+//! Spawn chains: stock's walk goes oldest to newest through `prev`,
+//! and an entity allocated during the walk is linked at the head,
+//! rewriting the then-newest entity's `prev`, so children of older
+//! entities are reached the same frame. A child of the entity that
+//! is newest when walked is missed (its next pointer was already
+//! the sentinel), and grandchildren are stepped whenever their
+//! parent was not the newest. The crate's two deliberate
+//! differences, pinned against the oracle walk below: it steps
+//! children of the newest entity in the same pass, and defers every
+//! grandchild to the next pass, bounding work per pass where two
+//! self-replicating stock effects walk forever.
 
 mod common;
 
@@ -91,6 +95,34 @@ impl OracleLocalEnts {
             le = self.prev[le].expect("prev");
         }
         out
+    }
+
+    /// The CG_AddLocalEntities walk with a spawn callback: `next`
+    /// (the newer neighbour, `prev` in the C) is grabbed before the
+    /// callback runs, exactly as the C grabs it before stepping, so
+    /// an alloc during the callback rewrites the then-newest
+    /// entity's `prev` and the walk reaches that child, unless the
+    /// spawning entity was itself the newest. Stops after `cap`
+    /// visits so a self-replicating stream can be pinned without
+    /// hanging; answers the visit order and whether the cap cut it.
+    fn walk_spawn(
+        &mut self,
+        cap: usize,
+        mut spawn: impl FnMut(&mut Self, i32),
+    ) -> (Vec<i32>, bool) {
+        let mut out = Vec::new();
+        let mut le = self.prev[self.capacity].expect("sentinel prev");
+        while le != self.capacity {
+            if out.len() >= cap {
+                return (out, true);
+            }
+            let next = self.prev[le].expect("prev");
+            let value = self.values[le].expect("active value");
+            out.push(value);
+            spawn(self, value);
+            le = next;
+        }
+        (out, false)
     }
 
     fn free_value(&mut self, value: i32) {
@@ -211,6 +243,145 @@ fn grandchildren_wait_for_next_pass() {
     });
     assert_eq!(visits, 6);
     assert_eq!(pool.len(), 9);
+}
+
+#[test]
+fn children_of_older_entities_match_stock_walk() {
+    // Entities 1 and 2 each spawn a child: stock reaches both
+    // children this frame (alloc rewrites the then-newest `prev`),
+    // in the same order the crate steps them.
+    let mut oracle = OracleLocalEnts::new(8);
+    oracle.alloc(1);
+    oracle.alloc(2);
+    let (stock, cut) = oracle.walk_spawn(100, |oracle, value| {
+        if value < 10 {
+            oracle.alloc(value + 10);
+        }
+    });
+    assert!(!cut);
+    assert_eq!(stock, [1, 2, 11, 12]);
+
+    let mut pool = EffectPool::with_capacity(8);
+    pool.spawn(1);
+    pool.spawn(2);
+    let mut visited = Vec::new();
+    pool.step(|item, spawner| {
+        visited.push(*item);
+        if *item < 10 {
+            spawner.spawn(*item + 10);
+        }
+        true
+    });
+    assert_eq!(visited, stock);
+}
+
+#[test]
+fn child_of_newest_is_stepped_by_crate_but_missed_by_stock() {
+    // A lone entity is the newest when walked: stock grabbed the
+    // sentinel as its next pointer before stepping, so its child
+    // first steps next frame. The crate steps it this pass.
+    let mut oracle = OracleLocalEnts::new(8);
+    oracle.alloc(0);
+    let (stock, cut) = oracle.walk_spawn(100, |oracle, value| {
+        if value == 0 {
+            oracle.alloc(1);
+        }
+    });
+    assert!(!cut);
+    assert_eq!(stock, [0]);
+
+    let mut pool = EffectPool::with_capacity(8);
+    pool.spawn(0);
+    let mut visited = Vec::new();
+    pool.step(|item, spawner| {
+        visited.push(*item);
+        if *item == 0 {
+            spawner.spawn(1);
+        }
+        true
+    });
+    assert_eq!(visited, [0, 1]);
+    assert_eq!(pool.iter().copied().collect::<Vec<_>>(), [0, 1]);
+}
+
+#[test]
+fn grandchild_stock_steps_is_deferred_by_crate() {
+    // 1 and 2 spawn 10 and 20; 10 (not the newest when walked)
+    // spawns 100. Stock steps 100 this frame; the crate defers
+    // every grandchild to the next pass.
+    let spawn_rule = |value: i32| match value {
+        1 => Some(10),
+        2 => Some(20),
+        10 => Some(100),
+        _ => None,
+    };
+    let mut oracle = OracleLocalEnts::new(8);
+    for value in [1, 2, 3] {
+        oracle.alloc(value);
+    }
+    let (stock, cut) = oracle.walk_spawn(100, |oracle, value| {
+        if let Some(child) = spawn_rule(value) {
+            oracle.alloc(child);
+        }
+    });
+    assert!(!cut);
+    assert_eq!(stock, [1, 2, 3, 10, 20, 100]);
+
+    let mut pool = EffectPool::with_capacity(8);
+    for value in [1, 2, 3] {
+        pool.spawn(value);
+    }
+    let mut visited = Vec::new();
+    pool.step(|item, spawner| {
+        visited.push(*item);
+        if let Some(child) = spawn_rule(*item) {
+            spawner.spawn(child);
+        }
+        true
+    });
+    assert_eq!(visited, [1, 2, 3, 10, 20]);
+    // The grandchild joined and steps next pass.
+    assert_eq!(
+        pool.iter().copied().collect::<Vec<_>>(),
+        [1, 2, 3, 10, 20, 100]
+    );
+}
+
+#[test]
+fn stock_self_replicating_walk_never_ends() {
+    // Two self-replicating effects: every visit spawns, eviction
+    // keeps feeding the walk, and it never reaches the sentinel.
+    // This is why the crate bounds a pass at twice the capacity.
+    let mut oracle = OracleLocalEnts::new(64);
+    oracle.alloc(0);
+    oracle.alloc(1);
+    let (stock, cut) = oracle.walk_spawn(10_000, |oracle, value| {
+        oracle.alloc(value + 2);
+    });
+    assert!(cut);
+    assert_eq!(stock.len(), 10_000);
+}
+
+#[test]
+fn children_dying_in_second_pass_keep_survivor_order() {
+    let mut pool = EffectPool::with_capacity(8);
+    pool.spawn(1);
+    pool.spawn(2);
+    let mut visited = Vec::new();
+    pool.step(|item, spawner| {
+        visited.push(*item);
+        match *item {
+            1 => spawner.spawn(11),
+            2 => {
+                spawner.spawn(12);
+                spawner.spawn(13);
+            }
+            _ => {}
+        }
+        *item != 12
+    });
+    assert_eq!(visited, [1, 2, 11, 12, 13]);
+    assert_eq!(pool.iter().copied().collect::<Vec<_>>(), [1, 2, 11, 13]);
 }
 
 #[test]
