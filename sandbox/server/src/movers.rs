@@ -206,7 +206,7 @@ pub fn activate(ctx: &mut ServerCtx<'_>, part: &mut Part, now: i32) -> Result<St
     let what = match part.mover.activate(now) {
         Activation::Move { state, .. } => match state {
             BinaryMoverState::Moving1To2 => "opening",
-            _ => "closing",
+            _ => "reversing",
         },
         Activation::HoldOpen { .. } => "held open",
     };
@@ -430,6 +430,9 @@ pub fn run(
         }
     }
     let step = part.mover.step(now, moved);
+    if matches!(step.team_state, Some((BinaryMoverState::Moving2To1, _))) {
+        lines.push(format!("sandbox: mover {} returning", part.entity.get()));
+    }
     match step.arrival {
         Some(Arrival::Pos2) => {
             lines.push(format!("sandbox: mover {} at far end", part.entity.get()))

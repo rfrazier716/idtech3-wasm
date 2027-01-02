@@ -882,3 +882,129 @@ def course(run):
     run.check("no hazard fired on the way round", no_hazard)
     run.check("the session stayed up", not player.errors)
     save_moves(player)
+
+
+@scenario("range-script", build="shipped")
+def range_script(run):
+    """Guide S5 (#264): on the range, the touch pad in front of the
+    doorway tells the script 'touched', the script's sequence uses the
+    door, and the door (a mover) opens, waits and closes; the purple
+    hazard pad in the north room sends the player back to the spawn.
+    Judged on the server's lines and the pictures."""
+    walk_session(run)
+    player = run.player
+    kb = player.page.keyboard
+    t0 = len(player.logs)
+    shut = player.screenshot("door-shut")
+
+    # East along the lane to the pad's x, then north onto the pad.
+    kb.down("w")
+    player.wait(62)
+    kb.up("w")
+    player.wait(40)
+    kb.down("a")
+    pressed = wait_for(player, t0, "script: pressed", 120)
+    run.check("walking onto the pad tells the script, which runs its sequence",
+              pressed is not None, pressed or "no 'pressed' line")
+    opening = wait_for(player, t0, "opening", 30)
+    run.check("the sequence uses the door, and the door starts to open",
+              opening is not None, opening or "no 'opening' line")
+    player.wait(14)
+    opening_shot = player.screenshot("door-opening")
+    at_far = wait_for(player, t0, "at far end", 120)
+    run.check("the door reaches the top of its travel",
+              at_far is not None, at_far or "no 'at far end' line")
+    kb.up("a")
+
+    # Through the doorway into the north room and onto the hazard pad.
+    kb.down("a")
+    kb.down("w")
+    hazard = wait_for(player, t0, "hazard", 200)
+    kb.up("a")
+    kb.up("w")
+    run.check("the hazard pad's touch runs the hazard sequence",
+              hazard is not None, hazard or "no 'hazard' line")
+    sent = wait_for(player, t0, "sent to", 60)
+    run.check("which puts the player back at the spawn",
+              sent is not None and "-128 0 30" in sent,
+              sent or "no 'sent to' line")
+    player.wait(20)
+    back = player.screenshot("door-open-from-spawn")
+    shown = pictures.changed(shut, back)
+    run.check("from the spawn again, the open doorway differs from the shut one",
+              shown >= 0.005, f"changed {shown:.4f}")
+    returning = wait_for(player, t0, "returning", 400)
+    at_start = wait_for(player, t0, "at start", 120)
+    run.check("the door waits its three seconds, then comes back down",
+              returning is not None and at_start is not None,
+              f"{returning} / {at_start}")
+    player.wait(20)
+    closed = player.screenshot("door-shut-again")
+    run.check("and the doorway looks as it did before",
+              pictures.changed(shut, closed) < shown / 2,
+              f"changed {pictures.changed(shut, closed):.4f}")
+    save_moves(player)
+    run.check("the session stayed up", not player.errors)
+
+
+@scenario("course-hazard", build="shipped")
+def course_hazard(run):
+    """Guide S5 (#264): the pits are hazards, and what a hazard does
+    depends on the run's checkpoint register. A single jump from the
+    edge falls short of the first pit and the script sends the player
+    to the start; after checkpoint one, falling back into the same pit
+    sends them to the checkpoint instead."""
+    course_session(run)
+    player = run.player
+    kb = player.page.keyboard
+    t0 = len(player.logs)
+    kb.down("w")
+    player.wait(60)
+    tap(player, "Space", 3, 0)
+    fell = wait_for(player, t0, "landed", 200)
+    kb.up("w")
+    hazard = wait_for(player, t0, "hazard", 60)
+    sent = wait_for(player, t0, "sent to", 60)
+    run.check("a single jump from the edge falls short: the player lands "
+              "in the pit, below the floor",
+              fell is not None and numbers(fell, "at")[2] < -64,
+              fell or "no landing")
+    run.check("the pit's touch runs the hazard sequence",
+              hazard is not None, hazard or "no 'hazard' line")
+    run.check("at checkpoint zero the player goes back to the start",
+              sent is not None and "-192 0 30" in sent,
+              sent or "no 'sent to' line")
+    player.wait(40)
+    shot_back = player.screenshot("hazard-at-start")
+
+    # Second try: a jump and a jump in the air, then checkpoint one.
+    mark = len(player.logs)
+    kb.down("w")
+    player.wait(60)
+    tap(player, "Space", 3, 0)
+    player.wait(22)
+    tap(player, "Space", 3, 0)
+    cp1 = wait_for(player, mark, "checkpoint 1", 120)
+    kb.up("w")
+    run.check("a jump and a jump in the air clear it, and checkpoint one is set",
+              cp1 is not None, cp1 or "no 'checkpoint 1' line")
+    player.wait(60)
+
+    # Walk backwards off the landing into the pit: the checkpoint is
+    # where the player comes back.
+    mark = len(player.logs)
+    kb.down("s")
+    hazard = wait_for(player, mark, "hazard", 120)
+    kb.up("s")
+    sent = wait_for(player, mark, "sent to", 60)
+    run.check("falling in again runs the same sequence",
+              hazard is not None, hazard or "no 'hazard' line")
+    run.check("which now sends the player to checkpoint one, not the start",
+              sent is not None and "424 0 30" in sent,
+              sent or "no 'sent to' line")
+    player.wait(40)
+    shot_cp = player.screenshot("hazard-at-checkpoint")
+    run.check("and the view is not the start's",
+              pictures.changed(shot_back, shot_cp) >= 0.05)
+    save_moves(player)
+    run.check("the session stayed up", not player.errors)
