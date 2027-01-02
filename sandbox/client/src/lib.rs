@@ -247,6 +247,13 @@ impl ClientGame for SandboxClient {
         });
         ctx.client().input().set_catcher(KeyCatcher(0));
         ctx.client().input().set_cursor_mode(CursorMode::Locked);
+        // ANCHOR: mouse_scale
+        // The host scales mouse motion by the game's own factor
+        // (stock cgame sets it from its zoom) and starts each
+        // session at zero, so a game that never says 1.0 gets a
+        // mouse that does not turn the view.
+        ctx.client().input().set_usercmd_value(0, 1.0);
+        // ANCHOR_END: mouse_scale
         ctx.client()
             .log()
             .print(format!("sandbox client: session on {map_path}\n").as_bytes());

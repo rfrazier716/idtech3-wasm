@@ -101,3 +101,81 @@ def start_stop(run):
     others = [u for u in urls if any(f"/{g}" in u for g in OTHER_GAMES)]
     run.check("still zero fetches from other games' directories",
               not others, ", ".join(others[:3]))
+
+
+def walk_session(run):
+    """Boot, start the session, and return the screenshot of the
+    spawn view. The pointer is not locked by Enter alone in a
+    headless browser; `take_mouse` does that where a scenario
+    needs the mouse."""
+    boot_to_menu(run)
+    return start_session(run, "spawn")
+
+
+@scenario("move", build="shipped")
+def move(run):
+    """Guide S2 (#261): WASD and the jump move the player through
+    the server, and the camera follows what the snapshots say."""
+    spawn = walk_session(run)
+    player = run.player
+    player.hold("w", 50)
+    forward = player.screenshot("forward")
+    run.check("W walks the player forward: the view changed",
+              pictures.changed(spawn, forward) >= 0.05,
+              f"changed {pictures.changed(spawn, forward):.3f}")
+    player.hold("s", 50)
+    back = player.screenshot("back")
+    run.check("S walks back: the view changed again",
+              pictures.changed(forward, back) >= 0.05,
+              f"changed {pictures.changed(forward, back):.3f}")
+    player.hold("d", 50)
+    strafe = player.screenshot("strafe")
+    run.check("D strafes: the view changed",
+              pictures.changed(back, strafe) >= 0.03,
+              f"changed {pictures.changed(back, strafe):.3f}")
+    run.check("the session stayed up", not player.errors)
+
+
+@scenario("look-jump", build="shipped")
+def look_jump(run):
+    """Guide S2 (#261): the mouse turns the view and Space lifts the
+    camera, both through the server."""
+    spawn = walk_session(run)
+    player = run.player
+    # A browser only hands the pointer over on a click.
+    player.click_canvas()
+    run.check("the click locks the pointer", player.pointer_locked())
+    # A locked pointer reports a move as the offset from where the
+    # lock was taken (the click, high on the canvas). Count what
+    # the page received, as the framework's own mouse strokes do.
+    b = player.box()
+    x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] * 0.08
+    player.page.evaluate("""() => {
+        window.__travel = 0;
+        addEventListener("mousemove", e => { window.__travel += e.movementX; });
+    }""")
+    for _ in range(30):
+        if player.page.evaluate("() => window.__travel") >= 600:
+            break
+        player.page.mouse.move(x + 200, y)
+        player.wait(2)
+    travel = player.page.evaluate("() => window.__travel")
+    run.check("the page received the mouse travel", travel >= 600,
+              f"travel {travel}")
+    player.wait(20)
+    turned = player.screenshot("turned")
+    run.check("moving the mouse turns the view",
+              pictures.changed(spawn, turned) >= 0.2,
+              f"changed {pictures.changed(spawn, turned):.3f}")
+    player.page.keyboard.down("Space")
+    player.wait(12)
+    air = player.screenshot("jump-air")
+    player.page.keyboard.up("Space")
+    player.wait(90)
+    landed = player.screenshot("jump-landed")
+    run.check("Space lifts the camera",
+              pictures.changed(turned, air) >= 0.02,
+              f"changed {pictures.changed(turned, air):.3f}")
+    run.check("the player lands where the jump began",
+              pictures.changed(turned, landed) < 0.02,
+              f"changed {pictures.changed(turned, landed):.3f}")
