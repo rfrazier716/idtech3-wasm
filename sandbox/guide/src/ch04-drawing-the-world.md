@@ -15,11 +15,14 @@ the game is clear the scene, submit what should be seen, and render
 it from a camera. Everything the player sees this frame is there
 because the client submitted it this frame.
 
-Here is the whole of our client's frame:
+Here is our client's frame:
 
 ```rust
 {{#include ../../client/src/lib.rs:session_frame}}
 ```
+
+The last lines, after the scene is rendered, draw the crosshair and play
+sounds. They belong to chapters 6 and 7, and we leave them alone here.
 
 Read it in two halves. The first half builds a camera, and the last
 three lines are the scene:
@@ -97,8 +100,8 @@ implied.
 ## What is still missing
 
 We draw the room and nothing in it. There are no other players to add
-to the scene, no HUD, and nothing to tell the player where they are
-besides the picture. More importantly, the camera is only as fresh as
+to the scene, and nothing on the screen but the scene (chapter 6 adds a
+HUD on top of it). More importantly, the camera is only as fresh as
 the last snapshot. Chapter 5 makes the player move and looks at what
 that freshness feels like.
 

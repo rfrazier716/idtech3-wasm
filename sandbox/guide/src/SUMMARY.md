@@ -9,3 +9,5 @@
 - [Client and server: who owns what](ch03-client-and-server.md)
 - [Drawing the world](ch04-drawing-the-world.md)
 - [Input and movement](ch05-input-and-movement.md)
+- [The HUD](ch06-the-hud.md)
+- [Sound](ch07-sound.md)
