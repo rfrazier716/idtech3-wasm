@@ -1,0 +1,398 @@
+//! Sandbox, client side. One application-lifetime `ClientGame`:
+//! a menu shell that starts a local session on the range map, and
+//! a session that draws the world from the player's spawn point.
+//! Escape in the session ends it and returns to the menu.
+//!
+//! Every frame the client clears the scene, submits what it wants
+//! drawn, and renders from a camera. The renderer holds no list of
+//! objects between frames. There is no movement, prediction or
+//! HUD yet; later slices add them. Written against `contracts`
+//! plus this game's shared side (guardrails `game sides`).
+//!
+//! All assets come from this game's own pack: the map, and the
+//! generated font atlas (`gfx/2d/bigchars`, the name the engine
+//! also draws its console from). No other game's content is
+//! referenced.
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
+
+use contracts::{
+    ClientCtx, ClientGame, ClientQuery, CursorMode, GameFault, KeyCatcher, KeyEvent, Menu,
+    PointerEvent, SceneView, SessionBeginInfo, SessionCtx, SessionEndInfo, SessionFrame,
+    ShaderHandle, ShellCtx, ShellFrame, ShellOutcome, ShellRequest, Vec3, Word,
+};
+use sandbox_shared as shared;
+use shared::player_word as pw;
+
+/// Stock key numbers (`keycodes.h`), as `KeyEvent::key` carries.
+const K_ENTER: i32 = 13;
+const K_ESCAPE: i32 = 27;
+const K_MOUSE1: i32 = 178;
+/// `KEYCATCH_UI`: the shell holds keys.
+const KEYCATCH_UI: i32 = 2;
+
+/// Which phase the one client game is in. Shell state lives on
+/// [`SandboxClient`] across sessions; session state does not.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Phase {
+    #[default]
+    Shell,
+    Session,
+}
+
+/// Session-only state, built at `session_begin` and discarded at
+/// `session_end`.
+#[derive(Clone, Debug, Default)]
+struct Session {
+    /// The world this session loaded, reloaded on a renderer
+    /// restart.
+    map_path: String,
+}
+
+/// The client game. Constructed once for the application lifetime
+/// through [`new`], the non-capturing constructor composition
+/// registers.
+#[derive(Debug, Default)]
+pub struct SandboxClient {
+    phase: Phase,
+    /// Shell state, preserved across sessions: how many times the
+    /// menu has been entered.
+    shell_entries: u32,
+    font: ShaderHandle,
+    white: ShaderHandle,
+    session: Option<Session>,
+}
+
+/// The constructor `sandbox-app` registers as
+/// `contracts::ClientConstructor`.
+pub fn new() -> Box<dyn ClientGame> {
+    Box::new(SandboxClient::default())
+}
+
+fn word_i32(words: &[Word], index: usize) -> i32 {
+    words.get(index).map(|w| w.as_i32()).unwrap_or(0)
+}
+fn word_f32(words: &[Word], index: usize) -> f32 {
+    words.get(index).map(|w| w.as_f32()).unwrap_or(0.0)
+}
+fn word_vec3(words: &[Word], index: usize) -> Vec3 {
+    [
+        word_f32(words, index),
+        word_f32(words, index + 1),
+        word_f32(words, index + 2),
+    ]
+}
+
+/// `Info_ValueForKey` for the well-formed info strings the host
+/// maintains: backslash-separated key/value pairs.
+fn info_value(info: &[u8], key: &[u8]) -> Option<String> {
+    let mut parts = info.split(|&b| b == b'\\').skip(1);
+    while let (Some(k), Some(v)) = (parts.next(), parts.next()) {
+        if k.eq_ignore_ascii_case(key) {
+            return Some(String::from_utf8_lossy(v).into_owned());
+        }
+    }
+    None
+}
+
+impl SandboxClient {
+    fn enter_shell(&mut self, ctx: &mut ClientCtx<'_>) {
+        self.phase = Phase::Shell;
+        self.shell_entries += 1;
+        ctx.input().set_catcher(KeyCatcher(KEYCATCH_UI));
+        ctx.input().set_cursor_mode(CursorMode::Visible);
+    }
+
+    /// Draw text on the 640x480 virtual screen with the font
+    /// atlas: 16x16 cells, cell index = ASCII code.
+    fn draw_text(&self, ctx: &mut ClientCtx<'_>, x: f32, y: f32, text: &str) {
+        if self.font.0 == 0 {
+            return;
+        }
+        let display = ctx.draw2d().display();
+        let scale_x = display.width as f32 / 640.0;
+        let scale_y = display.height as f32 / 480.0;
+        for (i, &byte) in text.as_bytes().iter().enumerate() {
+            if byte == b' ' {
+                continue;
+            }
+            let ch = i32::from(byte);
+            let (row, col) = ((ch >> 4) as f32, (ch & 15) as f32);
+            ctx.draw2d().draw_pic(
+                (x + i as f32 * 16.0) * scale_x,
+                y * scale_y,
+                16.0 * scale_x,
+                16.0 * scale_y,
+                [
+                    col * 0.0625,
+                    row * 0.0625,
+                    (col + 1.0) * 0.0625,
+                    (row + 1.0) * 0.0625,
+                ],
+                self.font,
+            );
+        }
+    }
+
+    /// The shell's shaders, registered at init and again after a
+    /// renderer restart (the old handles name the old renderer's
+    /// table).
+    fn register_shell(&mut self, ctx: &mut ClientCtx<'_>) -> Result<(), GameFault> {
+        self.font = ctx.assets().register_shader(b"gfx/2d/bigchars", true)?;
+        self.white = ctx.assets().register_shader(b"sandbox/ui_solid", true)?;
+        Ok(())
+    }
+
+    fn draw_shell(&mut self, ctx: &mut ClientCtx<'_>, loading: bool) {
+        let display = ctx.draw2d().display();
+        ctx.draw2d().set_color(Some([0.08, 0.10, 0.22, 1.0]));
+        ctx.draw2d().draw_pic(
+            0.0,
+            0.0,
+            display.width as f32,
+            display.height as f32,
+            [0.0, 0.0, 1.0, 1.0],
+            self.white,
+        );
+        ctx.draw2d().set_color(Some([1.0, 1.0, 1.0, 1.0]));
+        self.draw_text(ctx, 232.0, 160.0, "SANDBOX");
+        if loading {
+            self.draw_text(ctx, 232.0, 240.0, "LOADING");
+        } else {
+            self.draw_text(ctx, 152.0, 240.0, "PRESS ENTER TO START");
+        }
+        ctx.draw2d().set_color(None);
+    }
+
+    // ANCHOR: start_session
+    /// Queue the local session. `sv_pure 0` because pure checks
+    /// compare QVM checksums and this game has no QVMs; the map
+    /// command spawns the native server and connects the loopback
+    /// seat. Guarded so a held key queues once: the phase flips
+    /// now, and the shell frame poll would otherwise queue every
+    /// frame until the session begins.
+    fn start_session(&mut self, ctx: &mut ClientCtx<'_>) {
+        if self.phase != Phase::Shell {
+            return;
+        }
+        self.phase = Phase::Session;
+        ctx.commands()
+            .queue(format!("set sv_pure 0; map {}", shared::MAP_NAME).as_bytes());
+        ctx.log().print(b"sandbox client: entering session\n");
+    }
+    // ANCHOR_END: start_session
+}
+
+impl ClientGame for SandboxClient {
+    fn init(&mut self, ctx: &mut ShellCtx<'_>) -> Result<(), GameFault> {
+        self.session = None;
+        self.register_shell(ctx.client())?;
+        self.enter_shell(ctx.client());
+        ctx.client().log().print(b"sandbox client: menu\n");
+        Ok(())
+    }
+
+    fn shell_frame(
+        &mut self,
+        ctx: &mut ShellCtx<'_>,
+        frame: ShellFrame,
+    ) -> Result<ShellOutcome, GameFault> {
+        // Enter is also polled here: key events route through the
+        // host's bindings first, and a shell that only listens
+        // for the event can miss a press the binding consumed.
+        if self.phase == Phase::Shell
+            && frame.loading.is_none()
+            && ctx.client().input().is_down(K_ENTER)
+        {
+            self.start_session(ctx.client());
+        }
+        self.draw_shell(ctx.client(), frame.loading.is_some());
+        Ok(ShellOutcome { fullscreen: true })
+    }
+
+    fn session_begin(
+        &mut self,
+        ctx: &mut SessionCtx<'_>,
+        _info: SessionBeginInfo,
+    ) -> Result<(), GameFault> {
+        self.phase = Phase::Session;
+        let serverinfo = ctx.snapshots().configstring(shared::CS_SERVERINFO).to_vec();
+        let mapname =
+            info_value(&serverinfo, b"mapname").unwrap_or_else(|| String::from(shared::MAP_NAME));
+        let map_path = format!("maps/{mapname}.bsp");
+        // ANCHOR: load_world
+        ctx.client().assets().load_world(map_path.as_bytes())?;
+        // ANCHOR_END: load_world
+        self.session = Some(Session {
+            map_path: map_path.clone(),
+        });
+        ctx.client().input().set_catcher(KeyCatcher(0));
+        ctx.client().input().set_cursor_mode(CursorMode::Locked);
+        ctx.client()
+            .log()
+            .print(format!("sandbox client: session on {map_path}\n").as_bytes());
+        Ok(())
+    }
+
+    // ANCHOR: session_frame
+    fn session_frame(
+        &mut self,
+        ctx: &mut SessionCtx<'_>,
+        frame: SessionFrame,
+    ) -> Result<(), GameFault> {
+        let Some(snapshot) = ctx.snapshots().current() else {
+            return Ok(());
+        };
+        // Copy what the frame needs out of the borrowed view
+        // before borrowing capabilities mutably.
+        let origin = word_vec3(snapshot.player, pw::ORIGIN);
+        let angles = word_vec3(snapshot.player, pw::VIEW_ANGLES);
+        let view_height = word_i32(snapshot.player, pw::VIEW_HEIGHT);
+        let mut areamask = [0u8; 32];
+        let mask_len = snapshot.areamask.len().min(32);
+        areamask[..mask_len].copy_from_slice(&snapshot.areamask[..mask_len]);
+
+        let client = ctx.client();
+        let display = client.draw2d().display();
+        let mut view_origin = origin;
+        view_origin[2] += if view_height != 0 {
+            view_height
+        } else {
+            shared::VIEW_HEIGHT
+        } as f32;
+        let fov_y = (2.0 * shared::atan2f(display.height as f32, display.width as f32) * 180.0)
+            / core::f32::consts::PI;
+        let view = SceneView {
+            x: 0,
+            y: 0,
+            width: display.width,
+            height: display.height,
+            fov_x: 90.0,
+            fov_y,
+            view_origin,
+            view_axis: shared::angles_to_axis(angles),
+            time_ms: frame.server_time_ms,
+            flags: 0,
+            areamask,
+            text: [[0; 32]; 8],
+        };
+        // The scene is resubmitted every frame: clear, add what
+        // we want drawn (the world itself is loaded once at
+        // session begin; no entities yet), render.
+        client.scene().clear();
+        client.scene().render(&view)?;
+        Ok(())
+    }
+    // ANCHOR_END: session_frame
+
+    fn session_end(
+        &mut self,
+        ctx: &mut ShellCtx<'_>,
+        _info: SessionEndInfo,
+    ) -> Result<(), GameFault> {
+        // Shell state is preserved; session state is discarded
+        // whole, as the contract requires.
+        self.session = None;
+        self.enter_shell(ctx.client());
+        ctx.client().log().print(
+            format!(
+                "sandbox client: menu (session ended, entries {})\n",
+                self.shell_entries
+            )
+            .as_bytes(),
+        );
+        Ok(())
+    }
+
+    fn key_event(&mut self, ctx: &mut ClientCtx<'_>, event: KeyEvent) -> Result<(), GameFault> {
+        match (self.phase, event.key, event.down) {
+            (Phase::Shell, K_ENTER | K_MOUSE1, true) => self.start_session(ctx),
+            (Phase::Session, K_ESCAPE, true) => {
+                ctx.commands().queue(b"disconnect");
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn pointer_event(
+        &mut self,
+        _ctx: &mut ClientCtx<'_>,
+        _event: PointerEvent,
+    ) -> Result<(), GameFault> {
+        Ok(())
+    }
+
+    fn console_command(&mut self, _ctx: &mut ClientCtx<'_>) -> Result<bool, GameFault> {
+        Ok(false)
+    }
+
+    fn shell_request(
+        &mut self,
+        ctx: &mut ShellCtx<'_>,
+        request: ShellRequest,
+    ) -> Result<(), GameFault> {
+        let ShellRequest::SetActiveMenu(menu) = request;
+        match menu {
+            Menu::InGame if self.phase == Phase::Session => {
+                // Escape in session: there is no in-game menu
+                // yet, so leaving to the menu is the answer.
+                ctx.client().commands().queue(b"disconnect");
+            }
+            Menu::Main if self.phase == Phase::Shell => {
+                ctx.client().input().set_catcher(KeyCatcher(KEYCATCH_UI));
+                ctx.client().input().set_cursor_mode(CursorMode::Visible);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn renderer_restarted(&mut self, ctx: &mut ShellCtx<'_>) -> Result<(), GameFault> {
+        // The same instance, shell state and session kept: only
+        // renderer handles are renewed.
+        self.register_shell(ctx.client())?;
+        if let Some(session) = self.session.as_ref() {
+            ctx.client()
+                .assets()
+                .load_world(session.map_path.as_bytes())?;
+        }
+        Ok(())
+    }
+
+    fn shutdown(&mut self, _ctx: &mut ShellCtx<'_>) -> Result<(), GameFault> {
+        self.session = None;
+        Ok(())
+    }
+
+    fn query(
+        &mut self,
+        _ctx: &mut ClientCtx<'_>,
+        _query: ClientQuery,
+    ) -> Result<Option<i32>, GameFault> {
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constructor_builds_a_fresh_game() {
+        let _game = new();
+    }
+
+    #[test]
+    fn info_value_reads_mapname() {
+        let info = b"\\mapname\\range\\sv_maxclients\\8";
+        assert_eq!(info_value(info, b"mapname").as_deref(), Some("range"));
+        assert_eq!(info_value(info, b"missing"), None);
+    }
+}

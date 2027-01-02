@@ -58,6 +58,8 @@ jobs:
           cargo test --locked -p idt3-host-web --no-default-features
           cargo test --locked -p idt3-host-web --no-default-features --features push-cube
           cargo test --locked -p idt3-host-web --no-default-features --features push-cube,harness
+          cargo test --locked -p idt3-host-web --no-default-features --features sandbox
+          cargo test --locked -p idt3-sandbox-shared -p idt3-sandbox-server -p idt3-sandbox-client -p idt3-sandbox-app
       - name: Guardrails, source checks
         run: python3 tools/check-rust-guardrails.py source
       # #127: every contract capability method has an adapter or
@@ -214,19 +216,22 @@ jobs:
               sys.exit(0)
           for name in sorted(remove):
               shutil.rmtree(root / crates[name]["path"])
-          # Workspace members under rust/ named by their directory.
+          # Workspace members, named relative to rust/: a crate under
+          # rust/ by its directory, a crate elsewhere (sandbox/)
+          # as ../<path>.
+          def member_of(name):
+              path = crates[name]["path"]
+              return path[len("rust/"):] if path.startswith("rust/") else "../" + path
           cargo_toml = root / "rust/Cargo.toml"
           text = cargo_toml.read_text()
           members = tomllib.loads(text)["workspace"]["members"]
           for name in sorted(remove):
-              path = crates[name]["path"]
-              if path.startswith("rust/") and path[len("rust/"):] in members:
-                  member = path[len("rust/"):]
+              member = member_of(name)
+              if member in members:
                   text = text.replace(f'"{member}", ', "").replace(f', "{member}"', "")
           cargo_toml.write_text(text)
           left = set(tomllib.loads(cargo_toml.read_text())["workspace"]["members"])
-          assert not {crates[n]["path"][len("rust/"):] for n in remove
-                      if crates[n]["path"].startswith("rust/")} & left
+          assert not {member_of(n) for n in remove} & left
           # Guardrail entries for removed crates, and deps naming them.
           guardrails = root / "rust/guardrails.toml"
           sections = re.split(r"(?m)(?=^\[)", guardrails.read_text())
@@ -312,7 +317,7 @@ jobs:
       - name: Assert no QVM interpreter in legacy-off graphs
         working-directory: rust
         run: |
-          for args in "--no-default-features" "--no-default-features --features push-cube"; do
+          for args in "--no-default-features" "--no-default-features --features push-cube" "--no-default-features --features sandbox"; do
             if cargo tree --locked -p idt3-host-web $args | grep -q idt3-qvm; then
               echo "idt3-qvm still in graph: $args" >&2
               exit 1

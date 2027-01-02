@@ -1,0 +1,219 @@
+//! Sandbox shared side: what the server and client halves of the
+//! game agree on. It names the map, the spawn classname the map
+//! must carry, the wire-word indices each half reads or writes,
+//! and the small angle math both need. Contracts only; neither
+//! half can name the other (guardrails `game sides`), so anything
+//! both must agree on lives here.
+//!
+//! The angle math is its own copy, not a dependency on the frozen
+//! push-cube crates: games are independent and deletable.
+#![no_std]
+#![forbid(unsafe_code)]
+
+use contracts::Vec3;
+
+// ANCHOR: map_contract
+/// The map both sides agree on. The client queues `map range`
+/// from its menu; the server spawns whatever map the host loaded
+/// and reads its entity lump, so only the client names it.
+pub const MAP_NAME: &str = "range";
+
+/// The entity classname the map must carry for the server to place
+/// the player. The engine does not know it: the engine only hands
+/// the game the map's entity lump, and every classname in it is
+/// the game's own vocabulary.
+pub const SPAWN_CLASSNAME: &str = "sandbox_spawn";
+// ANCHOR_END: map_contract
+
+/// Player bounding box and eye height, in world units.
+pub const PLAYER_MINS: Vec3 = [-15.0, -15.0, -24.0];
+pub const PLAYER_MAXS: Vec3 = [15.0, 15.0, 32.0];
+pub const VIEW_HEIGHT: i32 = 26;
+
+/// Entity types the game publishes (`entityType_t`, bg_public.h).
+pub const ET_PLAYER: i32 = 1;
+pub const ET_INVISIBLE: i32 = 10;
+
+/// Contents bit the player's body carries, and the stock numbers
+/// for "no entity" and "the world".
+pub const CONTENTS_BODY: i32 = 0x2000000;
+pub const ENTITYNUM_NONE: i32 = 1023;
+pub const ENTITYNUM_WORLD: i32 = 1022;
+
+/// `entityState_t` word indices this game writes. The contracts
+/// carry the wire layout uninterpreted; which word means what is
+/// the game's schema, so it lives here where both sides share it.
+pub mod entity_word {
+    pub const NUMBER: usize = 0;
+    pub const E_TYPE: usize = 1;
+    pub const POS_TR_TYPE: usize = 3;
+    pub const POS_TR_TIME: usize = 4;
+    pub const POS_TR_BASE: usize = 6;
+    pub const APOS_TR_TYPE: usize = 12;
+    pub const APOS_TR_BASE: usize = 15;
+    pub const ORIGIN: usize = 23;
+    pub const ANGLES: usize = 29;
+    pub const GROUND_ENTITY_NUM: usize = 37;
+    pub const CLIENT_NUM: usize = 42;
+}
+
+/// `playerState_t` word indices this game reads or writes.
+pub mod player_word {
+    pub const COMMAND_TIME: usize = 0;
+    pub const ORIGIN: usize = 5;
+    pub const GRAVITY: usize = 12;
+    pub const SPEED: usize = 13;
+    pub const GROUND_ENTITY_NUM: usize = 17;
+    pub const CLIENT_NUM: usize = 35;
+    pub const VIEW_ANGLES: usize = 38;
+    pub const VIEW_HEIGHT: usize = 41;
+}
+
+/// Trajectory types (`trType_t`).
+pub const TR_STATIONARY: i32 = 0;
+pub const TR_INTERPOLATE: i32 = 1;
+
+/// Configstring indices the server publishes (bg_public.h).
+pub const CS_SERVERINFO: u32 = 0;
+pub const CS_MESSAGE: u32 = 3;
+pub const CS_GAME_VERSION: u32 = 20;
+pub const CS_LEVEL_START_TIME: u32 = 21;
+
+fn reduce(x: f32) -> f32 {
+    let mut r = x % core::f32::consts::TAU;
+    if r > core::f32::consts::PI {
+        r -= core::f32::consts::TAU;
+    } else if r < -core::f32::consts::PI {
+        r += core::f32::consts::TAU;
+    }
+    r
+}
+
+/// Sine via a 7th-degree polynomial on [-pi/2, pi/2] with
+/// quadrant folding, the same shape the QVM movement guest used.
+pub fn sinf(x: f32) -> f32 {
+    let mut r = reduce(x);
+    if r > core::f32::consts::FRAC_PI_2 {
+        r = core::f32::consts::PI - r;
+    } else if r < -core::f32::consts::FRAC_PI_2 {
+        r = -core::f32::consts::PI - r;
+    }
+    let r2 = r * r;
+    r * (1.0 + r2 * (-1.0 / 6.0 + r2 * (1.0 / 120.0 + r2 * (-1.0 / 5040.0))))
+}
+
+pub fn cosf(x: f32) -> f32 {
+    sinf(x + core::f32::consts::FRAC_PI_2)
+}
+
+/// `atan2` by range reduction and a Taylor series, for the
+/// client's vertical field of view. Only the first quadrant
+/// ratio matters there, but the general shape is short.
+pub fn atan2f(y: f32, x: f32) -> f32 {
+    if x == 0.0 {
+        return if y > 0.0 {
+            core::f32::consts::FRAC_PI_2
+        } else if y < 0.0 {
+            -core::f32::consts::FRAC_PI_2
+        } else {
+            0.0
+        };
+    }
+    let atan = |t: f32| {
+        // atan(t) = pi/2 - atan(1/t) past 1 keeps the series in
+        // its fast region.
+        let (t, flip) = if t > 1.0 || t < -1.0 {
+            (1.0 / t, true)
+        } else {
+            (t, false)
+        };
+        let t2 = t * t;
+        let series = t
+            * (1.0
+                + t2 * (-1.0 / 3.0
+                    + t2 * (1.0 / 5.0
+                        + t2 * (-1.0 / 7.0 + t2 * (1.0 / 9.0 + t2 * (-1.0 / 11.0 + t2 / 13.0))))));
+        if flip {
+            if series >= 0.0 {
+                core::f32::consts::FRAC_PI_2 - series
+            } else {
+                -core::f32::consts::FRAC_PI_2 - series
+            }
+        } else {
+            series
+        }
+    };
+    let angle = atan(y / x);
+    if x < 0.0 {
+        if y >= 0.0 {
+            angle + core::f32::consts::PI
+        } else {
+            angle - core::f32::consts::PI
+        }
+    } else {
+        angle
+    }
+}
+
+/// Orientation axis rows for view angles in degrees
+/// (`AnglesToAxis`: axis[1] is negated right).
+pub fn angles_to_axis(angles: Vec3) -> [Vec3; 3] {
+    const DEG2RAD: f32 = core::f32::consts::TAU / 360.0;
+    let (sy, cy) = (sinf(angles[1] * DEG2RAD), cosf(angles[1] * DEG2RAD));
+    let (sp, cp) = (sinf(angles[0] * DEG2RAD), cosf(angles[0] * DEG2RAD));
+    let (sr, cr) = (sinf(angles[2] * DEG2RAD), cosf(angles[2] * DEG2RAD));
+    let forward = [cp * cy, cp * sy, -sp];
+    let right = [
+        -sr * sp * cy + -cr * -sy,
+        -sr * sp * sy + -cr * cy,
+        -sr * cp,
+    ];
+    let up = [cr * sp * cy + -sr * -sy, cr * sp * sy + -sr * cy, cr * cp];
+    [
+        forward,
+        [0.0 - right[0], 0.0 - right[1], 0.0 - right[2]],
+        up,
+    ]
+}
+
+pub fn short2angle(x: i32) -> f32 {
+    x as f32 * (360.0 / 65536.0)
+}
+
+pub fn angle2short(x: f32) -> i32 {
+    ((x * 65536.0 / 360.0) as i32) & 65535
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identity_axis_at_zero_angles() {
+        // cosf is sinf shifted a quarter turn, and the 7th-degree
+        // polynomial is off by about 1.6e-4 at pi/2.
+        let axis = angles_to_axis([0.0; 3]);
+        assert!((axis[0][0] - 1.0).abs() < 1e-3);
+        assert!((axis[1][1] - 1.0).abs() < 1e-3);
+        assert!((axis[2][2] - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn yaw_ninety_faces_plus_y() {
+        let axis = angles_to_axis([0.0, 90.0, 0.0]);
+        assert!(axis[0][0].abs() < 1e-3);
+        assert!((axis[0][1] - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn short_round_trip() {
+        assert!((short2angle(16384) - 90.0).abs() < 1e-4);
+        assert_eq!(angle2short(90.0), 16384);
+    }
+
+    #[test]
+    fn fov_from_aspect() {
+        let fov_y = 2.0 * atan2f(480.0, 640.0) * 180.0 / core::f32::consts::PI;
+        assert!((fov_y - 73.74).abs() < 0.1, "{fov_y}");
+    }
+}

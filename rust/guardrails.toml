@@ -299,13 +299,47 @@ path = "rust/pushcube-app"
 tier = "app"
 deps = ["engine", "pushcube-client", "pushcube-server"]
 
-# The pushcube-app edge is the optional push-cube feature (S4,
-# #203): the default product does not link the game, and
-# deletability removal strips the feature with the game tier.
+# Sandbox game (guide phase 1, S1 #260): a native game in sandbox/,
+# outside rust/, registered here by path. Separate server and client
+# crates so the server side cannot name the client side (game-sides
+# rule); each depends on contracts and the shared side only. No SDK
+# crates yet.
+[crate.sandbox-shared]
+path = "sandbox/shared"
+tier = "game"
+game = "sandbox"
+side = "shared"
+deps = ["contracts"]
+
+[crate.sandbox-server]
+path = "sandbox/server"
+tier = "game"
+game = "sandbox"
+side = "server"
+deps = ["contracts", "sandbox-shared"]
+
+[crate.sandbox-client]
+path = "sandbox/client"
+tier = "game"
+game = "sandbox"
+side = "client"
+deps = ["contracts", "sandbox-shared"]
+
+# Sandbox composition: app tier, wiring only. host-web names it
+# only behind its optional `sandbox` feature.
+[crate.sandbox-app]
+path = "sandbox/app"
+tier = "app"
+deps = ["engine", "sandbox-client", "sandbox-server"]
+
+# The pushcube-app and sandbox-app edges are the optional push-cube
+# and sandbox features (S4 #203, guide S1 #260): the default product
+# does not link either game, and deletability removal strips the
+# feature with the game tier.
 [crate.host-web]
 path = "rust/host-web"
 tier = "app"
-deps = ["runtime", "pushcube-app"]
+deps = ["runtime", "pushcube-app", "sandbox-app"]
 std = true
 unsafe = true
 
