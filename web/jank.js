@@ -51,8 +51,8 @@
 // bundle time, never frame time.
 
 /// Frames of history kept for baseline and previous-frame
-/// context. At 60 fps this is four seconds.
-export const JANK_FRAME_RING = 240;
+/// context. At 60 fps this is five seconds.
+export const JANK_FRAME_RING = 300;
 /// Jank events retained for the session-capture bundle.
 export const JANK_EVENT_RING = 64;
 /// Storage reads attributed to a single frame; further reads
@@ -85,11 +85,29 @@ const HIDDEN_GAP_MS = 1000;
 /// One jank event. Durations are milliseconds with
 /// sub-millisecond resolution from performance.now().
 /// @typedef {{frame: number, atMs: number, intervalMs: number,
-///   budgetMs: number, baselineMs: number,
+///   budgetMs: number, baselineMs: number, workMs: number,
+///   idleMs: number, classification: string,
 ///   previousIntervalsMs: number[],
 ///   phasesMs: Record<string, number>, inputQueueDepth: number,
 ///   storageReads: StorageReadSample[],
 ///   storageReadsDropped: number}} JankEvent
+
+/// Classify a hitch frame so downstream analysis can separate
+/// engine work and synchronous pack I/O from external OS,
+/// compositor, or browser scheduler stalls.
+export function classifyJank(intervalMs, workMs, storageReads) {
+  let readMs = 0;
+  for (let i = 0; i < storageReads.length; i++) {
+    readMs += storageReads[i].durationMs;
+  }
+  if (readMs >= 8 || (intervalMs > 0 && readMs >= intervalMs * 0.25)) {
+    return "storage_io";
+  }
+  if (intervalMs > 0 && workMs >= intervalMs * 0.5) {
+    return "engine_work";
+  }
+  return "scheduler_jitter";
+}
 
 function readBuffer() {
   return {
@@ -143,6 +161,7 @@ export function createJankMonitor(options = {}) {
   const intervals = new Float64Array(JANK_FRAME_RING);
   const intervalAtMs = new Float64Array(JANK_FRAME_RING);
   const intervalFrame = new Float64Array(JANK_FRAME_RING);
+  const intervalWorkMs = new Float64Array(JANK_FRAME_RING);
   const scratch = new Float64Array(JANK_FRAME_RING);
   let ringHead = 0; // next write
   let ringCount = 0;
@@ -183,7 +202,7 @@ export function createJankMonitor(options = {}) {
       : (sorted[mid - 1] + sorted[mid]) / 2;
   }
 
-  function emit(intervalMs, budgetMs, notify) {
+  function emit(intervalMs, budgetMs, workMs, notify) {
     const previousIntervalsMs = [];
     const back = Math.min(PREVIOUS_INTERVALS, ringCount);
     for (let i = back; i >= 1; i--) {
@@ -199,12 +218,17 @@ export function createJankMonitor(options = {}) {
     for (let i = 0; i < completedReads.count; i++) {
       storageReads.push({ ...completedReads.slots[i] });
     }
+    const idleMs = Math.max(0, intervalMs - workMs);
+    const classification = classifyJank(intervalMs, workMs, storageReads);
     const event = {
       frame: completed.frame,
       atMs: completed.atMs,
       intervalMs,
       budgetMs,
       baselineMs,
+      workMs,
+      idleMs,
+      classification,
       previousIntervalsMs,
       phasesMs,
       inputQueueDepth: completed.inputQueueDepth,
@@ -246,13 +270,14 @@ export function createJankMonitor(options = {}) {
               completed.frame > warmupFrames &&
               intervalMs > budgetMs;
             if (jank && !previousFrameJank) {
-              emit(intervalMs, budgetMs,
+              emit(intervalMs, budgetMs, workMs,
                 framesSinceEvent >= cooldownFrames);
             }
             previousFrameJank = jank;
             intervals[ringHead] = intervalMs;
             intervalAtMs[ringHead] = completed.atMs;
             intervalFrame[ringHead] = completed.frame;
+            intervalWorkMs[ringHead] = workMs;
             ringHead = (ringHead + 1) % JANK_FRAME_RING;
             if (ringCount < JANK_FRAME_RING) ringCount++;
             framesSinceBaseline++;
@@ -341,7 +366,7 @@ export function createJankMonitor(options = {}) {
     },
 
     /// Retained frame intervals, oldest first, as
-    /// {frame, atMs, intervalMs} records.
+    /// {frame, atMs, intervalMs, workMs} records.
     frameTimes() {
       const out = [];
       for (let i = 0; i < ringCount; i++) {
@@ -351,9 +376,23 @@ export function createJankMonitor(options = {}) {
           frame: intervalFrame[at],
           atMs: intervalAtMs[at],
           intervalMs: intervals[at],
+          workMs: intervalWorkMs[at],
         });
       }
       return out;
+    },
+
+    /// Most recently recorded frame interval, or null before
+    /// the second frame.
+    lastFrame() {
+      if (ringCount === 0) return null;
+      const at = (ringHead - 1 + JANK_FRAME_RING) % JANK_FRAME_RING;
+      return {
+        frame: intervalFrame[at],
+        atMs: intervalAtMs[at],
+        intervalMs: intervals[at],
+        workMs: intervalWorkMs[at],
+      };
     },
   };
 }
@@ -390,9 +429,12 @@ export function formatJankEvent(event) {
   }
   const previous = event.previousIntervalsMs
     .map((value) => value.toFixed(1)).join(",");
+  const classPart = event.classification
+    ? ` class=${event.classification} work=${ms(event.workMs ?? 0)} idle=${ms(event.idleMs ?? 0)}`
+    : "";
   return `[jank] frame=${event.frame} interval=${ms(event.intervalMs)}` +
     ` budget=${ms(event.budgetMs)} baseline=${ms(event.baselineMs)}` +
     ` previous=[${previous}] phases=${phaseParts.join(",") || "none"}` +
     ` dominant=${dominant} inputQueue=${event.inputQueueDepth}` +
-    ` ${readPart}`;
+    ` ${readPart}${classPart}`;
 }

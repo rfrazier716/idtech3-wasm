@@ -62,7 +62,12 @@ mkdir -p "$out" build
 cp dist-host/host_web.wasm "$out/host_web.wasm"
 cp dist-host/host_web.map "$map"
 cp web/host.js "$out/host.js"
-cp web/engine-client.js web/engine-worker-core.js web/jank.js web/capture.js "$out/"
+cp web/engine-client.js web/engine-worker-core.js "$out/"
+if [ "$mode" = debug ]; then
+    cp web/jank.js web/capture.js "$out/"
+else
+    rm -f "$out/jank.js" "$out/capture.js"
+fi
 cp "$worker" "$out/engine-worker.js"
 cp "$page" "$out/raw.html"
 cp web/index.html "$out/index.html"

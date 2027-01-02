@@ -26,6 +26,7 @@
 // ride each worker frame message and are replayed here in
 // order, so a completed file still precedes its DONE line.
 import { startEngine } from "./engine-client.js";
+import { attachEnterTrigger } from "./capture.js";
 
 const status = document.getElementById("status");
 const canvas = document.getElementById("game");
@@ -44,6 +45,13 @@ const params = new URLSearchParams(location.search);
 // between steps lands in exactly the next frame.
 const manual = params.get("step") === "manual";
 const stepMs = Number(params.get("step_ms") ?? 16) || 16;
+const jankUpload = params.get("jank_upload");
+const jankRun = params.get("jank_run") ?? "1";
+const jankMap = params.get("jank_map") ?? "";
+const jankSeed = params.get("jank_seed") ?? "";
+const autoJankEnabled = params.get("auto_jank") === "1";
+const autoJankMaxPerMinute = Number(params.get("max_per_minute") ?? 3) || 3;
+const autoJankCooldownMs = Number(params.get("cooldown_ms") ?? 10000) || 10000;
 let clockMs = 0;
 let frames = 0;
 let presents = 0;
@@ -90,6 +98,49 @@ function replayFile(file) {
 }
 
 let engine = null;
+let lastBundle = null;
+const autoBundles = [];
+const MAX_AUTO_BUNDLES = 64;
+let prompting = false;
+function downloadBundle(filename, bytes) {
+  const url = URL.createObjectURL(
+    new Blob([bytes], { type: "application/zip" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+function uploadAutoBundle(bundle) {
+  if (!jankUpload) return;
+  const target = new URL(jankUpload, location.href);
+  target.searchParams.set("run", jankRun);
+  if (jankMap) target.searchParams.set("map", jankMap);
+  if (jankSeed) target.searchParams.set("seed", jankSeed);
+  target.searchParams.set("exec", params.get("exec") ?? "");
+  fetch(target.href, {
+    method: "POST",
+    headers: { "Content-Type": "application/zip" },
+    body: bundle.bytes,
+  }).catch(() => {});
+}
+const rageShake = {
+  async trigger(reason = "api", note) {
+    const reply = await engine.call(
+      { type: "rageShake", action: "trigger", reason, note });
+    if (reply.error) throw new Error(reply.error);
+    lastBundle = reply.bundle ?? lastBundle;
+    return lastBundle;
+  },
+  setAutoJank: (config) =>
+    engine.call({ type: "rageShake", action: "setAutoJank", config })
+      .then((reply) => reply.autoJank),
+  stats: () => engine.call({ type: "rageShake", action: "stats" })
+    .then((reply) => reply.stats),
+  lastBundle: () => lastBundle,
+  takeAutoBundles: () => autoBundles.splice(0),
+  autoBundleCount: () => autoBundles.length,
+};
 try {
   engine = startEngine(canvas, {
     // Manual stepping stamps input with its synthetic clock.
@@ -98,13 +149,38 @@ try {
     init: {
       manual, stepMs,
       gate: params.get("harness") === "1",
+      telemetry: params.get("telemetry") === "1",
+      timerPacing: params.get("timer_pacing") === "0" ? false : undefined,
       // Config/command at raw entry: ?exec=set+timedemo+1;demo+demo088-test1
       exec: params.get("exec"),
     },
     onMessage(message) {
+      if (message.type === "rageShakeAutoBundle") {
+        const bundle = { filename: message.filename,
+          reason: message.reason, manifest: message.manifest,
+          bytes: message.bytes };
+        lastBundle = bundle;
+        if (autoBundles.length >= MAX_AUTO_BUNDLES) autoBundles.shift();
+        autoBundles.push(bundle);
+        uploadAutoBundle(bundle);
+        return;
+      }
+      if (message.type === "rageShakeBundle") {
+        lastBundle = { filename: message.filename, bytes: message.bytes };
+        downloadBundle(message.filename, message.bytes);
+        return;
+      }
       if (message.type === "ready") {
         canvas.focus();
         status.textContent = "raw host running, fetching packs";
+        if (autoJankEnabled) {
+          rageShake.setAutoJank({
+            enabled: true,
+            cooldownMs: autoJankCooldownMs,
+            maxPerMinute: autoJankMaxPerMinute,
+            download: false,
+          });
+        }
       }
       if (message.type === "error") {
         status.textContent = message.message;
@@ -169,7 +245,7 @@ window.__rawHost = { logs,
       Object.entries(fileBytes).map(([k, v]) => [k, bytesToB64(concatChunks(v))]));
   },
   frames: () => frames,
-  rageShake: engine.rageShake,
+  rageShake,
   exec: (line) => engine.post({ type: "exec", line }),
   probe: () => pageProbe(),
   manual,
@@ -188,5 +264,15 @@ window.__rawHost = { logs,
     await engine.call({ type: "step", n });
     return pageProbe();
   } };
-status.textContent = "raw host running, fetching packs";
+window.__rageShake = rageShake;
+if (engine) {
+  attachEnterTrigger(globalThis, () => {
+    let note;
+    prompting = true;
+    try { note = window.prompt("Rage-shake captured. What felt wrong? (optional)") ?? undefined; }
+    finally { prompting = false; }
+    rageShake.trigger("enter-x5", note);
+  }, { isPrompting: () => prompting });
+  status.textContent = "raw host running, fetching packs";
+}
 </script>

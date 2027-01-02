@@ -63,6 +63,8 @@ export const CAPTURE_ENTER_WINDOW_MS = 2000;
 export const CAPTURE_ENTER_PRESSES = 5;
 /// Default minimum spacing between auto-dumped bundles.
 export const CAPTURE_AUTO_COOLDOWN_MS = 10000;
+/// Sliding window for the auto-dump maxPerMinute cap.
+export const CAPTURE_AUTO_WINDOW_MS = 60000;
 
 const HUMAN_REASONS = new Set(["enter-x5", "console", "human"]);
 const textEncoder = new TextEncoder();
@@ -233,7 +235,8 @@ export function createCapture(options = {}) {
   let inFlight = null;
   let prompting = false;
   const auto = { enabled: false, cooldownMs: CAPTURE_AUTO_COOLDOWN_MS,
-    download: false, lastAtMs: -Infinity };
+    maxPerMinute: 0, download: false, lastAtMs: -Infinity,
+    recentAtMs: [] };
 
   async function doTrigger(reason, note, extra) {
     // Freeze first: snapshot every ring synchronously, so
@@ -304,6 +307,10 @@ export function createCapture(options = {}) {
     if (screenshot !== null) {
       entries.push({ name: "screenshot.png", data: screenshot });
     }
+    const extraEntries = options.extraEntries?.() ?? [];
+    for (const entry of extraEntries) {
+      if (entry?.name && entry.data !== undefined) entries.push(entry);
+    }
     entries.push({ name: "note.txt",
       data: finalNote ? finalNote + "\n" : "" });
     const bytes = zipStored(entries);
@@ -312,6 +319,7 @@ export function createCapture(options = {}) {
     const bundle = { filename, bytes, reason, note: finalNote, manifest };
     bundles++;
     last = bundle;
+    if (reason === "jank-auto") options.onAutoBundle?.(bundle);
     const shouldDownload = HUMAN_REASONS.has(reason) ||
       (reason === "jank-auto" && auto.download);
     if (shouldDownload) options.download?.(filename, bytes);
@@ -354,8 +362,12 @@ export function createCapture(options = {}) {
       if (config.cooldownMs !== undefined) {
         auto.cooldownMs = Math.max(0, config.cooldownMs);
       }
+      if (config.maxPerMinute !== undefined) {
+        auto.maxPerMinute = Math.max(0, Math.floor(config.maxPerMinute));
+      }
       if (config.download !== undefined) auto.download = !!config.download;
-      return { ...auto, lastAtMs: undefined };
+      return { enabled: auto.enabled, cooldownMs: auto.cooldownMs,
+        maxPerMinute: auto.maxPerMinute, download: auto.download };
     },
 
     lastBundle() {
@@ -377,7 +389,8 @@ export function createCapture(options = {}) {
           inputEvents: CAPTURE_INPUT_RING,
         },
         autoJank: { enabled: auto.enabled,
-          cooldownMs: auto.cooldownMs, download: auto.download },
+          cooldownMs: auto.cooldownMs, maxPerMinute: auto.maxPerMinute,
+          download: auto.download },
       };
     },
 
@@ -394,6 +407,14 @@ export function createCapture(options = {}) {
     if (!auto.enabled) return;
     const t = now();
     if (t - auto.lastAtMs < auto.cooldownMs) return;
+    if (auto.maxPerMinute > 0) {
+      while (auto.recentAtMs.length &&
+          t - auto.recentAtMs[0] >= CAPTURE_AUTO_WINDOW_MS) {
+        auto.recentAtMs.shift();
+      }
+      if (auto.recentAtMs.length >= auto.maxPerMinute) return;
+      auto.recentAtMs.push(t);
+    }
     auto.lastAtMs = t;
     // The firing event is already in the jank ring the
     // bundle snapshots; name it in the manifest too.
