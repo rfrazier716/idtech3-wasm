@@ -1008,3 +1008,119 @@ def course_hazard(run):
               pictures.changed(shot_back, shot_cp) >= 0.05)
     save_moves(player)
     run.check("the session stayed up", not player.errors)
+
+
+def probe_place(player, kb):
+    """Where the player is, read off the server's crouch and stand
+    lines: a crouch and a stand-up, each of which reports the body's
+    position. Returns (x, y, z) or None."""
+    mark = len(player.logs)
+    kb.down("c")
+    line = wait_for(player, mark, "crouch", 30)
+    kb.up("c")
+    wait_for(player, mark, "stand", 30)
+    return tuple(numbers(line, "at")) if line else None
+
+
+@scenario("door-blocked", build="shipped")
+def door_blocked(run):
+    """Guide S5 (#264): a mover that is blocked waits. The range's door
+    comes back down after three seconds; a player standing in the
+    doorway is under it, and the door does not crush, push or reverse:
+    it holds until the player steps out."""
+    walk_session(run)
+    player = run.player
+    kb = player.page.keyboard
+    t0 = len(player.logs)
+    kb.down("w")
+    player.wait(62)
+    kb.up("w")
+    player.wait(40)
+    kb.down("a")
+    wait_for(player, t0, "at far end", 200)
+    kb.up("a")
+    # Walk back into the doorway (y 256 to 272) from the north room,
+    # reading the place off the crouch probe and stepping in short hops.
+    place = probe_place(player, kb)
+    for _ in range(6):
+        if place is None or 248 <= place[1] <= 282:
+            break
+        # Towards y 266: D walks south (toward the door), A north.
+        key = "d" if place[1] > 266 else "a"
+        hop = max(2, int(abs(place[1] - 266) / 9))
+        kb.down(key)
+        player.wait(hop)
+        kb.up(key)
+        player.wait(25)
+        place = probe_place(player, kb)
+    run.check("the player stands in the doorway under the open door",
+              place is not None and 244 <= place[1] <= 284
+              and 192 <= place[0] <= 320,
+              f"at {place}")
+    mark = len(player.logs)
+    returning = wait_for(player, mark, "returning", 400)
+    blocked = wait_for(player, mark, "blocked by 0", 120)
+    run.check("the door starts back down on its timer", returning is not None,
+              returning or "no 'returning' line")
+    run.check("and is blocked by the player: the pusher refuses, rolls back "
+              "and the door holds",
+              blocked is not None, blocked or "no 'blocked' line")
+    player.wait(80)
+    held = not since(player, mark, "at start")
+    run.check("a second later the door has still not reached the floor",
+              held, "" if held else "the door reached the floor on the player")
+    shot = player.screenshot("door-held")
+    kb.down("a")
+    player.wait(40)
+    kb.up("a")
+    at_start = wait_for(player, mark, "at start", 300)
+    run.check("once the player steps out, the door finishes closing",
+              at_start is not None, at_start or "no 'at start' line")
+    save_moves(player)
+    run.check("the session stayed up", not player.errors)
+
+
+@scenario("button-relay", build="shipped")
+def button_relay(run):
+    """Guide S5 (#264): the range's button is a solid brick in the
+    wall. Walking into it tells the script; its sequence uses its
+    target, a relay, whose own sequence waits 250 ms and uses the
+    door. Routing by `target`, timing in the sequence."""
+    walk_session(run)
+    player = run.player
+    kb = player.page.keyboard
+    t0 = len(player.logs)
+    # East to about x 160, reading the place off the crouch probe.
+    kb.down("w")
+    player.wait(38)
+    kb.up("w")
+    player.wait(40)
+    place = probe_place(player, kb)
+    for _ in range(4):
+        if place is None or 140 <= place[0] <= 180:
+            break
+        key = "w" if place[0] < 160 else "s"
+        kb.down(key)
+        player.wait(max(2, int(abs(place[0] - 160) / 8)))
+        kb.up(key)
+        player.wait(25)
+        place = probe_place(player, kb)
+    run.check("the player is in front of the button, x 140 to 180",
+              place is not None and 140 <= place[0] <= 180, f"at {place}")
+    mark = len(player.logs)
+    kb.down("a")
+    pressed = wait_for(player, mark, "script: pressed", 120)
+    kb.up("a")
+    run.check("walking into the button tells the script",
+              pressed is not None, pressed or "no 'pressed' line")
+    player.wait(5)
+    early = since(player, mark, "opening")
+    run.check("the door does not open at once: the relay waits first",
+              not early, early[0] if early else "")
+    opening = wait_for(player, mark, "mover 70 opening", 60)
+    run.check("a quarter of a second later the relay uses the door",
+              opening is not None, opening or "no 'opening' line")
+    player.wait(30)
+    player.screenshot("door-by-button")
+    save_moves(player)
+    run.check("the session stayed up", not player.errors)
