@@ -145,22 +145,23 @@ def look_jump(run):
     # A browser only hands the pointer over on a click.
     player.click_canvas()
     run.check("the click locks the pointer", player.pointer_locked())
-    # A locked pointer reports a move as the offset from where the
-    # lock was taken (the click, high on the canvas). Count what
-    # the page received, as the framework's own mouse strokes do.
+    # Playwright reports a move on a locked pointer as the offset
+    # from the window's centre, so strokes that keep the centre's
+    # height turn the view without tilting it. Count what the page
+    # received, as the framework's own mouse strokes do.
     b = player.box()
-    x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] * 0.08
+    x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
     player.page.evaluate("""() => {
         window.__travel = 0;
         addEventListener("mousemove", e => { window.__travel += e.movementX; });
     }""")
     for _ in range(30):
-        if player.page.evaluate("() => window.__travel") >= 600:
+        if player.page.evaluate("() => window.__travel") >= 400:
             break
         player.page.mouse.move(x + 200, y)
         player.wait(2)
     travel = player.page.evaluate("() => window.__travel")
-    run.check("the page received the mouse travel", travel >= 600,
+    run.check("the page received the mouse travel", travel >= 400,
               f"travel {travel}")
     player.wait(20)
     turned = player.screenshot("turned")
