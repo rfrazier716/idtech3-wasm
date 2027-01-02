@@ -125,7 +125,7 @@ def build(m):
     # aims at. The ledge is out of reach of a jump (origin rises
     # 45.6), a jump in the air (+33) and a crouch in the air (+16).
     m.slab("jump_pad_marker", (-160, -172, -96, -108), 0, 4, "yellow", "trim")
-    m.box("pad_ledge", (-44, -186, 0), (48, -94, 96), "sandbox/gray_floor")
+    m.box("pad_ledge", (-44, -200, 0), (48, -60, 96), "sandbox/gray_floor")
 
     # Teleporter (guide S4): a purple marker at the east bay's
     # south-east corner, and another where the exit puts you down.

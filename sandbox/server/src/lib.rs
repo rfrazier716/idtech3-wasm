@@ -317,7 +317,8 @@ fn touch_triggers(
 /// game's own telemetry: the end-to-end scenarios read them to see
 /// a jump in the air or a dodge without reaching into the server.
 fn describe_moves(index: usize, moves: &Moves, mover: &Mover) -> Vec<String> {
-    let (z, vz) = (mover.body.origin[2], mover.body.velocity[2]);
+    let [x, y, z] = mover.body.origin;
+    let vz = mover.body.velocity[2];
     let mut lines = Vec::new();
     if moves.jumped {
         lines.push(format!("sandbox: client {index} jump, z {z:.0} vz {vz:.0}"));
@@ -334,8 +335,12 @@ fn describe_moves(index: usize, moves: &Moves, mover: &Mover) -> Vec<String> {
         ));
     }
     match moves.stance {
-        Some(true) => lines.push(format!("sandbox: client {index} crouch, z {z:.0}")),
-        Some(false) => lines.push(format!("sandbox: client {index} stand, z {z:.0}")),
+        Some(true) => lines.push(format!(
+            "sandbox: client {index} crouch, at {x:.0} {y:.0} {z:.0}"
+        )),
+        Some(false) => lines.push(format!(
+            "sandbox: client {index} stand, at {x:.0} {y:.0} {z:.0}"
+        )),
         None => {}
     }
     lines
@@ -507,7 +512,11 @@ impl ServerGame for SandboxServer {
             .note(on_ground, z_before, player.mover.body.origin[2])
             && rise >= 8.0
         {
-            report.push(format!("sandbox: client {index} landed, rise {rise:.0}"));
+            let at = player.mover.body.origin;
+            report.push(format!(
+                "sandbox: client {index} landed, rise {rise:.0}, at {:.0} {:.0} {:.0}",
+                at[0], at[1], at[2]
+            ));
         }
         // ANCHOR_END: think
         for line in report {
