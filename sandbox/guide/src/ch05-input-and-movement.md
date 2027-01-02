@@ -5,7 +5,8 @@ crosses the client, the host, the server, a shared routine and the
 client again, and we have to write the parts that belong to the game
 and leave the rest alone. By the end of this chapter the player walks,
 strafes, jumps and looks around on the range, and we will have felt
-something we do not like, which the next chapters try to fix.
+something we do not like. The fix is prediction, and this guide does
+not have it: see "What is still missing" below.
 
 ## Keys become commands
 
@@ -203,9 +204,13 @@ it when the server's answer differs. The routine is already written for
 it: it is in `shared`, it takes a trace rather than a world, and it
 owns no client or server state. What it lacks is a trace the client can
 call: the client has no way to ask the map a collision question yet, and
-we are not going to fake one with a floor. That is a feature of the
-engine still being built, and the prediction chapter begins where it
-ends.
+we are not going to fake one with a floor. The engine feature that
+gives it one is tracked in [issue
+#245](https://github.com/rfrazier716/idtech3-wasm/issues/245) and is not
+in the engine this book is built on. So the guide has no prediction
+chapter, and every chapter after this one is written for a client that
+draws only what the server last said. The delay you just felt is in the
+game all the way to the last page.
 
 Before that there is a range to walk through and a lot of it does
 nothing yet: the doors, the touch pad, the button and the hazard are

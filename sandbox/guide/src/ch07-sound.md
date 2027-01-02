@@ -191,7 +191,8 @@ half a second later a low thump.
 - **Prediction.** When the client moves the player before the server
   answers, a cue that waits for the snapshot will be late. The detector
   is a function of two numbers, so it can be fed whatever state the
-  client decides to trust, but we have not done that.
+  client decides to trust, but the client has no prediction to feed it
+  (see [chapter 12](ch12-the-course-timer.md)).
 - **Listening.** The test matches the sound against the speaker feed; a
   person has not been asked whether it sounds good.
 

@@ -15,3 +15,5 @@
 - [Jump pads and teleporters](ch09-jump-pads-and-teleporters.md)
 - [Touch triggers and map scripting](ch10-touch-triggers-and-map-scripting.md)
 - [Moving platforms and doors](ch11-moving-platforms-and-doors.md)
+- [The course timer](ch12-the-course-timer.md)
+- [Prediction]()

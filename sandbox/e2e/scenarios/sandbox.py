@@ -1092,6 +1092,24 @@ def timer(run):
               not since(player, 0, "hazard")
               and len(since(player, 0, "timer started")) == 3)
     run.check("the session stayed up", not player.errors)
+    # The best lives in the server and lasts as long as it does: a new
+    # session starts with nothing drawn, though a best of 13 seconds
+    # was set in the last one.
+    sessions = sum("session on maps/course.bsp" in l for l in player.logs)
+    player.key("Escape", 30)
+    player.wait(60)
+    player.key("c", 30)
+    for _ in range(60):
+        if sum("session on maps/course.bsp" in l for l in player.logs) > sessions:
+            break
+        player.wait(30)
+    player.wait(90)
+    fresh = player.screenshot("new-session")
+    run.check("a new session starts a new timer: none drawn, and the best "
+              "of the last session does not show",
+              sum("session on maps/course.bsp" in l for l in player.logs)
+              > sessions and top_right_text(fresh) < 0.004,
+              f"white {top_right_text(fresh):.4f}")
     save_moves(player)
 
 

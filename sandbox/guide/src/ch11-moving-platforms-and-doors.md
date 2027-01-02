@@ -223,7 +223,8 @@ is stated without softening.
   of the platform's travel, 4 units for a platform at 80 units a second.
   They are not reconciled: the client has no collision question it can
   ask, so it cannot move the player along with the platform between
-  snapshots. Correcting that is the prediction work of the next phase.
+  snapshots. Correcting that is prediction, which this guide does not have
+([chapter 12](ch12-the-course-timer.md) says what it waits for).
 - **No rotating movers.** Doors slide and platforms translate. The SDK
   has rotating doors, pendulums and trains; this game does not use them.
 - **A blocked mover waits.** It is a game policy, not the SDK's.
@@ -235,12 +236,13 @@ is stated without softening.
 - **No sounds and no area portals.** The pack has a `door.wav` that
   nothing plays, and the area mask still never changes.
 - **Hazard and checkpoints are the script's, and the script is the
-  server's.** There is no timer yet.
+  server's.** So is the timer of the next chapter.
 
 ## What is still missing
 
 The course can be finished and it cannot be timed. It can be ridden
-across a pit and the client cannot predict the ride. The next pieces are
-those two.
+across a pit and the client cannot predict the ride. The next chapter
+does the first: [a clock](ch12-the-course-timer.md) the server keeps and
+the HUD shows. The second waits on the engine.
 
 [See the full files at this commit](https://github.com/rfrazier716/idtech3-wasm/tree/6867027a/sandbox).

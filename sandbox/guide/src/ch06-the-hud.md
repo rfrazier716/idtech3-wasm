@@ -8,8 +8,9 @@ not the *world*: a crosshair at the middle, and some numbers. We call
 the lot the HUD, the heads-up display, and in this chapter we add a
 crosshair and a readout of the player's speed, position and footing.
 
-The course timer will go here as well, later. We do not draw one now:
-there is no timer to show.
+The course timer goes here as well, at the top right, but not yet: there
+is no timer to show until there is a course, and [chapter
+12](ch12-the-course-timer.md) adds both. We do not draw one now.
 
 ## Two kinds of drawing
 
@@ -162,9 +163,10 @@ region changes when the player moves, not that it says "319".
 ## What is still missing
 
 - **The timer.** The course and its timer come at the end of the phase.
-- **A reading of the text.** Nothing checks the words, only that the
-  region of the screen changes. A bug that printed the wrong number
-  would pass.
+- **A reading of the readout's text.** Nothing checks the words of this
+  readout, only that the region of the screen changes. A bug that
+  printed the wrong number would pass. (The timer's lines, in chapter 12,
+  are read back off the screen.)
 - **Widescreen.** We chose the anchors for a wide display and the `ui`
   crate documents the mapping, but we have only looked at the HUD in an
   800 by 600 window.
