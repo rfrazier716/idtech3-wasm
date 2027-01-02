@@ -251,8 +251,16 @@ impl SandboxServer {
         };
         player_i32(&mut ps, pw::EFLAGS, eflags);
         // ANCHOR: publish_timer
-        for (i, word) in player.timer.words().into_iter().enumerate() {
-            player_i32(&mut ps, pw::STATS + i, word);
+        let [state, start, elapsed, best] = player.timer.words();
+        player_i32(&mut ps, shared::timer::STATE, state);
+        for (first, ms) in [
+            (shared::timer::START, start),
+            (shared::timer::ELAPSED, elapsed),
+            (shared::timer::BEST, best),
+        ] {
+            for (i, word) in shared::timer::split(ms).into_iter().enumerate() {
+                player_i32(&mut ps, first + i, word);
+            }
         }
         // ANCHOR_END: publish_timer
         let seat = Seat::new(index as i32, MAX_SEATS as u32).expect("seat in range");

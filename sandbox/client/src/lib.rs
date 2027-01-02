@@ -117,6 +117,10 @@ pub fn new() -> Box<dyn ClientGame> {
 fn word_i32(words: &[Word], index: usize) -> i32 {
     words.get(index).map(|w| w.as_i32()).unwrap_or(0)
 }
+/// A time in milliseconds the server published in two words.
+fn read_time(words: &[Word], first: usize) -> i32 {
+    shared::timer::join(word_i32(words, first), word_i32(words, first + 1))
+}
 fn word_f32(words: &[Word], index: usize) -> f32 {
     words.get(index).map(|w| w.as_f32()).unwrap_or(0.0)
 }
@@ -424,9 +428,9 @@ impl ClientGame for SandboxClient {
         // ANCHOR: read_timer
         let timer_lines = timer::lines(
             word_i32(snapshot.player, shared::timer::STATE),
-            word_i32(snapshot.player, shared::timer::START),
-            word_i32(snapshot.player, shared::timer::ELAPSED),
-            word_i32(snapshot.player, shared::timer::BEST),
+            read_time(snapshot.player, shared::timer::START),
+            read_time(snapshot.player, shared::timer::ELAPSED),
+            read_time(snapshot.player, shared::timer::BEST),
             snapshot.server_time_ms,
         );
         // ANCHOR_END: read_timer

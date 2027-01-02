@@ -118,9 +118,15 @@ pub mod player_word {
 }
 
 // ANCHOR: timer_words
-/// The course timer as the server publishes it: four `stats` words.
+/// The course timer as the server publishes it: seven `stats` words.
 /// The server owns the clock and its arithmetic; the client reads
 /// these words and draws them, and never measures time itself.
+///
+/// The wire carries each `stats` word as a signed 16-bit short, as
+/// stock does for health and ammunition: a value past 32767 comes out
+/// the other end negative. A time in milliseconds is over that in
+/// half a minute, so each one travels as two words of 15 bits
+/// ([`split`]) and the client joins them again ([`join`]).
 pub mod timer {
     use super::player_word::STATS;
 
@@ -133,13 +139,49 @@ pub mod timer {
 
     /// One of `IDLE`, `RUNNING`, `FINISHED`.
     pub const STATE: usize = STATS;
-    /// Server time, in milliseconds, at which the run began.
+    /// Server time, in milliseconds, at which the run began (two
+    /// words: low, then high).
     pub const START: usize = STATS + 1;
-    /// The last finished run's time, in milliseconds.
-    pub const ELAPSED: usize = STATS + 2;
+    /// The last finished run's time, in milliseconds (two words).
+    pub const ELAPSED: usize = STATS + 3;
     /// The fastest finished run this session, in milliseconds, or 0
-    /// when no run has finished.
-    pub const BEST: usize = STATS + 3;
+    /// when no run has finished (two words).
+    pub const BEST: usize = STATS + 5;
+
+    const LOW_BITS: u32 = 15;
+    const LOW_MASK: i32 = (1 << LOW_BITS) - 1;
+
+    /// A time as the low and high words that carry it: 15 bits each,
+    /// so each survives the wire as a non-negative short. Good for
+    /// times up to 2^30 milliseconds, twelve days of server time.
+    pub fn split(ms: i32) -> [i32; 2] {
+        let ms = ms.max(0);
+        [ms & LOW_MASK, (ms >> LOW_BITS) & LOW_MASK]
+    }
+
+    /// The time [`split`] made, from its two words.
+    pub fn join(low: i32, high: i32) -> i32 {
+        (high & LOW_MASK) << LOW_BITS | (low & LOW_MASK)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_time_survives_a_trip_through_two_shorts() {
+            for ms in [0, 1, 32_767, 32_768, 65_536, 123_456, 3_600_000, (1 << 30) - 1] {
+                let [low, high] = split(ms);
+                assert!(low <= i16::MAX as i32 && high <= i16::MAX as i32);
+                assert_eq!(join(low as i16 as i32, high as i16 as i32), ms);
+            }
+        }
+
+        #[test]
+        fn a_negative_time_is_nothing() {
+            assert_eq!(split(-5), [0, 0]);
+        }
+    }
 }
 // ANCHOR_END: timer_words
 

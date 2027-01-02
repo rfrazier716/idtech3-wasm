@@ -739,12 +739,14 @@ def course_session(run, name="course"):
 
 
 def drive_course(run, player, tag="", dawdle=0, from_wall=False,
-                 restart=True):
+                 restart=True, expect_start=True):
     """The course from the start line to the loop by real keys (the
     `course` scenario's checks). `tag` prefixes each check and
     screenshot name, `dawdle` is frames spent standing on the far side
     of the second pit, `from_wall` starts from rest at the back wall of
-    the start bay, and `restart` goes on to cross the start line again."""
+    the start bay, `restart` goes on to cross the start line again, and
+    `expect_start` is false for a lap whose run began at the loop's
+    crossing of the line (the script ignores a second start)."""
     tag_name = "-" + tag.strip(": ").replace(" ", "-") if tag else ""
     kb = player.page.keyboard
     t0 = len(player.logs)
@@ -765,8 +767,9 @@ def drive_course(run, player, tag="", dawdle=0, from_wall=False,
     started = wait_for(player, t0, "course started", 60)
     land1 = wait_for(player, t0, "landed", 200)
     cp1 = wait_for(player, t0, "checkpoint 1", 60)
-    run.check(tag + "crossing the start line begins the run", started is not None,
-              started or "no 'course started' line")
+    if expect_start:
+        run.check(tag + "crossing the start line begins the run",
+                  started is not None, started or "no 'course started' line")
     run.check(tag + "a jump and a jump in the air clear the 272-wide pit",
               land1 is not None and "landed" in land1
               and cp1 is not None and not since(player, t0, "hazard"),
@@ -851,7 +854,9 @@ def drive_course(run, player, tag="", dawdle=0, from_wall=False,
     kb.up("a")
     kb.down("w")
     at_far = wait_for(player, mark, "mover 70 at far end", 90)
-    shot_door_open = player.screenshot("door-open" + tag_name)
+    # The picture takes real time, and the pad is a few steps on: the
+    # timed laps skip it so that the key is let go as the pad fires.
+    shot_door_open = None if tag else player.screenshot("door-open" + tag_name)
     run.check(tag + "the door finishes opening", at_far is not None,
               at_far or "no 'at far end' line")
 
@@ -881,6 +886,7 @@ def drive_course(run, player, tag="", dawdle=0, from_wall=False,
               looped or "no teleport line")
     if not restart:
         kb.up("w")
+        run.check(tag + "no hazard fired on the way round", no_hazard)
         return {"shot_mid": shot_mid, "shot_finish": shot_finish,
                 "finished": finished}
     # Back at the start bay, moving forward (the teleporter's exit
@@ -1023,32 +1029,51 @@ def timer(run):
                   "timer" in line for line in player.logs),
               f"white {top_right_text(shot0):.4f}")
 
-    laps = []
-    for n, (slow, label) in enumerate(((150, "lap 1: "), (0, "lap 2: "),
-                                       (150, "lap 3: ")), 1):
+    laps, shots = [], []
+    for n, (slow, label) in enumerate(((300, "lap 1: "), (0, "lap 2: "),
+                                       (300, "lap 3: ")), 1):
         mark = len(player.logs)
         got = drive_course(run, player, tag=label, dawdle=slow,
-                           from_wall=True, restart=False)
+                           from_wall=True, restart=n < 3, expect_start=n == 1)
         starts = since(player, mark, "timer started")
         stops = since(player, mark, "timer stopped")
-        run.check(label + "the server starts the clock once, at the start "
-                  "line, and stops it once, at the finish",
-                  len(starts) == 1 and len(stops) == 1,
-                  f"{len(starts)} starts, {len(stops)} stops")
+        # Lap 1 starts its own run and, crossing the line again after
+        # the loop, the next one's; lap 2 holds that one (running back
+        # over the line does not restart it) and starts the third at
+        # its loop; lap 3 only ends.
+        want = (2, 1, 0)[n - 1]
+        run.check(label + "the server stops the clock once, at the finish, "
+                  "and starts one only at a crossing of the line while idle",
+                  len(starts) == want and len(stops) == 1,
+                  f"{len(starts)} starts (want {want}), {len(stops)} stops")
         if not stops:
             return
         laps.append((stopped_ms(stops[0]), ", best" in stops[0]))
+        shots.append(got)
+
+    # Reading the screenshots takes seconds and the server's clock
+    # runs meanwhile, so it waits until the last lap has ended.
+    for n, ((ms, _), got) in enumerate(zip(laps, shots), 1):
+        label = f"lap {n}: "
         mid = read_hud_line(got["shot_mid"], 0, glyphs)
+        mid_best = read_hud_line(got["shot_mid"], 1, glyphs)
         end0 = read_hud_line(got["shot_finish"], 0, glyphs)
         end1 = read_hud_line(got["shot_finish"], 1, glyphs)
-        best = min(ms for ms, _ in laps)
+        best = min(m for m, _ in laps[:n])
+        prev = min((m for m, _ in laps[:n - 1]), default=None)
+        run.check(label + ("the running HUD shows no best while none is set"
+                           if prev is None else
+                           "the running HUD already shows the best so far"),
+                  mid_best == "BEST --" if prev is None
+                  else same_text(mid_best, f"BEST {format_ms(prev)}"),
+                  f"read {mid_best!r}")
         mid_ms = read_ms(mid) if mid.startswith("TIME ") else None
         run.check(label + "the HUD counts while the run is on: read "
                   "between 3 seconds and the lap's time",
-                  mid_ms is not None and 3000 < mid_ms < laps[-1][0], mid)
+                  mid_ms is not None and 3000 < mid_ms < ms, mid)
         run.check(label + "the HUD shows the server's time when it stops",
-                  same_text(end0, f"DONE {format_ms(laps[-1][0])}"),
-                  f"read {end0!r}, server {laps[-1][0]} ms")
+                  same_text(end0, f"DONE {format_ms(ms)}"),
+                  f"read {end0!r}, server {ms} ms")
         run.check(label + "the HUD shows the session best",
                   same_text(end1, f"BEST {format_ms(best)}"),
                   f"read {end1!r}, best {best} ms")
@@ -1063,7 +1088,7 @@ def timer(run):
     run.check("a lap takes the server's time, not the test's: between "
               "8 and 40 seconds", all(8000 < t < 40000 for t, _ in laps),
               str([t for t, _ in laps]))
-    run.check("no hazard and no second start in any lap",
+    run.check("no hazard in any lap, and three runs started in all",
               not since(player, 0, "hazard")
               and len(since(player, 0, "timer started")) == 3)
     run.check("the session stayed up", not player.errors)
