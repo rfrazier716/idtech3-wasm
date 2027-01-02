@@ -19,10 +19,11 @@ use client::{
     ClientCore, Effect, LifecycleCall, PakFacts, RedirectTarget, ScreenCall, ScreenFacts,
 };
 use contracts::{
-    Assets, ClientCapabilities, ClientCommands, Clock, CursorMode, CvarFlags, CvarHandle, CvarRead,
-    Cvars, DisplayConfig, Draw2d, Font, GameFault, Input, KeyCatcher, Log, ModelHandle, PointLight,
-    Scene, SceneEntity, SceneVertex, SceneView, ShaderHandle, SkinHandle, SnapshotCursor,
-    SnapshotView, Snapshots, Sound, SoundHandle, UserCmd, Vec3, Vfs,
+    Assets, ClientCapabilities, ClientCollision, ClientCommands, ClipTrace, Clock, Collider,
+    CursorMode, CvarFlags, CvarHandle, CvarRead, Cvars, DisplayConfig, Draw2d, Font, GameFault,
+    Input, KeyCatcher, Log, ModelHandle, PointLight, Scene, SceneEntity, SceneVertex, SceneView,
+    ShaderHandle, SkinHandle, SnapshotCursor, SnapshotView, Snapshots, Sound, SoundHandle,
+    TraceResult, UserCmd, Vec3, Vfs,
 };
 use netcode::transport::Transport;
 
@@ -101,6 +102,10 @@ pub struct ClientState {
     pub cgame_loaded: bool,
     #[cfg(feature = "legacy-qvm")]
     pub ui_loaded: bool,
+    /// The bounds (mins, maxs) the cgame last gave a temporary clip
+    /// model; its box handle names them until the next one.
+    #[cfg(feature = "legacy-qvm")]
+    pub clip_box: (Vec3, Vec3),
     /// The shell is (re)entering while a session is up: the app
     /// knows it from its server/loopback/demo legs, which the core
     /// session state alone does not carry on the loopback seat.
@@ -149,6 +154,8 @@ impl ClientState {
             cgame_loaded: false,
             #[cfg(feature = "legacy-qvm")]
             ui_loaded: false,
+            #[cfg(feature = "legacy-qvm")]
+            clip_box: ([0.0; 3], [0.0; 3]),
             shell_in_game: false,
             cursor_mode: CursorMode::default(),
             snapshot_lent: client::Snapshot::default(),
@@ -284,6 +291,9 @@ impl ClientCapabilities for ClientState {
     fn snapshots(&mut self) -> &mut dyn Snapshots {
         self
     }
+    fn collision(&mut self) -> &mut dyn ClientCollision {
+        self
+    }
     fn assets(&mut self) -> &mut dyn Assets {
         self
     }
@@ -405,6 +415,22 @@ impl Snapshots for ClientState {
             right: cmd.right,
             up: cmd.up,
         })
+    }
+}
+
+impl ClientCollision for ClientState {
+    fn trace(
+        &mut self,
+        request: &ClipTrace,
+        collider: &Collider,
+    ) -> Result<TraceResult, GameFault> {
+        super::clip::trace(self.services.native_clip(), request, collider)
+    }
+    fn point_contents(&mut self, point: Vec3, collider: &Collider) -> Result<i32, GameFault> {
+        super::clip::point_contents(self.services.native_clip(), point, collider)
+    }
+    fn inline_model_count(&mut self) -> u32 {
+        super::clip::inline_model_count(self.services.native_clip())
     }
 }
 

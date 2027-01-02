@@ -5,7 +5,7 @@
 mod common;
 
 use common::RecordingScene;
-use contracts::Plane;
+use contracts::{HitEntity, Plane};
 use vfx::{
     Billboard, BounceParams, DepthOrder, EffectPool, FadeCurve, FragmentMotion, ImpactFrame,
     MarkPoly, MarkPool, RibbonPoint, RibbonTrail, ScaleCurve, ShaderHandle, TraceResult,
@@ -130,7 +130,7 @@ fn hostile_inputs_do_not_panic() {
                 },
                 surface_flags: 0,
                 contents: 1,
-                entity_num: 1022,
+                entity: HitEntity::World,
             })
         },
     );

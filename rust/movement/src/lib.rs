@@ -59,7 +59,7 @@ mod water;
 
 pub use accel::{AccelMode, Friction, GroundFriction, accelerate, apply_friction};
 pub use clip::clip_velocity;
-pub use contracts::{TraceResult, Vec3};
+pub use contracts::{HitEntity, TraceResult, Vec3};
 pub use ground::{GroundParams, GroundState, correct_all_solid, ground_trace};
 pub use input::{
     CommandSlice, CommandSlices, MoveAxes, SliceLimits, cmd_scale, slice_command_time,

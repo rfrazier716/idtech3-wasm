@@ -15,7 +15,7 @@
 //!   activation below the suspended trap, as `VM_Call` recursion
 //!   lays it out in C ([`NestedScreen`]);
 //! - the trap families no native capability names (the legacy
-//!   set): client collision (`CG_CM_*`), file handles, the PC
+//!   set): `CG_CM_LOADMAP` and mark fragments, file handles, the PC
 //!   parser, cinematics, entity tokens, memory and math,
 //!   clipboard, client state, LAN cache. Their bodies stay
 //!   trap-shaped on the platform services

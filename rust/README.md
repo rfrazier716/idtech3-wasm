@@ -149,7 +149,7 @@ trap-shaped `RetainedServices` methods (`cgame_trap`, `ui_trap`)
 and guest hooks (`guest_call_hook`, `guest_trap_hook`,
 `guest_load_hook`, `guest_free_hook`), and the adapter's module
 bookkeeping on `ClientState`. `host-web` gates its legacy trap
-bodies behind the same feature (file handles, `CG_CM_*` collision,
+bodies behind the same feature (file handles, `CG_CM_LOADMAP` and mark fragments,
 PC parser including the botlib PC route, cinematics, math). Hosts
 depend on `runtime` with `default-features = false` and forward the
 feature.

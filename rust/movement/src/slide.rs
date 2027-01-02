@@ -2,7 +2,7 @@
 //! what it hits, and slide along creases; and the step-up variant that
 //! climbs ledges along the body's up direction.
 
-use contracts::TraceResult;
+use contracts::{HitEntity, TraceResult};
 
 use crate::math::{add, cross, dot, length, ma, normalize, reject, scale};
 use crate::{GroundState, KinematicBody, Sweep, Vec3, clip_velocity};
@@ -87,7 +87,7 @@ pub struct SlideReport {
     pub impact_speed: f32,
     /// Distance stepped along `up_normal`; zero for a plain slide.
     pub step_delta: f32,
-    touched: [i32; TOUCH_CAPACITY],
+    touched: [HitEntity; TOUCH_CAPACITY],
     touched_count: usize,
 }
 
@@ -98,28 +98,27 @@ impl SlideReport {
         stuck: false,
         impact_speed: 0.0,
         step_delta: 0.0,
-        touched: [0; TOUCH_CAPACITY],
+        touched: [HitEntity::None; TOUCH_CAPACITY],
         touched_count: 0,
     };
 
-    /// Distinct entity numbers (the trace's stock number word) the
-    /// sweeps hit, in first-hit order, the world's number included.
-    /// Reported only; nothing in this crate acts on them.
-    pub fn touched(&self) -> &[i32] {
+    /// Distinct things the sweeps hit, in first-hit order, the world
+    /// included. Reported only; nothing in this crate acts on them.
+    pub fn touched(&self) -> &[HitEntity] {
         &self.touched[..self.touched_count]
     }
 
-    /// Records a hit's entity, skipping duplicates and the stock "no
-    /// entity" number.
-    pub(crate) fn touch(&mut self, entity_num: i32) {
-        if entity_num == contracts::EntityNum::NONE.get() as i32 {
+    /// Records a hit's entity, skipping duplicates and
+    /// [`HitEntity::None`].
+    pub(crate) fn touch(&mut self, entity: HitEntity) {
+        if entity == HitEntity::None {
             return;
         }
-        if self.touched().contains(&entity_num) {
+        if self.touched().contains(&entity) {
             return;
         }
         if self.touched_count < TOUCH_CAPACITY {
-            self.touched[self.touched_count] = entity_num;
+            self.touched[self.touched_count] = entity;
             self.touched_count += 1;
         }
     }
@@ -134,8 +133,8 @@ impl SlideReport {
         if other.step_delta > self.step_delta {
             self.step_delta = other.step_delta;
         }
-        for &entity_num in other.touched() {
-            self.touch(entity_num);
+        for &entity in other.touched() {
+            self.touch(entity);
         }
     }
 }
@@ -227,7 +226,7 @@ where
         if hit.all_solid {
             report.clipped = true;
             report.stuck = true;
-            report.touch(hit.entity_num);
+            report.touch(hit.entity);
             velocity = reject(velocity, body.up_normal);
             end_velocity = velocity;
             break;
@@ -240,7 +239,7 @@ where
             break;
         }
         report.clipped = true;
-        report.touch(hit.entity_num);
+        report.touch(hit.entity);
         let impact = -dot(velocity, hit.plane.normal);
         if impact > report.impact_speed {
             report.impact_speed = impact;
@@ -386,7 +385,7 @@ where
         return Ok(plain_report);
     }
     if up_hit.fraction < 1.0 {
-        report.touch(up_hit.entity_num);
+        report.touch(up_hit.entity);
     }
     let climbed = dot(crate::math::sub(up_hit.end_pos, start_origin), up).max(0.0);
     stepped_body.origin = up_hit.end_pos;
@@ -410,7 +409,7 @@ where
             down_hit.plane.normal,
             params.slide.overclip,
         );
-        report.touch(down_hit.entity_num);
+        report.touch(down_hit.entity);
         report.clipped = true;
     }
 
@@ -444,18 +443,21 @@ mod tests {
     #[test]
     fn report_touch_dedupes_and_skips_none() {
         let mut report = SlideReport::EMPTY;
-        report.touch(5);
-        report.touch(1022);
-        report.touch(5);
-        report.touch(1023); // EntityNum::NONE
-        assert_eq!(report.touched(), &[5, 1022]);
+        report.touch(HitEntity::Entity(5));
+        report.touch(HitEntity::World);
+        report.touch(HitEntity::Entity(5));
+        report.touch(HitEntity::None);
+        assert_eq!(report.touched(), &[HitEntity::Entity(5), HitEntity::World]);
         let mut other = SlideReport::EMPTY;
-        other.touch(5);
-        other.touch(7);
+        other.touch(HitEntity::Entity(5));
+        other.touch(HitEntity::Entity(7));
         other.clipped = true;
         other.impact_speed = 42.0;
         report.merge(&other);
-        assert_eq!(report.touched(), &[5, 1022, 7]);
+        assert_eq!(
+            report.touched(),
+            &[HitEntity::Entity(5), HitEntity::World, HitEntity::Entity(7)]
+        );
         assert!(report.clipped);
         assert_eq!(report.impact_speed, 42.0);
     }
@@ -466,7 +468,7 @@ mod tests {
         // most ten hits; all ten distinct numbers must be reported.
         let mut report = SlideReport::EMPTY;
         for entity in 0..10 {
-            report.touch(entity);
+            report.touch(HitEntity::Entity(entity));
         }
         assert_eq!(report.touched().len(), 10);
     }

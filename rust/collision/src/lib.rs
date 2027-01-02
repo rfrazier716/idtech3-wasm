@@ -29,6 +29,7 @@ pub use load::LoadError;
 pub use map::{BOX, CAPSULE, CONTENTS_BODY, MapPlane, TempShape};
 pub use patch::{DebugPoly, DebugSurface, Oddity, PatchError};
 pub use space::{AreaError, HandleError, IndexError, LoadReport, Space};
+pub use sweep::entity_axes;
 pub use sweep::{
     DebugHit, Effort, Pose, Rules, Scratch, Sweep, SweepOutcome, Touched, Trace, TracePlane,
 };

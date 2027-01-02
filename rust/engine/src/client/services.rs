@@ -127,7 +127,7 @@ pub trait RetainedServices {
     /// AVI capture. Owner: 8.4.
     fn avi_frame(&mut self, args: FrameArgs) -> Step;
     /// One legacy-set cgame trap: the families no capability
-    /// names (file handles, client collision, the PC parser,
+    /// names (file handles, the guest's map load, the PC parser,
     /// cinematics, entity tokens, module math and memory), by
     /// stock number. Capability families never reach here: the
     /// adapter decodes them onto the contexts. Default is the C
@@ -278,6 +278,11 @@ pub trait RetainedServices {
         Ok(())
     }
     fn native_light_for_point(&mut self, _point: Vec3) -> Option<PointLight> {
+        None
+    }
+    /// The collision world [`contracts::ClientCollision`] queries;
+    /// `None` (no collision) answers as with no map loaded.
+    fn native_clip(&mut self) -> Option<super::ClipWorld<'_>> {
         None
     }
     /// No map loaded answers visible, as `CM_InViewPVS` does.

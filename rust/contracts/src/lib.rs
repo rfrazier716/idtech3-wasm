@@ -37,17 +37,19 @@ mod words;
 
 pub use abi::{EntityNum, UserCmd, Word};
 pub use client::{
-    Assets, ClientCapabilities, ClientCommands, ClientConstructor, ClientCtx, ClientGame,
-    ClientQuery, CursorMode, DisplayConfig, Draw2d, Font, Glyph, Input, KeyCatcher, KeyEvent,
-    LoadingProgress, LoadingStage, Menu, ModelHandle, PointLight, PointerEvent, Scene, SceneEntity,
-    SceneVertex, SceneView, SessionBeginInfo, SessionCtx, SessionEndInfo, SessionEndReason,
-    SessionFrame, ShaderHandle, ShellCtx, ShellFrame, ShellOutcome, ShellRequest, SkinHandle,
-    SnapshotCursor, SnapshotView, Snapshots, Sound, SoundHandle, StereoEye,
+    Assets, ClientCapabilities, ClientCollision, ClientCommands, ClientConstructor, ClientCtx,
+    ClientGame, ClientQuery, ClipTrace, Collider, CursorMode, DisplayConfig, Draw2d, EntitySolid,
+    Font, Glyph, Input, KeyCatcher, KeyEvent, LoadingProgress, LoadingStage, Menu, ModelHandle,
+    PointLight, PointerEvent, Scene, SceneEntity, SceneVertex, SceneView, SessionBeginInfo,
+    SessionCtx, SessionEndInfo, SessionEndReason, SessionFrame, ShaderHandle, ShellCtx, ShellFrame,
+    ShellOutcome, ShellRequest, SkinHandle, SnapshotCursor, SnapshotView, Snapshots, Sound,
+    SoundHandle, StereoEye,
 };
 pub use server::{
     Admission, Audience, Clock, Commands, ConnectInfo, CvarFlags, CvarHandle, CvarRead, Cvars,
-    Entity, EntityShared, FrameStep, InitInfo, Log, Net, Plane, RealTime, ServerCapabilities,
-    ServerConstructor, ServerCtx, ServerGame, TraceRequest, TraceResult, Vfs, World,
+    Entity, EntityShared, FrameStep, HitEntity, InitInfo, Log, Net, Plane, RealTime,
+    ServerCapabilities, ServerConstructor, ServerCtx, ServerGame, TraceRequest, TraceResult, Vfs,
+    World,
 };
 pub use words::{EntityWords, PlayerWords};
 

@@ -2982,6 +2982,27 @@ impl<G: Gpu + 'static> EngineComposition<G> {
         }
     }
 
+    /// The client's own copy of the level's collision data,
+    /// for a local or a remote server. A session cannot run
+    /// without it (its traces would hit nothing), so a map that
+    /// will not load drops to the menu, as stock `CM_LoadMap`
+    /// does.
+    fn load_client_collision(&mut self, map: &str, requests: &mut Vec<HostRequest>) -> bool {
+        let path = alloc::format!("maps/{map}.bsp");
+        let services = client_services::<G>(&mut self.client_host);
+        let loaded = services
+            .host
+            .read_named(&path)
+            .is_some_and(|bytes| services.load_collision(&bytes));
+        if !loaded {
+            let message = alloc::format!("CM_LoadMap: couldn't load {path}");
+            Self::log_req(requests, alloc::format!("ERROR: {message}"));
+            let step = self.client_host.error_drop(message.as_bytes());
+            self.settle_host_step(step, requests);
+        }
+        loaded
+    }
+
     /// Settle client-host raising requests: LoadMap loads
     /// BSP into collision and inits the cgame guest (the
     /// CL_InitCGame leg), RunCommand queues, local server
@@ -3011,11 +3032,8 @@ impl<G: Gpu + 'static> EngineComposition<G> {
         self.settle_effects_performed(effects, requests, true, false);
         for mapname in load_maps {
             let map = String::from_utf8_lossy(&mapname).into_owned();
-            if let Some(bytes) = client_services::<G>(&mut self.client_host)
-                .host
-                .read_named(&alloc::format!("maps/{map}.bsp"))
-            {
-                let _ = client_services::<G>(&mut self.client_host).load_collision(&bytes);
+            if !self.load_client_collision(&map, requests) {
+                continue;
             }
             match self.init_cgame_requests(requests) {
                 Ok(_) => Self::log_req(
@@ -3040,11 +3058,8 @@ impl<G: Gpu + 'static> EngineComposition<G> {
             match request {
                 ClientRequest::LoadMap { mapname } => {
                     let map = String::from_utf8_lossy(&mapname).into_owned();
-                    if let Some(bytes) = client_services::<G>(&mut self.client_host)
-                        .host
-                        .read_named(&alloc::format!("maps/{map}.bsp"))
-                    {
-                        let _ = client_services::<G>(&mut self.client_host).load_collision(&bytes);
+                    if !self.load_client_collision(&map, requests) {
+                        continue;
                     }
                     match self.init_cgame_requests(requests) {
                         Ok(_) => Self::log_req(
@@ -5534,6 +5549,26 @@ mod tests {
     }
 
     #[test]
+    fn a_level_load_without_collision_data_drops_before_the_game_starts() {
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        let load = || HostStep {
+            effects: Effects {
+                effects: Vec::new(),
+                step: None,
+            },
+            requests: alloc::vec![ClientRequest::LoadMap {
+                mapname: b"gone".to_vec()
+            }],
+            actions: Vec::new(),
+        };
+        let mut requests = Vec::new();
+        engine.settle_host_step(load(), &mut requests);
+        let logged = alloc::format!("{requests:?}");
+        assert!(logged.contains("couldn't load maps/gone.bsp"), "{logged}");
+        assert!(!logged.contains("cgame"), "{logged}");
+    }
+
+    #[test]
     fn composition_settles_subsystems_live() {
         let mut engine = Box::new(EngineComposition::new(StubGpu::default));
         let frame = FrameInput {
@@ -6359,7 +6394,7 @@ mod tests {
     /// `GuestServices` bodies a native game reaches (#127 review 1,
     /// B1): cvar and scene traps go through `CgameDispatch` over the
     /// composed client state, and land in the native_* bodies (the
-    /// scene counter and the cvar store); the CG_CM_* legacy set
+    /// scene counter and the cvar store); the legacy set
     /// stays trap-shaped on the services.
     #[cfg(feature = "legacy-qvm")]
     #[test]
@@ -6463,45 +6498,40 @@ mod tests {
                 .is_err(),
             "scene render is not a trap body on the services"
         );
-        // Collision traps settle on the composed world:
-        // no map loaded answers empty contents, zero
-        // inline models, visible in PVS, and a clear
-        // box trace written into the guest trace_t.
-        let services = &mut client_services::<StubGpu>(&mut engine.client_host);
+        // Collision query traps decode onto
+        // `ClientCollision`: no map loaded answers empty
+        // contents, zero inline models, and a clear box trace
+        // written into the guest trace_t.
+        let answered = runtime::client_game::CgameTrapStep::Answer;
         assert_eq!(
-            services
-                .cgame_trap(&Trap::new(23, &[8192, 0]), &mut guest)
-                .expect("point contents"),
-            0
+            decode(&mut engine, &Trap::new(23, &[8192, 0]), &mut guest),
+            answered(0)
         );
         assert_eq!(
-            services
-                .cgame_trap(&Trap::new(19, &[]), &mut guest)
-                .expect("inline models"),
-            0
+            decode(&mut engine, &Trap::new(19, &[]), &mut guest),
+            answered(0)
         );
         // Temp box handle, then box trace into 16384.
-        guest.set_float(8192, -16.0);
-        guest.set_float(8196, -16.0);
-        guest.set_float(8200, -16.0);
-        guest.set_float(8204, 16.0);
-        guest.set_float(8208, 16.0);
-        guest.set_float(8212, 16.0);
+        for (at, value) in [-16.0, -16.0, -16.0, 16.0, 16.0, 16.0]
+            .into_iter()
+            .enumerate()
+        {
+            guest.set_float(8192 + 4 * at as u32, value);
+        }
         assert_eq!(
-            services
-                .cgame_trap(&Trap::new(22, &[8192, 8204]), &mut guest)
-                .expect("temp box"),
-            255
+            decode(&mut engine, &Trap::new(22, &[8192, 8204]), &mut guest),
+            answered(255)
         );
-        services
-            .cgame_trap(
-                &Trap::new(25, &[16384, 8192, 8204, 8192, 8204, 0, -1]),
-                &mut guest,
-            )
-            .expect("box trace");
+        decode(
+            &mut engine,
+            &Trap::new(25, &[16384, 8192, 8204, 8192, 8204, 0, -1]),
+            &mut guest,
+        );
         assert_eq!(guest.float(16384 + 8), 1.0, "clear trace fraction");
-        assert!(services.collision_traps >= 4);
+        assert_eq!(guest.float(16384 + 12), 16.0, "a clear move ends at end");
         // Load model has no C case and drops loudly.
+        let services = &mut client_services::<StubGpu>(&mut engine.client_host);
+        assert!(services.collision_traps >= 2);
         assert!(
             services
                 .cgame_trap(&Trap::new(21, &[8192]), &mut guest)

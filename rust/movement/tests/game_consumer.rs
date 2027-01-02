@@ -7,7 +7,8 @@
 //! world to hit.
 
 use contracts::{
-    Entity, EntityNum, GameFault, Plane, PlayerWords, Seat, TraceRequest, TraceResult, Vec3, World,
+    Entity, EntityNum, GameFault, HitEntity, Plane, PlayerWords, Seat, TraceRequest, TraceResult,
+    Vec3, World,
 };
 use movement::{
     AccelMode, Friction, GroundFriction, GroundParams, GroundState, KinematicBody, MoveAxes,
@@ -189,7 +190,7 @@ impl World for FakeWorld {
                     plane: *closest,
                     surface_flags: brush.surface_flags,
                     contents: brush.contents,
-                    entity_num: brush.entity_num,
+                    entity: HitEntity::from_word(brush.entity_num),
                 }
             } else {
                 let mut enter = 0.0f32;
@@ -232,7 +233,7 @@ impl World for FakeWorld {
                     plane: hit_plane,
                     surface_flags: brush.surface_flags,
                     contents: brush.contents,
-                    entity_num: brush.entity_num,
+                    entity: HitEntity::from_word(brush.entity_num),
                 }
             };
             if best
@@ -250,7 +251,7 @@ impl World for FakeWorld {
             plane: Plane::default(),
             surface_flags: 0,
             contents: 0,
-            entity_num: EntityNum::NONE.get() as i32,
+            entity: HitEntity::None,
         }))
     }
     fn point_contents(&mut self, point: Vec3, pass_entity: i32) -> Result<i32, GameFault> {
@@ -333,7 +334,7 @@ fn walking_ground() -> GroundState {
         on_ground: true,
         walking: true,
         plane_normal: UP,
-        entity_num: WORLD_NUM,
+        entity: HitEntity::World,
         surface_flags: 0,
     }
 }
@@ -531,7 +532,7 @@ fn wall_slide_preserves_tangential_velocity() {
     assert_eq!(who.body.velocity[1], 300.0);
     assert!(report.clipped && !report.stuck);
     assert!((report.impact_speed - 400.0).abs() < 1e-3);
-    assert_eq!(report.touched(), &[WORLD_NUM]);
+    assert_eq!(report.touched(), &[HitEntity::World]);
 }
 
 #[test]
@@ -882,7 +883,7 @@ fn ground_detection_walkable_vs_steep() {
     .unwrap();
     assert!(ground.on_ground && ground.walking, "{ground:?}");
     assert!((ground.plane_normal[2] - 0.8660254).abs() < 1e-5);
-    assert_eq!(ground.entity_num, WORLD_NUM);
+    assert_eq!(ground.entity, HitEntity::World);
 
     // 50-degree slope: normal z 0.643 < 0.7, ground but not walkable.
     let mut world = FakeWorld::default();
@@ -927,7 +928,7 @@ fn ground_reports_entity_and_surface() {
     )
     .unwrap();
     assert!(ground.on_ground && ground.walking);
-    assert_eq!(ground.entity_num, 37);
+    assert_eq!(ground.entity, HitEntity::Entity(37));
     assert_eq!(ground.surface_flags, 0x1234);
 }
 
@@ -993,7 +994,7 @@ fn touched_entities_reported_not_acted_on() {
         up: 0,
     };
     let reports = think(&mut world, &mut who, &cmd).unwrap();
-    let mut touched: Vec<i32> = Vec::new();
+    let mut touched: Vec<HitEntity> = Vec::new();
     for report in &reports {
         for &entity in report.touched() {
             if !touched.contains(&entity) {
@@ -1001,8 +1002,14 @@ fn touched_entities_reported_not_acted_on() {
             }
         }
     }
-    assert!(touched.contains(&12), "touched {touched:?}");
-    assert!(touched.contains(&13), "touched {touched:?}");
+    assert!(
+        touched.contains(&HitEntity::Entity(12)),
+        "touched {touched:?}"
+    );
+    assert!(
+        touched.contains(&HitEntity::Entity(13)),
+        "touched {touched:?}"
+    );
     assert!(
         who.body.origin[0] <= 145.1,
         "stopped at entity 13: {:?}",

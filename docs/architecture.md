@@ -447,8 +447,10 @@ section is the contract.
   trap onto the same contexts a native game gets, so a QVM trap and a
   native call run one implementation. Only the legacy set stays
   trap-shaped on the services, behind the `legacy-qvm` feature: file
-  handles, `CG_CM_*` collision, PC parser, cinematics, entity tokens,
-  memory and math, clipboard, client state, LAN cache. The adapter
+  handles, the cgame's own `CG_CM_LOADMAP` and mark fragments, PC parser, cinematics, entity tokens,
+  memory and math, clipboard, client state, LAN cache. The other
+  `CG_CM_*` traps decode onto `ClientCollision`, which sweeps each
+  shape as the server does; the adapter keeps the clip handles. The adapter
   also keeps the module plumbing (`EXEC_NOW`/`EXEC_INSERT`,
   `*_UPDATESCREEN`, the glconfig and gamestate images, the LAN
   browser) on `ClientState`, reached through `ClientCtx::legacy`.

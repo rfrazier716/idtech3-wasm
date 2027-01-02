@@ -1271,7 +1271,7 @@ fn write_trace(guest: &mut dyn GuestAccess, at: u32, trace: &TraceResult) {
     guest.set_byte(at.wrapping_add(43), 0);
     guest.set_word(at.wrapping_add(44), trace.surface_flags);
     guest.set_word(at.wrapping_add(48), trace.contents);
-    guest.set_word(at.wrapping_add(52), trace.entity_num);
+    guest.set_word(at.wrapping_add(52), trace.entity.word());
 }
 
 /// `usercmd_t` guest layout (24 bytes, verified 2026-12-24):

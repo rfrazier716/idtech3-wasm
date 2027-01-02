@@ -253,7 +253,7 @@ impl ServerGame for Linker {
             .entities_in_box([0.0, -16.0, -16.0], [128.0, 16.0, 16.0], 16);
         let line = format!(
             "hit {} at {:.3}, {} in box, probe_cvar {}",
-            hit.entity_num,
+            hit.entity.word(),
             hit.fraction,
             found.len(),
             ctx.cvars().integer(b"probe_cvar")

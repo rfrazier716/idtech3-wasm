@@ -37,8 +37,8 @@ use abi::{EntityNum, UserCmd, Word};
 use collision::{Bounds as ClipBounds, Rules, Scratch, Space, Sweep, Trace, Vec3 as ClipVec3};
 use contracts::{
     Audience, Clock, Commands, CvarFlags, CvarHandle, CvarRead, Cvars, Entity, EntityWords,
-    GameFault, Log, Net, Plane, PlayerWords, RealTime, Seat, ServerCapabilities, TraceRequest,
-    TraceResult, Vec3, Vfs, World,
+    GameFault, HitEntity, Log, Net, Plane, PlayerWords, RealTime, Seat, ServerCapabilities,
+    TraceRequest, TraceResult, Vec3, Vfs, World,
 };
 use server::{
     Bounds, Collision, DropStep, EntityFields, Found, GuestEntities, GuestLayout, NAME_LIMIT,
@@ -1097,7 +1097,7 @@ fn trace_result(trace: Trace) -> TraceResult {
         },
         surface_flags: trace.surface_flags,
         contents: trace.contents,
-        entity_num: trace.entity_num,
+        entity: HitEntity::from_word(trace.entity_num),
     }
 }
 

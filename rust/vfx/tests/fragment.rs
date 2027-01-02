@@ -19,7 +19,7 @@
 mod common;
 
 use common::{PlaneWorld, lcg_f32};
-use contracts::Plane;
+use contracts::{HitEntity, Plane};
 use vfx::{
     BounceParams, FragmentMotion, FragmentOutcome, TraceResult, Trajectory, TrajectoryKind, Vec3,
     reflect_velocity, step_fragment,
@@ -367,7 +367,7 @@ fn hit(normal: Vec3, all_solid: bool) -> TraceResult {
         },
         surface_flags: 0,
         contents: 1,
-        entity_num: 1022,
+        entity: HitEntity::World,
     }
 }
 
@@ -494,7 +494,7 @@ fn resting_makes_no_trace() {
                 plane: Plane::default(),
                 surface_flags: 0,
                 contents: 0,
-                entity_num: 1023,
+                entity: HitEntity::None,
             })
             .map(|mut t| {
                 t.end_pos = s;
@@ -561,7 +561,7 @@ fn bounced_hands_back_the_whole_trace() {
     let mut trace = hit([0.0, 0.0, 1.0], false);
     trace.surface_flags = 0x4000;
     trace.contents = 0x2000;
-    trace.entity_num = 42;
+    trace.entity = HitEntity::Entity(42);
     let mut frag = gravity_motion([0.0, 0.0, 10.0], [0.0, 0.0, -100.0], 0, 0.5);
     let drawn = frag.pos.base;
     let outcome = step_fragment(
