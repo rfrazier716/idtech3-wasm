@@ -1057,7 +1057,7 @@ class ProductHarnessArtifacts(unittest.TestCase):
         page.write_text(debug)
         errors = g.check_product_page(self.repo, page)[0]
         # queueCommand lives in the debug worker, tested below.
-        for needle in ("URLSearchParams", "__rawHost", "harness"):
+        for needle in ("URLSearchParams", "__rawHost", "__rageShake", "capture.js", "harness"):
             self.assertTrue(any(needle in e for e in errors), (needle, errors))
 
     def test_product_worker_hooks_rejected(self):
@@ -1069,5 +1069,16 @@ class ProductHarnessArtifacts(unittest.TestCase):
         (self.dir / "engine-worker.js").write_text(
             (ROOT / "web/engine-worker-debug.js").read_text())
         errors = g.check_product_page(self.repo, page)[0]
-        for needle in ("queueCommand", "harness"):
+        for needle in ("queueCommand", "harness", "jank.js", "capture.js"):
             self.assertTrue(any("engine-worker.js" in e and needle in e for e in errors), (needle, errors))
+
+    def test_product_jank_and_capture_files_rejected(self):
+        page = self.dir / "raw.html"
+        page.write_text((ROOT / "web/raw.html").read_text())
+        for name in g.FORBIDDEN_PRODUCT_FILES:
+            with self.subTest(name=name):
+                extra = self.dir / name
+                extra.write_text("// debug only\n")
+                errors = g.check_product_page(self.repo, page)[0]
+                self.assertTrue(any(name in e for e in errors), (name, errors))
+                extra.unlink()

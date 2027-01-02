@@ -1050,12 +1050,15 @@ def check_product_harness_absent(repo: Repo, wasm: Path):
 PAGE_HOOKS = (("URLSearchParams", "reads URL parameters"),
               ("location.search", "reads URL parameters"),
               ("__rawHost", "exposes the test global"),
+              ("__rageShake", "exposes debug capture global"),
+              ("jank.js", "imports debug jank monitor"),
+              ("capture.js", "imports debug capture bundle"),
               ("queueCommand", "queues console commands"),
               ("harness", "names the harness"))
 
 
-PAGE_COMPANIONS = ("engine-worker.js", "engine-worker-core.js", "engine-client.js",
-                   "jank.js", "capture.js")
+PAGE_COMPANIONS = ("engine-worker.js", "engine-worker-core.js", "engine-client.js")
+FORBIDDEN_PRODUCT_FILES = ("jank.js", "capture.js")
 
 
 def check_product_page(repo: Repo, page: Path):
@@ -1067,6 +1070,10 @@ def check_product_page(repo: Repo, page: Path):
     # product. The debug build installs its own worker under the
     # product worker's name and fails here the same way.
     errors = []
+    for name in FORBIDDEN_PRODUCT_FILES:
+        if (page.parent / name).is_file():
+            errors.append(
+                f"{name} is in {page.parent.name}/; jank and capture tracking belong only in dist-debug/")
     for name in (page.name, *PAGE_COMPANIONS):
         path = page.parent / name
         if not path.is_file():

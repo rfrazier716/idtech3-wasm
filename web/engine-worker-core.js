@@ -24,8 +24,6 @@
 // so event stamps from the page and the engine's frame time
 // are in one timeline.
 import { loadHost, attachBrowserHost, DOM_REQUEST_TYPES } from "./host.js";
-import { createJankMonitor, formatJankEvent } from "./jank.js";
-import { createCapture } from "./capture.js";
 
 /// Fold one drained page frame into another, as the old page
 /// loop folded frames the boot hold kept back.
@@ -48,7 +46,14 @@ export function mergeFrame(into, input) {
 /// the debug build adds its hooks without the product worker
 /// carrying them (engine-worker-debug.js); the product passes
 /// none. An extension may define:
+///   onBoot(ctx)                   before attachBrowserHost
 ///   onInit(init, engine)          after the module loads
+///   onLog(text, frames)           each engine log line
+///   onPresent(engine)             synchronously inside Present
+///   onFrameBegin(queueDepth)      start of runFrame
+///   onInput(frame, events)        drained input events
+///   onPhase(name)                 frame phase boundary
+///   onFrameEnd()                  end of frame work
 ///   onMessage(message, engine)    any message the core does
 ///                                 not know; may return a
 ///                                 promise
@@ -63,10 +68,9 @@ export function mergeFrame(into, input) {
 ///                                 the worker's animation frame
 ///   persistenceFact: false        keep the storage persistence
 ///                                 fact out of the console
-///   onReadRange(handle, offset, len, got)
+///   onReadRange(handle, offset, len, got, durationMs)
 ///                                 each synchronous pack read
 ///   onFrameDone(info)             called after endFrame (debug telemetry)
-///   captureEntries()              extra entries for capture bundles
 ///   takeExtra()                   a value to carry on the
 ///                                 next frame message
 export function startEngineWorker(extension = null) {
@@ -86,14 +90,6 @@ export function startEngineWorker(extension = null) {
   let lastLog = "";
   let menuActive = false;
   let stopped = false;
-  // Jank monitor and rage-shake capture (#219/#220) live here,
-  // with the frame loop, the log requests, the input stream and
-  // the synchronous pack reads they attribute. The page owns
-  // only the triggers (Enter five times, window.__rageShake)
-  // and the download; bundles cross back as messages.
-  let jank = null;
-  let capture = null;
-  let pendingShot = null;
   let useTimerPacing = extension?.timerPacing === true;
 
   const fail = (error) => {
@@ -116,61 +112,16 @@ export function startEngineWorker(extension = null) {
     size = init.size ?? null;
     if (init.timerPacing === false) useTimerPacing = false;
     const canvas = init.canvas;
-    jank = createJankMonitor({
-      onEvent: (event) => {
-        const line = formatJankEvent(event);
-        capture?.recordConsole(line, frames);
-        console.log(line);
-      },
-    });
-    capture = createCapture({
-      jank,
-      // The drawing buffer is not preserved: park the request
-      // and fulfill it in runFrame right after the frame's
-      // requests execute, while the buffer holds the frame.
-      screenshot: () => new Promise((resolve) => {
-        pendingShot = resolve;
-        setTimeout(() => {
-          if (pendingShot === resolve) { pendingShot = null; resolve(null); }
-        }, 2000);
-      }),
-      facts: () => {
-        const gl = engine?.browserHost.gl?.();
-        const debugInfo = gl?.getExtension?.("WEBGL_debug_renderer_info");
-        return {
-          userAgent: scope.navigator?.userAgent ?? null,
-          canvas: [canvas.width, canvas.height],
-          gpuRenderer: debugInfo
-            ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : null,
-          gpuVendor: debugInfo
-            ? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) : null,
-          frames,
-          presents,
-          build: "raw host shell; no build identifier is stamped " +
-            "into the page yet",
-          map: "not available in the shell",
-        };
-      },
-      extraEntries: () => extension?.captureEntries?.() ?? [],
-      onAutoBundle: (bundle) => {
-        const copy = bundle.bytes.slice();
-        scope.postMessage(
-          { type: "rageShakeAutoBundle", filename: bundle.filename,
-            reason: bundle.reason, manifest: bundle.manifest, bytes: copy },
-          [copy.buffer]);
-      },
-      // Human/auto-download bundles cross to the page, which
-      // owns the download; api bundles return in the reply.
-      download: (filename, bytes) => {
-        const copy = bytes.slice();
-        scope.postMessage(
-          { type: "rageShakeBundle", filename, bytes: copy },
-          [copy.buffer]);
-      },
+    extension?.onBoot?.({
+      canvas,
+      scope,
+      engine: () => engine,
+      frames: () => frames,
+      presents: () => presents,
     });
     const browserHost = attachBrowserHost(canvas, {
       onLog: (text) => {
-        capture.recordConsole(text, frames);
+        extension?.onLog?.(text, frames);
         console.log(text);
       },
       // A worker has no window or document: the page owns those
@@ -185,14 +136,12 @@ export function startEngineWorker(extension = null) {
         types: DOM_REQUEST_TYPES,
         send: (request) => outbox.push(request),
       },
-      onPresent: () => {
-        if (!pendingShot) return;
-        const resolve = pendingShot;
-        pendingShot = null;
-        captureFramePng().then(resolve, () => resolve(null));
-      },
+      onPresent: extension?.onPresent
+        ? () => extension.onPresent(engine)
+        : undefined,
     });
     const storage = browserHost.storage;
+    const observeRead = extension?.onReadRange;
     let host = null;
     host = await loadHost(init.wasmUrl, {
       clock: { now_ms: () => realClock() >>> 0 },
@@ -200,17 +149,12 @@ export function startEngineWorker(extension = null) {
         // The module's synchronous pack read: a fresh view of
         // its memory for this call (growth detaches old ones).
         read_range(handle, offset, ptr, len) {
-          const started = performance.now();
+          const started = observeRead ? performance.now() : 0;
           const dst = new Uint8Array(host.memory.buffer, ptr, len);
           const got = storage.readRange(handle, offset, dst);
-          // Real storage-read attribution (#219 via #168): the
-          // read names its pack handle, offset, size, duration.
-          jank?.recordStorageRead({
-            pack: `handle-${handle}`, offset,
-            bytes: got > 0 ? got : len,
-            durationMs: performance.now() - started,
-          });
-          extension?.onReadRange?.(handle, offset, len, got);
+          if (observeRead) {
+            observeRead(handle, offset, len, got, performance.now() - started);
+          }
           return got;
         },
       },
@@ -227,8 +171,7 @@ export function startEngineWorker(extension = null) {
   /// and the step's requests. Returns false while the
   /// extension holds the frame back.
   async function runFrame(now = realClock()) {
-    jank?.beginFrame(performance.now(),
-      pagePending?.events?.length ?? 0);
+    extension?.onFrameBegin?.(pagePending?.events?.length ?? 0);
     const own = engine.browserHost.drainFrame(now);
     const page = pagePending;
     pagePending = null;
@@ -245,13 +188,13 @@ export function startEngineWorker(extension = null) {
     };
     held = mergeFrame(held, merged);
     if (extension?.hold?.(held, engine)) {
-      jank?.endFrame();
+      extension?.onFrameEnd?.();
       return false;
     }
     const input = held;
     held = null;
-    capture?.recordInput(frames + 1, input.events);
-    jank?.markPhase("drain");
+    extension?.onInput?.(frames + 1, input.events);
+    extension?.onPhase?.("drain");
     if (dmaPos !== null) engine.host.noteDma(dmaPos);
     engine.host.queueFrame(input);
     frames++;
@@ -268,22 +211,16 @@ export function startEngineWorker(extension = null) {
       }
       if (request.type === "Fatal") fatal = request.fault;
     }
-    jank?.markPhase("step");
+    extension?.onPhase?.("step");
     extension?.observe?.(requests, engine);
     await engine.browserHost.executeRequests(requests);
-    jank?.markPhase("execute");
-    if (pendingShot) {
-      const resolve = pendingShot;
-      pendingShot = null;
-      canvasShot().then(resolve, () => resolve(null));
-    }
-    jank?.endFrame();
+    extension?.onPhase?.("execute");
+    extension?.onFrameEnd?.();
     presents = engine.browserHost.presentCount();
     extension?.onFrameDone?.({
       engine,
       frames,
       presents,
-      jankFrame: jank?.lastFrame?.() ?? null,
       requestsCount: requests.length,
       logCount,
     });
@@ -305,58 +242,6 @@ export function startEngineWorker(extension = null) {
       extra: extension?.takeExtra?.() ?? null,
     }, transfer);
     return true;
-  }
-
-  function captureFramePng() {
-    const gl = engine?.browserHost?.gl?.();
-    const canvas = engine?.canvas;
-    if (gl && canvas && canvas.width > 0 && canvas.height > 0 &&
-        typeof gl.readPixels === "function") {
-      try {
-        const w = canvas.width;
-        const h = canvas.height;
-        const pixels = new Uint8Array(w * h * 4);
-        const prevFb = gl.getParameter(gl.FRAMEBUFFER_BINDING);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, prevFb);
-        // WebGL rows are bottom-to-top; flip vertically for PNG.
-        const copy = new OffscreenCanvas(w, h);
-        const ctx = copy.getContext("2d");
-        const img = ctx.createImageData(w, h);
-        const rowBytes = w * 4;
-        for (let y = 0; y < h; y++) {
-          const src = (h - 1 - y) * rowBytes;
-          img.data.set(pixels.subarray(src, src + rowBytes), y * rowBytes);
-        }
-        ctx.putImageData(img, 0, 0);
-        return Promise.race([
-          copy.convertToBlob({ type: "image/png" }),
-          new Promise((resolve) => setTimeout(() => resolve(null), 5000)),
-        ]).then((blob) => blob ? new Uint8Array(blob.arrayBuffer()) : null)
-          .then(null, () => null);
-      } catch {
-        // Fall through to bitmap capture.
-      }
-    }
-    return canvasShot();
-  }
-
-  async function canvasShot() {
-    const canvas = engine?.canvas;
-    if (!canvas?.transferToImageBitmap) return null;
-    // Snapshot the drawn frame as a bitmap, then encode from a
-    // 2d canvas: convertToBlob on the WebGL canvas itself can
-    // stall the worker thread under software GL.
-    const bitmap = canvas.transferToImageBitmap();
-    const copy = new OffscreenCanvas(bitmap.width, bitmap.height);
-    copy.getContext("2d").drawImage(bitmap, 0, 0);
-    bitmap.close?.();
-    const blob = await Promise.race([
-      copy.convertToBlob({ type: "image/png" }),
-      new Promise((resolve) => setTimeout(() => resolve(null), 5000)),
-    ]);
-    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
   }
 
   function loop() {
@@ -390,35 +275,6 @@ export function startEngineWorker(extension = null) {
           if (message.size) size = message.size;
           if (message.dmaPos !== null && message.dmaPos !== undefined) dmaPos = message.dmaPos;
           return;
-        case "rageShake": {
-          const reply = (fields, transfer = []) =>
-            scope.postMessage(
-              { type: "reply", seq: message.seq, ...fields }, transfer);
-          if (message.action === "trigger") {
-            let bundle;
-            try {
-              bundle = await capture.trigger(
-                message.reason ?? "api", message.note);
-            } catch (error) {
-              reply({ error: String(error?.message ?? error) });
-              return;
-            }
-            // A copy crosses; the retained bundle stays whole
-            // for stats and any later pull.
-            const bytes = bundle.bytes.slice();
-            reply({ bundle: { filename: bundle.filename,
-              reason: bundle.reason, note: bundle.note,
-              manifest: bundle.manifest, bytes } },
-              [bytes.buffer]);
-          } else if (message.action === "setAutoJank") {
-            reply({ autoJank: capture.setAutoJank(message.config ?? {}) });
-          } else if (message.action === "stats") {
-            reply({ stats: capture.stats() });
-          } else {
-            throw new Error(`rageShake: unknown action ${message.action}`);
-          }
-          return;
-        }
         case "unload":
           stopped = true;
           engine?.browserHost.storage?.closeAll?.();

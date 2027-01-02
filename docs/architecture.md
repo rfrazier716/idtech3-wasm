@@ -94,25 +94,31 @@ the reason and its numbers in the console.
 - A short read, an I/O error or a bad range answers the module with a
   negative code that becomes a read error, never a crash.
 
-Frame jank detection and rage-shake capture live in the engine
-worker, with the frame loop they measure (`web/jank.js`,
-`web/capture.js`). The monitor times the drain, step and execute
-phases of each frame against a rolling median baseline and emits
-one structured console line per hitch episode, naming the dominant
-phase, the input queue depth and the longest synchronous pack read
-(`storage.read_range` is timed into the recorder, so real reads
-attribute by pack handle, offset and duration). Capture keeps
-bounded rings of console lines (the logcat: every engine log line
-with frame and timestamp), input events, frame times and jank
-events, and freezes them into a local zip bundle with a screenshot
-of the drawn frame and browser/GPU facts. Triggers funnel into one
-entry point: Enter five times on the page, `window.__rageShake`
-for players and automation, and auto-dump on jank events when
-automation enables it (off by default, cooldown-limited, bundle
-bytes pullable through the API instead of downloads). The bundle
-never uploads and carries no pack bytes; the in-game `rageshake`
-console command has no shell path yet and a replayable demo
-segment is not captured, both named in the bundle manifest.
+Frame jank detection and rage-shake capture live only in the debug
+build (`dist-debug/`, `web/engine-worker-debug.js`, `web/raw-debug.html`,
+`web/jank.js`, `web/capture.js`); the product build (`dist/`) strips
+them so release frames carry zero timing, ring-buffer, or screenshot
+overhead, enforced by `tools/check-rust-guardrails.py product`. The
+monitor times the drain, step and execute phases of each frame against
+a rolling median baseline (300-frame / 5 s ring), classifies episodes
+into `engine_work`, `storage_io`, or `scheduler_jitter`, and emits one
+structured console line per hitch episode naming the dominant phase,
+the input queue depth and the longest synchronous pack read
+(`storage.read_range` is timed into the recorder, attributing by pack
+path, offset and duration). Capture keeps bounded rings of console
+lines (the logcat: every engine log line with frame and timestamp),
+input events, frame times, jank events, and optional per-frame engine
+telemetry (`engine.jsonl` under `?telemetry=1`), and freezes them into
+a local zip bundle with a synchronous `gl.readPixels` screenshot taken
+inside `Present` and browser/GPU facts. Triggers funnel into one entry
+point: Enter five times on the debug page, `window.__rageShake` /
+`window.__rawHost.rageShake` for automation, and auto-dump on jank
+events when automation enables it (off by default, cooldown and
+sliding `maxPerMinute` limited, streamed to the page via
+`takeAutoBundles()` or local `--serve` upload instead of downloads).
+The in-game `rageshake` console command has no shell path yet and a
+replayable demo segment is not captured, both named in the bundle
+manifest.
 
 ![Boot menu from the E2E run that first produced jank lines](images/jank-boot-menu.jpg)
 

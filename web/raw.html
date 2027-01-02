@@ -21,12 +21,10 @@
 // audio device, and posts them to the worker (engine-client.js).
 // The composition requests the baseoa packs through storage
 // fetch on its first step and loads the UI guest when they
-// land. This page takes no URL parameters and exposes no
-// test hooks: those live only in the debug build page
-// (web/raw-debug.html, tools/build.sh --debug). The one
-// global is window.__rageShake, the documented capture
-// surface for players and automation (#220); Enter five
-// times triggers the same bundle.
+// land. This page takes no URL parameters, carries no jank or
+// capture tracking, and exposes no globals: those live only in
+// the debug build (web/raw-debug.html, web/engine-worker-debug.js,
+// tools/build.sh --debug).
 import { startEngine } from "./engine-client.js";
 
 const status = document.getElementById("status");
@@ -37,9 +35,7 @@ const canvas = document.getElementById("game");
 navigator.storage?.persist?.().catch(() => {});
 let lastFrames = 0;
 try {
-  const engine = startEngine(canvas, {
-    promptNote: () => window.prompt(
-      "Rage-shake captured. What felt wrong? (optional)"),
+  startEngine(canvas, {
     onMessage(message) {
       if (message.type === "ready") {
         canvas.focus();
@@ -68,7 +64,6 @@ try {
       status.hidden = false;
     },
   });
-  window.__rageShake = engine.rageShake;
 } catch (error) {
   status.textContent = String(error?.message ?? error);
 }
