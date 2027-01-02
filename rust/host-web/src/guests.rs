@@ -84,61 +84,77 @@ struct OpenFile {
     write_path: Option<String>,
 }
 
-/// Decoded background track streaming into mixer raw
-/// stream 0. Whole-file decode beside the product, the
-/// same shape background sound install uses; the feed
-/// leg tops the ring up per step and rolls intro into
-/// loop, then loop into itself, as `S_UpdateBackgroundTrack`
-/// does over codec streams.
+/// Maximum Vorbis frames decoded in a single
+/// `feed_background` call so streaming stays bounded.
+const VORBIS_FEED_BUDGET: usize = 4096;
+
+/// Source behind an open background music track.
+enum TrackSource {
+    /// Streaming Ogg Vorbis decoder (never pre-decoded to
+    /// whole-track PCM inside `CG_S_STARTBACKGROUNDTRACK`).
+    Vorbis(Box<runtime::formats::vorbis::VorbisDecoder>),
+    /// Pre-decoded interleaved PCM (WAV or Opus).
+    Pcm { pcm: Vec<u8>, pos_frames: usize },
+}
+
+/// Active background track streaming into mixer raw
+/// stream 0. The feed leg tops the ring up in bounded
+/// chunks per step and rolls intro into loop, then loop
+/// into itself, as `S_UpdateBackgroundTrack` does over
+/// codec streams.
 pub struct BackgroundTrack {
-    pcm: Vec<u8>,
+    source: TrackSource,
     rate: u32,
     width: u8,
     channels: u16,
-    pos_frames: usize,
+    current_name: String,
     loop_name: String,
 }
 
 impl BackgroundTrack {
-    fn frames(&self) -> usize {
-        let frame_bytes = usize::from(self.width) * usize::from(self.channels);
-        self.pcm.len().checked_div(frame_bytes).unwrap_or(0)
-    }
-}
-
-/// Decode a background track file: WAV directly, Ogg
-/// Vorbis and Ogg Opus through the formats decoders.
-/// Returns interleaved PCM, rate, sample width, channels.
-fn decode_track(bytes: &[u8]) -> Option<(Vec<u8>, u32, u8, u16)> {
-    if let Ok(wav) = runtime::formats::wav::parse_wav(bytes) {
-        return Some((
-            wav.pcm.to_vec(),
-            wav.meta.sample_rate,
-            wav.meta.sample_width,
-            wav.meta.channels,
-        ));
-    }
-    if let Ok(mut decoder) = runtime::formats::vorbis::VorbisDecoder::new(bytes) {
-        let info = decoder.info();
-        let mut pcm: Vec<i16> = Vec::new();
-        loop {
-            match decoder.read(16384) {
-                Ok(chunk) if !chunk.is_empty() => pcm.extend_from_slice(&chunk),
-                _ => break,
-            }
+    fn open(bytes: &[u8], current_name: &str, loop_name: &str) -> Option<Self> {
+        if let Ok(wav) = runtime::formats::wav::parse_wav(bytes) {
+            return Some(Self {
+                source: TrackSource::Pcm {
+                    pcm: wav.pcm.to_vec(),
+                    pos_frames: 0,
+                },
+                rate: wav.meta.sample_rate,
+                width: wav.meta.sample_width,
+                channels: wav.meta.channels,
+                current_name: String::from(current_name),
+                loop_name: String::from(loop_name),
+            });
         }
-        if !pcm.is_empty() {
+        if let Ok(decoder) = runtime::formats::vorbis::VorbisDecoder::new(bytes) {
+            let info = decoder.info();
+            return Some(Self {
+                source: TrackSource::Vorbis(Box::new(decoder)),
+                rate: info.sample_rate,
+                width: 2,
+                channels: info.channels as u16,
+                current_name: String::from(current_name),
+                loop_name: String::from(loop_name),
+            });
+        }
+        if let Ok((info, pcm)) = runtime::formats::opus::decode_opus_file(bytes)
+            && !pcm.is_empty()
+        {
             let raw: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
-            return Some((raw, info.sample_rate, 2, info.channels as u16));
+            return Some(Self {
+                source: TrackSource::Pcm {
+                    pcm: raw,
+                    pos_frames: 0,
+                },
+                rate: info.sample_rate,
+                width: 2,
+                channels: info.channels as u16,
+                current_name: String::from(current_name),
+                loop_name: String::from(loop_name),
+            });
         }
+        None
     }
-    if let Ok((info, pcm)) = runtime::formats::opus::decode_opus_file(bytes)
-        && !pcm.is_empty()
-    {
-        let raw: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
-        return Some((raw, info.sample_rate, 2, info.channels as u16));
-    }
-    None
 }
 
 /// Script file loader over the composition cache and
@@ -338,15 +354,7 @@ impl<G: Gpu> GuestServices<G> {
         self.background = self
             .host
             .read_named(intro)
-            .and_then(|bytes| decode_track(&bytes))
-            .map(|(pcm, rate, width, channels)| BackgroundTrack {
-                pcm,
-                rate,
-                width,
-                channels,
-                pos_frames: 0,
-                loop_name: String::from(loop_name),
-            });
+            .and_then(|bytes| BackgroundTrack::open(&bytes, intro, loop_name));
     }
 
     /// `S_StopBackgroundTrack`: close the stream and
@@ -358,9 +366,10 @@ impl<G: Gpu> GuestServices<G> {
     }
 
     /// `S_UpdateBackgroundTrack`: top mixer raw stream 0
-    /// up from the decoded track at music volume, rolling
-    /// intro into loop and loop into itself at the end.
+    /// up from the track at music volume in bounded chunks,
+    /// rolling intro into loop and loop into itself at the end.
     pub fn feed_background(&mut self, settings: &MixSettings) {
+        let mut vorbis_budget = VORBIS_FEED_BUDGET;
         loop {
             let Some(track) = self.background.as_ref() else {
                 return;
@@ -372,39 +381,83 @@ impl<G: Gpu> GuestServices<G> {
                 return;
             }
             let track = self.background.as_mut().expect("checked");
-            let remaining = track.frames().saturating_sub(track.pos_frames);
-            if remaining == 0 {
-                // Roll into the loop track; a loop that
-                // will not decode ends the stream.
-                let loop_name = track.loop_name.clone();
-                match self
-                    .host
-                    .read_named(&loop_name)
-                    .and_then(|bytes| decode_track(&bytes))
-                {
-                    Some((pcm, rate, width, channels)) => {
-                        self.background = Some(BackgroundTrack {
-                            pcm,
-                            rate,
-                            width,
-                            channels,
-                            pos_frames: 0,
-                            loop_name,
-                        });
-                        continue;
-                    }
-                    None => {
-                        self.background = None;
+            let (rate, width, channels) = (track.rate, track.width, track.channels);
+            let frame_bytes = usize::from(width) * usize::from(channels);
+            let (chunk, take, is_vorbis) = match &mut track.source {
+                TrackSource::Vorbis(decoder) => {
+                    if vorbis_budget == 0 {
                         return;
                     }
+                    let ask = want.min(vorbis_budget);
+                    let samples = match decoder.read(ask) {
+                        Ok(s) => s,
+                        Err(_) => {
+                            self.background = None;
+                            return;
+                        }
+                    };
+                    if samples.is_empty() {
+                        // Roll into loop: seek in place if looping
+                        // the same track, otherwise reopen.
+                        if track.current_name == track.loop_name {
+                            if decoder.seek(0).is_err() {
+                                self.background = None;
+                                return;
+                            }
+                            continue;
+                        }
+                        let loop_name = track.loop_name.clone();
+                        match self
+                            .host
+                            .read_named(&loop_name)
+                            .and_then(|bytes| BackgroundTrack::open(&bytes, &loop_name, &loop_name))
+                        {
+                            Some(next) => {
+                                self.background = Some(next);
+                                continue;
+                            }
+                            None => {
+                                self.background = None;
+                                return;
+                            }
+                        }
+                    }
+                    let got_frames = samples.len() / usize::from(channels).max(1);
+                    vorbis_budget = vorbis_budget.saturating_sub(got_frames);
+                    let raw: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+                    (raw, got_frames, true)
                 }
-            }
-            let take = want.min(remaining);
-            let frame_bytes = usize::from(track.width) * usize::from(track.channels);
-            let start = track.pos_frames * frame_bytes;
-            let chunk: Vec<u8> = track.pcm[start..start + take * frame_bytes].to_vec();
-            let (rate, width, channels) = (track.rate, track.width, track.channels);
-            track.pos_frames += take;
+                TrackSource::Pcm { pcm, pos_frames } => {
+                    let total_frames = pcm.len().checked_div(frame_bytes).unwrap_or(0);
+                    let remaining = total_frames.saturating_sub(*pos_frames);
+                    if remaining == 0 {
+                        let loop_name = track.loop_name.clone();
+                        if track.current_name == loop_name && total_frames > 0 {
+                            *pos_frames = 0;
+                            continue;
+                        }
+                        match self
+                            .host
+                            .read_named(&loop_name)
+                            .and_then(|bytes| BackgroundTrack::open(&bytes, &loop_name, &loop_name))
+                        {
+                            Some(next) => {
+                                self.background = Some(next);
+                                continue;
+                            }
+                            None => {
+                                self.background = None;
+                                return;
+                            }
+                        }
+                    }
+                    let take = want.min(remaining);
+                    let start = *pos_frames * frame_bytes;
+                    let raw = pcm[start..start + take * frame_bytes].to_vec();
+                    *pos_frames += take;
+                    (raw, take, false)
+                }
+            };
             self.mixer.push_raw_samples(
                 0,
                 take,
@@ -416,7 +469,7 @@ impl<G: Gpu> GuestServices<G> {
                 -1,
                 settings,
             );
-            if take < want {
+            if take < want && !(is_vorbis && vorbis_budget == 0) {
                 continue;
             }
             return;
