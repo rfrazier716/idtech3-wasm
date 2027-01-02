@@ -78,6 +78,9 @@ pub struct Part {
     /// Offset from the authored position, as of the last placement.
     pub origin: Vec3,
     pub mover: BinaryMover,
+    /// Which seats were standing on the part after the last frame,
+    /// one bit each, so boarding and leaving can be reported once.
+    riders: u64,
 }
 
 impl Spec {
@@ -109,6 +112,7 @@ impl Spec {
             maxs,
             origin: pos1,
             mover: BinaryMover::new(MoverChannel::Origin, pos1, pos2, self.speed, self.wait_ms),
+            riders: 0,
         })
     }
 }
@@ -337,6 +341,37 @@ impl PushWorld for Pusher<'_, '_> {
 }
 // ANCHOR_END: pusher
 
+/// Who is standing on the part now, and a line for each player who
+/// just stepped on or off it. The server decides this from the
+/// ground entity the movement step found, the same fact the pusher
+/// uses to carry a rider.
+fn report_riders(players: &[Player], part: &mut Part) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut now = 0u64;
+    for (seat, player) in players.iter().enumerate().take(64) {
+        let ground = player.mover.ground;
+        if player.begun && ground.on_ground && ground.entity_num == part.entity.get() as i32 {
+            now |= 1 << seat;
+        }
+    }
+    for (seat, player) in players.iter().enumerate().take(64) {
+        let (was, is) = (part.riders & (1 << seat) != 0, now & (1 << seat) != 0);
+        if was != is {
+            let at = player.mover.body.origin;
+            lines.push(format!(
+                "sandbox: client {seat} {} mover {} at {:.0} {:.0} {:.0}",
+                if is { "boards" } else { "leaves" },
+                part.entity.get(),
+                at[0],
+                at[1],
+                at[2]
+            ));
+        }
+    }
+    part.riders = now;
+    lines
+}
+
 // ANCHOR: run_part
 /// One server frame for one part: move it to where its trajectory
 /// says it is at `now`, carrying or stopping players on the way, then
@@ -405,6 +440,7 @@ pub fn run(
     if moving || step.update.is_some() {
         publish(ctx, part)?;
     }
+    lines.extend(report_riders(players, part));
     Ok(lines)
 }
 // ANCHOR_END: run_part
