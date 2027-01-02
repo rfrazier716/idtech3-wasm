@@ -14,3 +14,4 @@ name = "sandbox_shared"
 [dependencies]
 contracts = { package = "idt3-contracts", path = "../../rust/contracts" }
 movement = { path = "../../rust/movement" }
+sync = { path = "../../rust/sync" }

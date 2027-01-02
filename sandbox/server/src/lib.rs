@@ -13,6 +13,9 @@
 
 extern crate alloc;
 
+mod movers;
+mod script;
+mod table;
 mod triggers;
 
 use alloc::boxed::Box;
@@ -21,14 +24,14 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use contracts::{
-    Admission, ConnectInfo, Entity, EntityShared, EntityWords, FrameStep, GameFault, InitInfo,
-    PlayerWords, Seat, ServerCtx, ServerGame, TraceResult, UserCmd, Vec3, Word,
+    Admission, ConnectInfo, Entity, EntityNum, EntityShared, EntityWords, FrameStep, GameFault,
+    InitInfo, PlayerWords, Seat, ServerCtx, ServerGame, TraceResult, UserCmd, Vec3, Word,
 };
 use sandbox_shared as shared;
 use shared::walk::{self, Mover, Moves};
 use shared::{entity_word as ew, player_word as pw};
 use triggers::{Effect, Trigger};
-use world_entities::parse_entity_lump;
+use world_entities::{EntityRecord, parse_entity_lump};
 
 /// Entity slots reserved for seats: entity number = seat index.
 const MAX_SEATS: usize = 64;
@@ -54,6 +57,10 @@ struct Player {
     /// The flight in progress, for the console line that reports
     /// how high it went.
     flight: Flight,
+    /// The last command the player sent. A teleport chosen by the
+    /// script while no command is being answered aims the view
+    /// relative to it.
+    last_cmd: UserCmd,
 }
 
 /// What the server remembers of one stretch in the air.
@@ -115,8 +122,14 @@ pub struct SandboxServer {
     spawn_yaw: f32,
     have_spawn: bool,
     players: Vec<Player>,
-    /// The map's jump pads and teleporters, measured at init.
+    /// The map's trigger volumes, measured at init.
     triggers: Vec<Trigger>,
+    /// The map's doors and platforms.
+    parts: Vec<movers::Part>,
+    /// The map's script, if it loaded.
+    script: Option<script::Script>,
+    /// The time of the previous server frame.
+    last_frame_ms: i32,
 }
 
 /// The constructor `sandbox-app` registers as
@@ -240,6 +253,62 @@ impl SandboxServer {
     }
 }
 
+impl SandboxServer {
+    // ANCHOR: apply_outcomes
+    /// Do what the script asked for. The script runtime has
+    /// returned, so the server is free again.
+    fn apply(
+        &mut self,
+        ctx: &mut ServerCtx<'_>,
+        outcomes: Vec<script::Outcome>,
+    ) -> Result<(), GameFault> {
+        for outcome in outcomes {
+            match outcome {
+                script::Outcome::Say(line) => ctx.log().print(format!("{line}\n").as_bytes()),
+                script::Outcome::UseMover(entity) => {
+                    let now = self.level_time;
+                    if let Some(part) = self.parts.iter_mut().find(|p| p.entity == entity) {
+                        let line = movers::activate(ctx, part, now)?;
+                        ctx.log().print(format!("{line}\n").as_bytes());
+                    }
+                }
+                script::Outcome::SendTo {
+                    seat,
+                    origin,
+                    yaw,
+                    keep_speed,
+                } => {
+                    let Some(player) = self.players.get_mut(seat).filter(|p| p.begun) else {
+                        continue;
+                    };
+                    let cmd = player.last_cmd;
+                    let velocity = player.mover.body.velocity;
+                    player.mover.relocate(&cmd, origin, yaw);
+                    if !keep_speed {
+                        player.mover.body.velocity = [0.0; 3];
+                    } else {
+                        player.mover.body.velocity[2] = velocity[2].min(0.0);
+                    }
+                    player.teleport_bit = !player.teleport_bit;
+                    player.flight = Flight::default();
+                    let body = player.mover.body;
+                    player.touching =
+                        overlapping(&self.triggers, body.origin, body.mins, body.maxs);
+                    ctx.log().print(
+                        format!(
+                            "sandbox: client {seat} sent to {:.0} {:.0} {:.0}\n",
+                            origin[0], origin[1], origin[2]
+                        )
+                        .as_bytes(),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+    // ANCHOR_END: apply_outcomes
+}
+
 // ANCHOR: find_spawn
 /// The first `sandbox_spawn` in the lump: its `origin` and
 /// `angle` (yaw, degrees). `None` if the map has none. The lump is
@@ -263,27 +332,50 @@ fn find_spawn(lump: &[u8]) -> Option<(Vec3, f32)> {
 // ANCHOR_END: find_spawn
 
 // ANCHOR: touch_triggers
-/// Fire the triggers the player has just entered. Returns the
-/// console line for what happened.
+/// What entering the triggers did: a console line for a pad or a
+/// teleporter, and the entities whose touch the script should hear.
+#[derive(Debug, Default, PartialEq)]
+struct Touched {
+    line: Option<String>,
+    scripted: Vec<EntityNum>,
+}
+
+/// Which triggers the body overlaps, one bit each.
+fn overlapping(triggers: &[Trigger], origin: Vec3, mins: Vec3, maxs: Vec3) -> u32 {
+    triggers
+        .iter()
+        .enumerate()
+        .take(32)
+        .filter(|(_, t)| triggers::touches(t, origin, mins, maxs))
+        .fold(0, |bits, (i, _)| bits | 1 << i)
+}
+
+/// Fire the triggers the player has just entered.
 fn touch_triggers(
     triggers: &[Trigger],
     player: &mut Player,
     cmd: &UserCmd,
     index: usize,
-) -> Option<String> {
+) -> Touched {
     let before = player.touching;
-    let mut line = None;
+    let mut touched = Touched::default();
+    let body = player.mover.body;
+    let now = overlapping(triggers, body.origin, body.mins, body.maxs);
     for (i, trigger) in triggers.iter().enumerate().take(32) {
-        let body = player.mover.body;
-        let entered =
-            triggers::touches(trigger, body.origin, body.mins, body.maxs) && before & (1 << i) == 0;
-        if !entered || line.is_some() {
+        if now & (1 << i) == 0 || before & (1 << i) != 0 {
+            continue;
+        }
+        if let Effect::Touch { entity } = trigger.effect {
+            touched.scripted.push(entity);
+            continue;
+        }
+        if touched.line.is_some() {
             continue;
         }
         match trigger.effect {
             Effect::Launch { velocity } => {
                 player.mover.launch(velocity);
-                line = Some(format!(
+                touched.line = Some(format!(
                     "sandbox: client {index} jump pad, launched at {:.0} {:.0} {:.0}",
                     velocity[0], velocity[1], velocity[2]
                 ));
@@ -293,23 +385,19 @@ fn touch_triggers(
                 player.teleport_bit = !player.teleport_bit;
                 // The body is somewhere else now: its old flight is over.
                 player.flight = Flight::default();
-                line = Some(format!(
+                touched.line = Some(format!(
                     "sandbox: client {index} teleport to {:.0} {:.0} {:.0}",
                     origin[0], origin[1], origin[2]
                 ));
             }
+            Effect::Touch { .. } => {}
         }
     }
     // What the body touches is decided by where it is now, after
     // any teleport, so the next step compares against that.
     let body = player.mover.body;
-    player.touching = triggers
-        .iter()
-        .enumerate()
-        .take(32)
-        .filter(|(_, t)| triggers::touches(t, body.origin, body.mins, body.maxs))
-        .fold(0, |bits, (i, _)| bits | 1 << i);
-    line
+    player.touching = overlapping(triggers, body.origin, body.mins, body.maxs);
+    touched
 }
 // ANCHOR_END: touch_triggers
 
@@ -378,29 +466,37 @@ impl ServerGame for SandboxServer {
             }
         }
 
-        // Seats first, then one slot per trigger, used only to ask
-        // the host how big each trigger's brush is.
-        // ANCHOR: spawn_triggers
-        self.triggers.clear();
-        let (specs, problems) = triggers::find_specs(ctx.world().map_entities());
-        for problem in problems {
-            ctx.log()
-                .print(format!("sandbox: WARNING trigger skipped: {problem}\n").as_bytes());
-        }
+        // Seats first, then one slot per entity the game owns.
+        // ANCHOR: spawn_entities
+        let lump = ctx.world().map_entities().to_vec();
+        let records: Vec<EntityRecord<'_>> =
+            parse_entity_lump(&lump).map_while(Result::ok).collect();
+        let table = table::Table::new(&records, MAX_SEATS);
         ctx.world()
-            .set_entity_count((MAX_SEATS + specs.len()) as u32)?;
+            .set_entity_count((MAX_SEATS + table.owned()) as u32)?;
         for seat in 0..MAX_SEATS {
             ctx.world()
                 .set_entity(entity_num(seat as i32), &invisible(seat as i32))?;
         }
-        for (i, spec) in specs.iter().enumerate().take(32) {
-            let slot = entity_num((MAX_SEATS + i) as i32);
+        for (_, number, _) in table.iter() {
             ctx.world()
-                .set_entity(slot, &invisible(slot.get() as i32))?;
-            let (mins, maxs) = ctx.world().set_brush_model(slot, spec.model.as_bytes())?;
+                .set_entity(number, &invisible(number.get() as i32))?;
+        }
+        // ANCHOR_END: spawn_entities
+
+        // ANCHOR: spawn_triggers
+        self.triggers.clear();
+        self.parts.clear();
+        let (specs, problems) = triggers::find_specs(&records, &table);
+        for problem in problems {
+            ctx.log()
+                .print(format!("sandbox: WARNING trigger skipped: {problem}\n").as_bytes());
+        }
+        for (slot, spec) in specs.iter().take(32) {
+            let (mins, maxs) = ctx.world().set_brush_model(*slot, spec.model.as_bytes())?;
             // The slot only measured the brush: take it out of the
             // world again so nothing traces against it.
-            ctx.world().unlink(slot)?;
+            ctx.world().unlink(*slot)?;
             match spec.resolve(mins, maxs) {
                 Ok(trigger) => {
                     ctx.log().print(
@@ -416,6 +512,69 @@ impl ServerGame for SandboxServer {
         }
         // ANCHOR_END: spawn_triggers
 
+        // ANCHOR: spawn_movers
+        let (specs, problems) = movers::find_specs(&records, &table);
+        for problem in problems {
+            ctx.log()
+                .print(format!("sandbox: WARNING mover skipped: {problem}\n").as_bytes());
+        }
+        for spec in &specs {
+            // A mover stays in the world: it is solid and it moves.
+            let (mins, maxs) = ctx
+                .world()
+                .set_brush_model(spec.entity, spec.model.as_bytes())?;
+            match spec.resolve(mins, maxs) {
+                Ok(part) => {
+                    movers::publish(ctx, &part)?;
+                    ctx.log().print(
+                        format!(
+                            "sandbox: mover {} model {} to {:.0} {:.0} {:.0} in {} ms\n",
+                            part.entity.get(),
+                            spec.model,
+                            part.mover.pos2[0],
+                            part.mover.pos2[1],
+                            part.mover.pos2[2],
+                            part.mover.duration_ms
+                        )
+                        .as_bytes(),
+                    );
+                    self.parts.push(part);
+                }
+                Err(problem) => {
+                    ctx.world().unlink(spec.entity)?;
+                    ctx.log()
+                        .print(format!("sandbox: WARNING mover skipped: {problem}\n").as_bytes());
+                }
+            }
+        }
+        // ANCHOR_END: spawn_movers
+
+        // ANCHOR: spawn_script
+        self.last_frame_ms = self.level_time;
+        let map = ctx.cvars().string(b"mapname").map(<[u8]>::to_vec);
+        let companion = map.as_ref().and_then(|name| {
+            let name = String::from_utf8_lossy(name).into_owned();
+            ctx.vfs()
+                .read(map_scripting::companion_path(&name).as_bytes())
+        });
+        self.script =
+            match script::Script::load(&records, &table, companion.as_deref(), info.random_seed) {
+                Ok(script) => {
+                    ctx.log()
+                        .print(format!("{}\n", script.summary()).as_bytes());
+                    Some(script)
+                }
+                Err(findings) => {
+                    for finding in findings {
+                        ctx.log().print(
+                            format!("sandbox: WARNING script refused: {finding}\n").as_bytes(),
+                        );
+                    }
+                    None
+                }
+            };
+        // ANCHOR_END: spawn_script
+
         ctx.net()
             .set_configstring(shared::CS_GAME_VERSION, b"sandbox-1")?;
         ctx.net().set_configstring(
@@ -426,16 +585,32 @@ impl ServerGame for SandboxServer {
         Ok(())
     }
 
+    // ANCHOR: frame
     fn frame(&mut self, ctx: &mut ServerCtx<'_>, step: FrameStep) -> Result<(), GameFault> {
         let FrameStep::Tick { time } = step else {
             return Ok(());
         };
+        let frame_ms = time.wrapping_sub(self.last_frame_ms);
         self.level_time = time;
+        self.last_frame_ms = time;
+        // Movers first, so a player standing on one is carried before
+        // they are published; then the script's waiting sequences.
+        for i in 0..self.parts.len() {
+            let lines = movers::run(ctx, &mut self.players, &mut self.parts[i], time, frame_ms)?;
+            for line in lines {
+                ctx.log().print(format!("{line}\n").as_bytes());
+            }
+        }
+        if let Some(script) = self.script.as_mut() {
+            let outcomes = script.tick(time);
+            self.apply(ctx, outcomes)?;
+        }
         for index in 0..self.players.len() {
             self.publish_player(ctx, index)?;
         }
         Ok(())
     }
+    // ANCHOR_END: frame
 
     fn client_connect(
         &mut self,
@@ -502,9 +677,9 @@ impl ServerGame for SandboxServer {
         // Triggers are checked on where the step left the player.
         // A trigger fires when the body enters it; staying inside
         // does not fire it again.
-        if let Some(line) = touch_triggers(&self.triggers, &mut self.players[index], &cmd, index) {
-            report.push(line);
-        }
+        self.players[index].last_cmd = cmd;
+        let touched = touch_triggers(&self.triggers, &mut self.players[index], &cmd, index);
+        report.extend(touched.line);
         let player = &mut self.players[index];
         let on_ground = player.mover.ground.on_ground;
         if let Some(rise) = player
@@ -522,6 +697,16 @@ impl ServerGame for SandboxServer {
         for line in report {
             ctx.log().print(format!("{line}\n").as_bytes());
         }
+        // ANCHOR: touch_script
+        // A touch is the script's to answer: each volume the body
+        // entered tells the script which entity it was and who did it.
+        for entity in touched.scripted {
+            if let Some(script) = self.script.as_mut() {
+                let outcomes = script.touched(entity, entity_num(index as i32), self.level_time);
+                self.apply(ctx, outcomes)?;
+            }
+        }
+        // ANCHOR_END: touch_script
         self.publish_player(ctx, index)
     }
 
@@ -709,19 +894,22 @@ mod tests {
         let mut player = spawned(0.0);
         player.mover.body.origin = [132.0, 0.0, 24.0];
         let c = command(1000, 0, 0);
-        let line = touch_triggers(&triggers, &mut player, &c, 0);
-        assert!(line.unwrap().contains("jump pad"));
+        let touched = touch_triggers(&triggers, &mut player, &c, 0);
+        assert!(touched.line.unwrap().contains("jump pad"));
         assert_eq!(player.mover.body.velocity, [50.0, 0.0, 600.0]);
         // Still inside: a second check changes nothing, even if the
         // velocity has since changed.
         player.mover.body.velocity = [0.0; 3];
-        assert_eq!(touch_triggers(&triggers, &mut player, &c, 0), None);
+        assert_eq!(
+            touch_triggers(&triggers, &mut player, &c, 0),
+            Touched::default()
+        );
         assert_eq!(player.mover.body.velocity, [0.0; 3]);
         // Out and in again fires again.
         player.mover.body.origin = [0.0, 0.0, 24.0];
         touch_triggers(&triggers, &mut player, &c, 0);
         player.mover.body.origin = [132.0, 0.0, 24.0];
-        assert!(touch_triggers(&triggers, &mut player, &c, 0).is_some());
+        assert!(touch_triggers(&triggers, &mut player, &c, 0).line.is_some());
     }
 
     #[test]
@@ -731,7 +919,7 @@ mod tests {
         player.mover.body.origin = [330.0, 0.0, 24.0];
         let mut c = command(1000, 0, 0);
         c.angles = [0, 9000, 0];
-        let line = touch_triggers(&triggers, &mut player, &c, 0).unwrap();
+        let line = touch_triggers(&triggers, &mut player, &c, 0).line.unwrap();
         assert!(line.contains("teleport to -64 0 24"), "{line}");
         assert_eq!(player.mover.body.origin, [-64.0, 0.0, 24.0]);
         assert!(player.teleport_bit);

@@ -12,6 +12,7 @@
 
 use contracts::Vec3;
 
+pub mod mover_wire;
 pub mod walk;
 
 // ANCHOR: map_contract
@@ -28,6 +29,11 @@ pub const SPAWN_CLASSNAME: &str = "sandbox_spawn";
 // ANCHOR_END: map_contract
 
 // ANCHOR: trigger_classnames
+/// The second map: the obstacle course. The client's menu offers it
+/// beside the range; everything the server reads from either map is
+/// the map's own entity lump and script file.
+pub const COURSE_MAP_NAME: &str = "course";
+
 /// The classnames the game interprets as triggers. A jump pad and a
 /// teleporter are brush volumes; each names its destination with a
 /// `target` key, and the destination is a point entity whose
@@ -39,6 +45,22 @@ pub const TELEPORTER_CLASSNAME: &str = "sandbox_teleporter";
 pub const TELEPORT_DEST_CLASSNAME: &str = "sandbox_teleport_dest";
 // ANCHOR_END: trigger_classnames
 
+// ANCHOR: script_classnames
+/// The classnames whose behavior the map's script gives them. A touch
+/// volume, a button and a hazard are trigger volumes that tell the
+/// script "touched"; a relay is a point that passes "use" along; a
+/// door and a platform are brush movers that move when "used". The
+/// classname says what the entity is made of. What it does when
+/// touched or used is named by an `on_touch` or `on_use` key in the
+/// lump and written in the map's script file.
+pub const TOUCH_CLASSNAME: &str = "sandbox_trigger_touch";
+pub const BUTTON_CLASSNAME: &str = "sandbox_button";
+pub const HAZARD_CLASSNAME: &str = "sandbox_hazard";
+pub const RELAY_CLASSNAME: &str = "sandbox_relay";
+pub const DOOR_CLASSNAME: &str = "sandbox_door";
+pub const PLATFORM_CLASSNAME: &str = "sandbox_platform";
+// ANCHOR_END: script_classnames
+
 /// Player bounding box and eye height, in world units.
 pub const PLAYER_MINS: Vec3 = [-15.0, -15.0, -24.0];
 pub const PLAYER_MAXS: Vec3 = [15.0, 15.0, 32.0];
@@ -46,6 +68,7 @@ pub const VIEW_HEIGHT: i32 = 26;
 
 /// Entity types the game publishes (`entityType_t`, bg_public.h).
 pub const ET_PLAYER: i32 = 1;
+pub const ET_MOVER: i32 = 4;
 pub const ET_INVISIBLE: i32 = 10;
 
 /// Contents bit the player's body carries, and the stock numbers
@@ -62,6 +85,7 @@ pub mod entity_word {
     pub const E_TYPE: usize = 1;
     pub const POS_TR_TYPE: usize = 3;
     pub const POS_TR_TIME: usize = 4;
+    pub const POS_TR_DURATION: usize = 5;
     pub const POS_TR_BASE: usize = 6;
     pub const POS_TR_DELTA: usize = 9;
     pub const APOS_TR_TYPE: usize = 12;
@@ -69,7 +93,9 @@ pub mod entity_word {
     pub const ORIGIN: usize = 23;
     pub const ANGLES: usize = 29;
     pub const GROUND_ENTITY_NUM: usize = 37;
+    pub const MODEL_INDEX: usize = 40;
     pub const CLIENT_NUM: usize = 42;
+    pub const SOLID: usize = 44;
 }
 
 /// `playerState_t` word indices this game reads or writes.
@@ -95,6 +121,7 @@ pub const EF_TELEPORT_BIT: i32 = 4;
 /// Trajectory types (`trType_t`).
 pub const TR_STATIONARY: i32 = 0;
 pub const TR_INTERPOLATE: i32 = 1;
+pub const TR_LINEAR_STOP: i32 = 3;
 
 /// Configstring indices the server publishes (bg_public.h).
 pub const CS_SERVERINFO: u32 = 0;

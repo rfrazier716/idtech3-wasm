@@ -16,11 +16,11 @@
 //! small functions below, each pinned by a unit test.
 
 use contracts::{TraceResult, UserCmd, Vec3};
-pub use movement::Sweep;
 use movement::{
-    AccelMode, Friction, GroundFriction, GroundParams, GroundState, KinematicBody, MoveAxes,
-    SliceLimits, StepParams,
+    AccelMode, Friction, GroundFriction, GroundParams, KinematicBody, MoveAxes, SliceLimits,
+    StepParams,
 };
+pub use movement::{GroundState, Sweep};
 
 use crate::{PLAYER_MAXS, PLAYER_MINS, cosf, sinf};
 

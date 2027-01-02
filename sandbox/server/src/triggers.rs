@@ -1,9 +1,11 @@
 //! Trigger volumes: the map entities the game interprets as
-//! jump pads and teleporters.
+//! jump pads, teleporters and touch volumes.
 //!
 //! The map says *where* (a brush volume) and *to what* (`target`
 //! naming another entity); the game decides what touching one
-//! means. Nothing here talks to the host: it reads the entity lump
+//! means. A jump pad and a teleporter are decided here, in Rust. A
+//! touch volume only reports "touched" to the map's script, which
+//! decides. Nothing here talks to the host: it reads the entity lump
 //! into [`Spec`]s, turns a spec plus the bounds the host measured
 //! for its brush into a [`Trigger`], and answers whether a player's
 //! hull touches one. The server does the host calls around it.
@@ -11,10 +13,17 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use contracts::Vec3;
+use contracts::{EntityNum, Vec3};
 use sandbox_shared as shared;
 use shared::walk;
-use world_entities::{EntityRecord, TargetIndex, aim_at_apex, parse_entity_lump};
+use world_entities::{EntityRecord, TargetIndex, aim_at_apex};
+
+use crate::table::{Kind as EntityKind, Table};
+
+/// How far a button's volume is grown on every side. A button is
+/// solid, so the player's body can only ever stand against it, and
+/// two boxes that share a face do not touch.
+const BUTTON_MARGIN: f32 = 2.0;
 
 // ANCHOR: trigger_types
 /// What touching a trigger does.
@@ -24,6 +33,9 @@ pub enum Effect {
     Launch { velocity: Vec3 },
     /// Put the player here, facing this yaw.
     Teleport { origin: Vec3, yaw: f32 },
+    /// Tell the map's script this entity was touched. What happens
+    /// next is the script's.
+    Touch { entity: EntityNum },
 }
 
 /// A trigger volume in the world: its absolute bounds and its effect.
@@ -53,6 +65,11 @@ enum Kind {
         origin: Vec3,
         yaw: f32,
     },
+    /// Report to the script; `grow` widens the volume.
+    Touch {
+        entity: EntityNum,
+        grow: f32,
+    },
 }
 
 impl Spec {
@@ -73,17 +90,28 @@ impl Spec {
                 Effect::Launch { velocity }
             }
             Kind::Teleporter { origin, yaw } => Effect::Teleport { origin, yaw },
+            Kind::Touch { entity, grow } => {
+                return Ok(Trigger {
+                    mins: mins.map(|v| v - grow),
+                    maxs: maxs.map(|v| v + grow),
+                    effect: Effect::Touch { entity },
+                });
+            }
         };
         Ok(Trigger { mins, maxs, effect })
     }
 }
 
 // ANCHOR: find_specs
-/// Every jump pad and teleporter in the lump, in lump order, and a
-/// line for each one that could not be built (no `model`, no
-/// `target`, or a `target` that names nothing of the right kind).
-pub fn find_specs(lump: &[u8]) -> (Vec<Spec>, Vec<String>) {
-    let records: Vec<EntityRecord<'_>> = parse_entity_lump(lump).map_while(Result::ok).collect();
+/// Every trigger volume in the lump, in lump order, and a line for
+/// each one that could not be built (no `model`, no `target`, or a
+/// `target` that names nothing of the right kind). Jump pads and
+/// teleporters need their destination; a touch volume needs nothing
+/// but its brush, because what it does is the script's business.
+pub fn find_specs(
+    records: &[EntityRecord<'_>],
+    table: &Table,
+) -> (Vec<(EntityNum, Spec)>, Vec<String>) {
     let mut names: TargetIndex<'_, usize> = TargetIndex::new();
     for (i, record) in records.iter().enumerate() {
         if let Some(name) = record.get("targetname") {
@@ -99,43 +127,62 @@ pub fn find_specs(lump: &[u8]) -> (Vec<Spec>, Vec<String>) {
     };
     let mut specs = Vec::new();
     let mut problems = Vec::new();
-    for record in &records {
+    for (i, record) in records.iter().enumerate() {
+        let Some((entity, entity_kind)) = table.get(i) else {
+            continue;
+        };
         let class = class_of(record);
-        let (want, is_pad) = match class.as_str() {
-            shared::JUMP_PAD_CLASSNAME => (shared::TARGET_CLASSNAME, true),
-            shared::TELEPORTER_CLASSNAME => (shared::TELEPORT_DEST_CLASSNAME, false),
+        let want = match entity_kind {
+            EntityKind::JumpPad => shared::TARGET_CLASSNAME,
+            EntityKind::Teleporter => shared::TELEPORT_DEST_CLASSNAME,
+            EntityKind::Touch | EntityKind::Button => "",
             _ => continue,
         };
         let Some(model) = record.get("model").and_then(|v| v.as_str()) else {
             problems.push(alloc::format!("{class} has no model"));
             continue;
         };
-        let target = record
-            .get("target")
-            .and_then(|name| {
-                names
-                    .named(name.as_bytes())
-                    .find(|&i| class_of(&records[i]) == want)
-            })
-            .map(|i| &records[i]);
-        let Some(target) = target else {
-            problems.push(alloc::format!("{class} {model}: no {want} to target"));
-            continue;
+        let kind = match entity_kind {
+            EntityKind::Touch | EntityKind::Button => Kind::Touch {
+                entity,
+                grow: if entity_kind == EntityKind::Button {
+                    BUTTON_MARGIN
+                } else {
+                    0.0
+                },
+            },
+            _ => {
+                let target = record
+                    .get("target")
+                    .and_then(|name| {
+                        names
+                            .named(name.as_bytes())
+                            .find(|&j| class_of(&records[j]) == want)
+                    })
+                    .map(|j| &records[j]);
+                let Some(target) = target else {
+                    problems.push(alloc::format!("{class} {model}: no {want} to target"));
+                    continue;
+                };
+                let origin = target
+                    .get("origin")
+                    .map(|v| v.vec3_stock())
+                    .unwrap_or([0.0; 3]);
+                if entity_kind == EntityKind::JumpPad {
+                    Kind::JumpPad { apex: origin }
+                } else {
+                    let yaw = target.get("angle").map(|v| v.f32_stock()).unwrap_or(0.0);
+                    Kind::Teleporter { origin, yaw }
+                }
+            }
         };
-        let origin = target
-            .get("origin")
-            .map(|v| v.vec3_stock())
-            .unwrap_or([0.0; 3]);
-        let kind = if is_pad {
-            Kind::JumpPad { apex: origin }
-        } else {
-            let yaw = target.get("angle").map(|v| v.f32_stock()).unwrap_or(0.0);
-            Kind::Teleporter { origin, yaw }
-        };
-        specs.push(Spec {
-            model: model.to_string(),
-            kind,
-        });
+        specs.push((
+            entity,
+            Spec {
+                model: model.to_string(),
+                kind,
+            },
+        ));
     }
     (specs, problems)
 }
@@ -162,9 +209,19 @@ mod tests {
 {\n\"classname\" \"sandbox_teleporter\"\n\"target\" \"home\"\n\"model\" \"*2\"\n}\n\
 {\n\"classname\" \"sandbox_teleport_dest\"\n\"targetname\" \"home\"\n\"origin\" \"-64 32 24\"\n\"angle\" \"90\"\n}\n";
 
+    /// The specs a lump gives, numbered as the server numbers them.
+    fn specs_of(lump: &[u8]) -> (Vec<Spec>, Vec<String>) {
+        let records: Vec<_> = world_entities::parse_entity_lump(lump)
+            .map_while(Result::ok)
+            .collect();
+        let table = Table::new(&records, 64);
+        let (specs, problems) = find_specs(&records, &table);
+        (specs.into_iter().map(|(_, s)| s).collect(), problems)
+    }
+
     #[test]
     fn the_lump_gives_one_spec_per_trigger() {
-        let (specs, problems) = find_specs(LUMP);
+        let (specs, problems) = specs_of(LUMP);
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(specs.len(), 2);
         assert_eq!(specs[0].model, "*1");
@@ -172,8 +229,22 @@ mod tests {
     }
 
     #[test]
+    fn a_touch_volume_needs_no_target_and_a_button_is_grown() {
+        let lump = b"{\n\"classname\" \"sandbox_trigger_touch\"\n\"model\" \"*1\"\n}\n\
+{\n\"classname\" \"sandbox_button\"\n\"model\" \"*2\"\n}\n";
+        let (specs, problems) = specs_of(lump);
+        assert!(problems.is_empty(), "{problems:?}");
+        let pad = specs[0].resolve([0.0; 3], [10.0; 3]).unwrap();
+        let button = specs[1].resolve([0.0; 3], [10.0; 3]).unwrap();
+        assert!(matches!(pad.effect, Effect::Touch { .. }));
+        assert_eq!(pad.mins, [0.0; 3]);
+        assert_eq!(button.mins, [-2.0; 3]);
+        assert_eq!(button.maxs, [12.0; 3]);
+    }
+
+    #[test]
     fn a_pad_aims_from_the_middle_of_its_volume_to_peak_at_the_apex() {
-        let (specs, _) = find_specs(LUMP);
+        let (specs, _) = specs_of(LUMP);
         let pad = specs[0]
             .resolve([-32.0, -32.0, 0.0], [32.0, 32.0, 48.0])
             .unwrap();
@@ -194,7 +265,7 @@ mod tests {
 
     #[test]
     fn a_teleporter_carries_its_exit() {
-        let (specs, _) = find_specs(LUMP);
+        let (specs, _) = specs_of(LUMP);
         let tele = specs[1].resolve([0.0; 3], [64.0; 3]).unwrap();
         assert_eq!(
             tele.effect,
@@ -207,7 +278,7 @@ mod tests {
 
     #[test]
     fn an_apex_below_the_pad_is_refused() {
-        let (specs, _) = find_specs(LUMP);
+        let (specs, _) = specs_of(LUMP);
         let err = specs[0].resolve([0.0, 0.0, 300.0], [64.0, 64.0, 348.0]);
         assert!(err.is_err());
     }
@@ -218,14 +289,14 @@ mod tests {
             b"{\n\"classname\" \"sandbox_jump_pad\"\n\"target\" \"nowhere\"\n\"model\" \"*1\"\n}\n\
 {\n\"classname\" \"sandbox_teleporter\"\n\"target\" \"x\"\n}\n\
 {\n\"classname\" \"sandbox_target\"\n\"targetname\" \"x\"\n\"origin\" \"0 0 0\"\n}\n";
-        let (specs, problems) = find_specs(lump);
+        let (specs, problems) = specs_of(lump);
         assert!(specs.is_empty());
         assert_eq!(problems.len(), 2, "{problems:?}");
         // A target of the wrong kind does not satisfy a teleporter.
         let lump =
             b"{\n\"classname\" \"sandbox_teleporter\"\n\"target\" \"x\"\n\"model\" \"*1\"\n}\n\
 {\n\"classname\" \"sandbox_target\"\n\"targetname\" \"x\"\n}\n";
-        assert!(find_specs(lump).0.is_empty());
+        assert!(specs_of(lump).0.is_empty());
     }
 
     #[test]

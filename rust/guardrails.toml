@@ -307,20 +307,23 @@ deps = ["engine", "pushcube-client", "pushcube-server"]
 # routine both halves run. The client also names the ui SDK (guide S3
 # #262): the HUD's crosshair and text are drawn through it. The server
 # names the world-entities SDK (guide S4 #263): the entity lump is read
-# through it, and a jump pad's launch is its apex solver.
+# through it, and a jump pad's launch is its apex solver. It also names
+# the map-scripting SDK and moves brush entities with world-entities'
+# movers (guide S5 #264): touch events run the map's script, and a
+# script action starts a door or platform.
 [crate.sandbox-shared]
 path = "sandbox/shared"
 tier = "game"
 game = "sandbox"
 side = "shared"
-deps = ["contracts", "movement"]
+deps = ["contracts", "movement", "sync"]
 
 [crate.sandbox-server]
 path = "sandbox/server"
 tier = "game"
 game = "sandbox"
 side = "server"
-deps = ["contracts", "sandbox-shared", "world-entities"]
+deps = ["contracts", "map-scripting", "sandbox-shared", "world-entities"]
 
 [crate.sandbox-client]
 path = "sandbox/client"

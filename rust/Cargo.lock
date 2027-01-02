@@ -211,6 +211,7 @@ version = "0.0.0"
 dependencies = [
  "idt3-contracts",
  "idt3-sandbox-shared",
+ "map-scripting",
  "world-entities",
 ]
 
@@ -220,6 +221,7 @@ version = "0.0.0"
 dependencies = [
  "idt3-contracts",
  "movement",
+ "sync",
 ]
 
 [[package]]
