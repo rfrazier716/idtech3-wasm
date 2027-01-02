@@ -1,0 +1,11 @@
+[book]
+title = "Building a multiplayer game on idtech3-wasm"
+authors = ["rfrazier716"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+
+[output.html]
+git-repository-url = "https://github.com/rfrazier716/idtech3-wasm"
