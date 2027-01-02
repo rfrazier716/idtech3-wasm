@@ -26,14 +26,17 @@ extern crate alloc;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use contracts::{
     ClientCtx, ClientGame, ClientQuery, CursorMode, GameFault, KeyCatcher, KeyEvent, Menu,
-    PointerEvent, SceneView, SessionBeginInfo, SessionCtx, SessionEndInfo, SessionFrame,
-    ShaderHandle, ShellCtx, ShellFrame, ShellOutcome, ShellRequest, SoundHandle, Vec3, Word,
+    ModelHandle, PointerEvent, SceneEntity, SceneView, SessionBeginInfo, SessionCtx,
+    SessionEndInfo, SessionFrame, ShaderHandle, ShellCtx, ShellFrame, ShellOutcome, ShellRequest,
+    SoundHandle, Vec3, Word,
 };
 use sandbox_shared as shared;
-use shared::player_word as pw;
+use shared::mover_wire;
+use shared::{entity_word as ew, player_word as pw};
 use ui::{Anchor, Canvas, GridFont, Rect, Shadow, TextStyle};
 
 mod cues;
@@ -41,6 +44,7 @@ use cues::{Cue, Feet, Teleports};
 
 /// Stock key numbers (`keycodes.h`), as `KeyEvent::key` carries.
 const K_ENTER: i32 = 13;
+const K_C: i32 = 99;
 const K_ESCAPE: i32 = 27;
 const K_MOUSE1: i32 = 178;
 /// `KEYCATCH_UI`: the shell holds keys.
@@ -79,6 +83,10 @@ struct Session {
     feet: Feet,
     /// The same for the server's teleport flag.
     teleports: Teleports,
+    /// The renderer's handle for each of the map's inline models
+    /// (`*1`, `*2`, ...), registered the first time a mover that
+    /// uses one is seen. Index 0 is never used: model 0 is the world.
+    inline_models: Vec<ModelHandle>,
 }
 
 /// The client game. Constructed once for the application lifetime
@@ -132,6 +140,30 @@ fn info_value(info: &[u8], key: &[u8]) -> Option<String> {
 }
 
 impl SandboxClient {
+    // ANCHOR: inline_model
+    /// The renderer's handle for inline model `index`, registering
+    /// it on first use. `None` for model 0 (the world itself) or an
+    /// index no map has.
+    fn inline_model(
+        session: &mut Session,
+        ctx: &mut ClientCtx<'_>,
+        index: i32,
+    ) -> Option<ModelHandle> {
+        if !(1..256).contains(&index) {
+            return None;
+        }
+        let slot = index as usize;
+        if session.inline_models.len() <= slot {
+            session.inline_models.resize(slot + 1, ModelHandle(0));
+        }
+        if session.inline_models[slot].0 == 0 {
+            session.inline_models[slot] =
+                ctx.assets().register_model(format!("*{index}").as_bytes());
+        }
+        Some(session.inline_models[slot]).filter(|m| m.0 != 0)
+    }
+    // ANCHOR_END: inline_model
+
     fn enter_shell(&mut self, ctx: &mut ClientCtx<'_>) {
         self.phase = Phase::Shell;
         self.shell_entries += 1;
@@ -264,7 +296,8 @@ impl SandboxClient {
         if loading {
             self.draw_text(ctx, 232.0, 240.0, "LOADING");
         } else {
-            self.draw_text(ctx, 152.0, 240.0, "PRESS ENTER TO START");
+            self.draw_text(ctx, 128.0, 240.0, "ENTER: THE RANGE");
+            self.draw_text(ctx, 128.0, 272.0, "C: THE COURSE");
         }
         ctx.draw2d().set_color(None);
     }
@@ -276,13 +309,13 @@ impl SandboxClient {
     /// seat. Guarded so a held key queues once: the phase flips
     /// now, and the shell frame poll would otherwise queue every
     /// frame until the session begins.
-    fn start_session(&mut self, ctx: &mut ClientCtx<'_>) {
+    fn start_session(&mut self, ctx: &mut ClientCtx<'_>, map: &str) {
         if self.phase != Phase::Shell {
             return;
         }
         self.phase = Phase::Session;
         ctx.commands()
-            .queue(format!("set sv_pure 0; map {}", shared::MAP_NAME).as_bytes());
+            .queue(format!("set sv_pure 0; map {map}").as_bytes());
         ctx.log().print(b"sandbox client: entering session\n");
     }
     // ANCHOR_END: start_session
@@ -306,11 +339,12 @@ impl ClientGame for SandboxClient {
         // Enter is also polled here: key events route through the
         // host's bindings first, and a shell that only listens
         // for the event can miss a press the binding consumed.
-        if self.phase == Phase::Shell
-            && frame.loading.is_none()
-            && ctx.client().input().is_down(K_ENTER)
-        {
-            self.start_session(ctx.client());
+        if self.phase == Phase::Shell && frame.loading.is_none() {
+            if ctx.client().input().is_down(K_ENTER) {
+                self.start_session(ctx.client(), shared::MAP_NAME);
+            } else if ctx.client().input().is_down(K_C) {
+                self.start_session(ctx.client(), shared::COURSE_MAP_NAME);
+            }
         }
         self.draw_shell(ctx.client(), frame.loading.is_some());
         Ok(ShellOutcome { fullscreen: true })
@@ -333,6 +367,7 @@ impl ClientGame for SandboxClient {
             map_path: map_path.clone(),
             feet: Feet::default(),
             teleports: Teleports::default(),
+            inline_models: Vec::new(),
         });
         ctx.client().input().set_catcher(KeyCatcher(0));
         ctx.client().input().set_cursor_mode(CursorMode::Locked);
@@ -366,6 +401,24 @@ impl ClientGame for SandboxClient {
         let grounded = word_i32(snapshot.player, pw::GROUND_ENTITY_NUM) != shared::ENTITYNUM_NONE;
         let view_height = word_i32(snapshot.player, pw::VIEW_HEIGHT);
         let eflags = word_i32(snapshot.player, pw::EFLAGS);
+        // ANCHOR: collect_movers
+        // Every mover in the snapshot, as the inline model it shows
+        // and where its trajectory puts it at the time being drawn.
+        // The time is the frame's, not the snapshot's, so a door
+        // glides between snapshots instead of stepping with them.
+        let movers: Vec<(i32, Vec3)> = snapshot
+            .entities
+            .iter()
+            .filter(|e| word_i32(&e[..], ew::E_TYPE) == shared::ET_MOVER)
+            .map(|e| {
+                let trajectory = mover_wire::read_pos(&e[..]);
+                (
+                    word_i32(&e[..], ew::MODEL_INDEX),
+                    trajectory.position_at(frame.server_time_ms),
+                )
+            })
+            .collect();
+        // ANCHOR_END: collect_movers
         let mut areamask = [0u8; 32];
         let mask_len = snapshot.areamask.len().min(32);
         areamask[..mask_len].copy_from_slice(&snapshot.areamask[..mask_len]);
@@ -401,6 +454,23 @@ impl ClientGame for SandboxClient {
         // we draw is what the server decided, not what the keys
         // just asked for.
         client.scene().clear();
+        // ANCHOR: draw_movers
+        for (model_index, origin) in movers {
+            if let Some(session) = self.session.as_mut()
+                && let Some(model) = Self::inline_model(session, client, model_index)
+            {
+                client.scene().add_entity(&SceneEntity {
+                    model,
+                    lighting_origin: origin,
+                    axis: shared::angles_to_axis([0.0; 3]),
+                    origin,
+                    old_origin: origin,
+                    shader_rgba: [255; 4],
+                    ..SceneEntity::default()
+                });
+            }
+        }
+        // ANCHOR_END: draw_movers
         client.scene().render(&view)?;
         self.draw_hud(client, origin, velocity, grounded);
         // ANCHOR: cue_detect
@@ -439,7 +509,8 @@ impl ClientGame for SandboxClient {
 
     fn key_event(&mut self, ctx: &mut ClientCtx<'_>, event: KeyEvent) -> Result<(), GameFault> {
         match (self.phase, event.key, event.down) {
-            (Phase::Shell, K_ENTER | K_MOUSE1, true) => self.start_session(ctx),
+            (Phase::Shell, K_ENTER | K_MOUSE1, true) => self.start_session(ctx, shared::MAP_NAME),
+            (Phase::Shell, K_C, true) => self.start_session(ctx, shared::COURSE_MAP_NAME),
             (Phase::Session, K_ESCAPE, true) => {
                 ctx.commands().queue(b"disconnect");
             }
@@ -485,7 +556,9 @@ impl ClientGame for SandboxClient {
         // The same instance, shell state and session kept: only
         // renderer handles are renewed.
         self.register_shell(ctx.client())?;
-        if let Some(session) = self.session.as_ref() {
+        if let Some(session) = self.session.as_mut() {
+            // The old handles name the old renderer's models.
+            session.inline_models.clear();
             ctx.client()
                 .assets()
                 .load_world(session.map_path.as_bytes())?;
