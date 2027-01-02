@@ -25,6 +25,12 @@ orange doorway, trigger pad, and shootable button on the north
 wall to the left. Inside the north room: a lightmapped monolith
 under a warm point light and a purple-framed hazard pad.
 
+Jump pad and teleporter (guide S4): a yellow pad in the spawn bay,
+directly to the right of the spawn, throws the player in an arc
+onto a 96-high ledge that no jump, double jump or crouch jump
+reaches; a purple teleporter in the east bay's south-east corner
+returns the player to the spawn bay's north-west, facing +X.
+
 Entity vocabulary is sandbox-defined (worldspawn carries
 sandbox_schema_version="1"); caulk's pack declares none of the
 sandbox_* classnames, so they are allowlisted exactly below and
@@ -114,6 +120,18 @@ def build(m):
     m.slab("hazard_frame_w", (376, 384, 384, 480), 0, 4, "purple", "trim")
     m.slab("hazard_frame_e", (480, 384, 488, 480), 0, 4, "purple", "trim")
 
+    # Jump pad (guide S4): a marker on the floor to the right of the
+    # spawn, and a 96-high ledge on the far side of the apex the pad
+    # aims at. The ledge is out of reach of a jump (origin rises
+    # 45.6), a jump in the air (+33) and a crouch in the air (+16).
+    m.slab("jump_pad_marker", (-160, -172, -96, -108), 0, 4, "yellow", "trim")
+    m.box("pad_ledge", (-44, -200, 0), (48, -60, 96), "sandbox/gray_floor")
+
+    # Teleporter (guide S4): a purple marker at the east bay's
+    # south-east corner, and another where the exit puts you down.
+    m.slab("teleporter_marker", (552, -232, 616, -168), 0, 4, "purple", "trim")
+    m.slab("teleport_exit_marker", (-224, 96, -160, 160), 0, 4, "purple", "trim")
+
     # Lightmapped monolith in the north room.
     m.box("monolith", (192, 384, 0), (256, 448, 128), "sandbox/gray_lit")
 
@@ -138,22 +156,51 @@ def build(m):
              bounds=((192, 256, 0), (320, 272, 128)),
              contents="solid", material="sandbox/orange_trim",
              properties={"targetname": "range_door", "angle": -1,
-                         "lip": 8, "speed": 160, "wait_ms": 3000})
+                         "lip": 8, "speed": 160, "wait_ms": 3000,
+                         "on_use": "use_mover"})
+    # ANCHOR: script_entities
+    # What these do is named, not written: each on_* key names a
+    # sequence in maps/range.script.json.
     m.entity("door_pad", "sandbox_trigger_touch",
              bounds=((208, 176, 0), (304, 256, 32)),
              contents="trigger", material="common/trigger",
-             properties={"target": "range_door", "wait_ms": 500})
+             properties={"target": "range_door", "on_touch": "press"})
     m.entity("door_button", "sandbox_button",
              bounds=((144, 248, 32), (176, 256, 80)),
              contents="solid", material="sandbox/yellow_trim",
-             properties={"target": "door_relay", "wait_ms": 500})
+             properties={"target": "door_relay", "on_touch": "press"})
     m.entity("door_relay", "sandbox_relay", origin=(160, 288, 96),
              properties={"targetname": "door_relay",
-                         "target": "range_door", "delay_ms": 250})
+                         "target": "range_door", "on_use": "relay"})
     m.entity("hazard", "sandbox_hazard",
              bounds=((384, 384, 0), (480, 480, 24)),
              contents="trigger", material="common/trigger",
-             properties={"dmg": 100, "wait_ms": 1000})
+             properties={"on_touch": "hazard"})
+    m.entity("range_home", "sandbox_teleport_dest", origin=(-128, 0, 30),
+             properties={"angle": 0, "targetname": "range_home"})
+    # ANCHOR_END: script_entities
+
+    # ANCHOR: pad_and_teleporter
+    # Jump pad: the trigger volume is the pad's footprint up to the
+    # height of a standing player's origin, so its middle is where the
+    # player's origin is when they stand on it. The target is the apex
+    # of the leap (the game solves the launch velocity from it).
+    m.entity("jump_pad", "sandbox_jump_pad",
+             bounds=((-160, -172, 0), (-96, -108, 48)),
+             contents="trigger", material="common/trigger",
+             properties={"target": "pad_apex"})
+    m.entity("pad_apex", "sandbox_target", origin=(-48, -140, 190),
+             properties={"targetname": "pad_apex"})
+    # Teleporter: touching the volume puts the player at the
+    # destination, facing its angle. The exit stands 4 units up
+    # because its marker is 4 thick.
+    m.entity("teleporter", "sandbox_teleporter",
+             bounds=((552, -232, 0), (616, -168, 48)),
+             contents="trigger", material="common/trigger",
+             properties={"target": "tele_exit"})
+    m.entity("tele_exit", "sandbox_teleport_dest", origin=(-192, 128, 30),
+             properties={"angle": 0, "targetname": "tele_exit"})
+    # ANCHOR_END: pad_and_teleporter
 
     # Compile-time lights: spawn bay, lane, dummy bay, north
     # room, plus one warm light beside the monolith. The
@@ -183,11 +230,13 @@ def main():
     build(m)
     m.finish(
         HERE / "range.map",
-        # Caulk's pack declares none of the seven sandbox_*
+        # Caulk's pack declares none of the eleven sandbox_*
         # classnames this map places.
         allow_unknown={"sandbox_spawn", "sandbox_dummy", "sandbox_door",
                        "sandbox_trigger_touch", "sandbox_button",
-                       "sandbox_relay", "sandbox_hazard"},
+                       "sandbox_relay", "sandbox_hazard",
+                       "sandbox_jump_pad", "sandbox_target",
+                       "sandbox_teleporter", "sandbox_teleport_dest"},
         # Caulk only ships other games' entity packs; its check
         # demands that pack's spawn classname. sandbox_spawn is
         # this map's spawn, so exactly that finding is expected.
@@ -201,6 +250,10 @@ def main():
             "sandbox_button": 1,
             "sandbox_relay": 1,
             "sandbox_hazard": 1,
+            "sandbox_jump_pad": 1,
+            "sandbox_target": 1,
+            "sandbox_teleporter": 1,
+            "sandbox_teleport_dest": 2,
             "light": 10,
         })
     # The schema handshake must survive export verbatim.

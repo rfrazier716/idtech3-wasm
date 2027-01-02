@@ -125,20 +125,31 @@ pub const BASEOA_PAKS: [&str; 9] = [
 /// support off (S5, #213) and no native game composed. It
 /// boots to the host console fallback and logs
 /// "no game registered" once packs settle.
-const NO_GAME: bool = !cfg!(feature = "push-cube") && !cfg!(feature = "legacy-qvm");
+const NO_GAME: bool =
+    !cfg!(feature = "push-cube") && !cfg!(feature = "sandbox") && !cfg!(feature = "legacy-qvm");
 
 /// The game this build composes. Default: QVM OpenArena through
-/// the adapters. The `push-cube` feature (S4, #203) composes
-/// the native proof game instead; the dependency is optional
-/// so the default product does not link the game and
+/// the adapters. The `push-cube` feature (S4, #203) composes the
+/// native proof game instead, and the `sandbox` feature (guide
+/// phase 1, S1 #260) the sandbox game; each dependency is
+/// optional so the default product does not link the game and
 /// deletability leg (a) can remove it. With `legacy-qvm` off
-/// (S5, #213) and no native game, nothing registers.
+/// (S5, #213) and no native game, nothing registers. Selecting
+/// `sandbox` wins over `push-cube` if both are on.
 fn game_composition() -> runtime::engine::Composition {
-    #[cfg(feature = "push-cube")]
+    #[cfg(feature = "sandbox")]
+    {
+        sandbox_app::composition()
+    }
+    #[cfg(all(feature = "push-cube", not(feature = "sandbox")))]
     {
         pushcube_app::composition()
     }
-    #[cfg(all(not(feature = "push-cube"), feature = "legacy-qvm"))]
+    #[cfg(all(
+        not(feature = "push-cube"),
+        not(feature = "sandbox"),
+        feature = "legacy-qvm"
+    ))]
     {
         runtime::engine::Composition {
             name: "openarena",
@@ -146,7 +157,11 @@ fn game_composition() -> runtime::engine::Composition {
             client: Some(runtime::client_game::new),
         }
     }
-    #[cfg(all(not(feature = "push-cube"), not(feature = "legacy-qvm")))]
+    #[cfg(all(
+        not(feature = "push-cube"),
+        not(feature = "sandbox"),
+        not(feature = "legacy-qvm")
+    ))]
     {
         runtime::engine::Composition {
             name: "none",
@@ -156,21 +171,35 @@ fn game_composition() -> runtime::engine::Composition {
     }
 }
 
-/// Pack paths this build fetches at boot: the OpenArena base set
-/// always (the proof game is a mod over those assets), plus the
-/// proof game's own packs under its fs_game in push-cube builds.
+/// Pack paths this build fetches at boot. The OpenArena base set
+/// for the default and push-cube builds (the proof game is a mod
+/// over those assets), plus the proof game's own packs under its
+/// fs_game in push-cube builds. The sandbox build fetches only
+/// its own pack: it requests no `baseoa/*` path at all.
 fn boot_packs() -> Vec<String> {
     if NO_GAME {
         return Vec::new();
     }
-    let packs: Vec<String> = BASEOA_PAKS.iter().map(|p| String::from(*p)).collect();
-    #[cfg(feature = "push-cube")]
-    let mut packs = packs;
-    #[cfg(feature = "push-cube")]
-    for pack in pushcube_app::PACKS {
-        packs.push(alloc::format!("{}/{}", pushcube_app::FS_GAME, pack));
+    // ANCHOR: sandbox_packs
+    #[cfg(feature = "sandbox")]
+    {
+        sandbox_app::PACKS
+            .iter()
+            .map(|pack| alloc::format!("{}/{}", sandbox_app::FS_GAME, pack))
+            .collect()
     }
-    packs
+    // ANCHOR_END: sandbox_packs
+    #[cfg(not(feature = "sandbox"))]
+    {
+        let packs: Vec<String> = BASEOA_PAKS.iter().map(|p| String::from(*p)).collect();
+        #[cfg(feature = "push-cube")]
+        let mut packs = packs;
+        #[cfg(feature = "push-cube")]
+        for pack in pushcube_app::PACKS {
+            packs.push(alloc::format!("{}/{}", pushcube_app::FS_GAME, pack));
+        }
+        packs
+    }
 }
 
 /// Where the player's settings and key bindings are kept.
@@ -5931,7 +5960,10 @@ mod tests {
 
     /// Smallest UI guest: `const 6; leave 0`, so every entry
     /// answers 6, the version `UI_GETAPIVERSION` must report.
-    #[cfg(any(feature = "push-cube", feature = "legacy-qvm"))]
+    #[cfg(all(
+        not(feature = "sandbox"),
+        any(feature = "push-cube", feature = "legacy-qvm")
+    ))]
     fn ui_guest_image() -> Vec<u8> {
         let code: [u8; 10] = [8, 6, 0, 0, 0, 4, 0, 0, 0, 0];
         let code_len = code.len() as i32;
@@ -5942,9 +5974,14 @@ mod tests {
         image
     }
 
-    // Needs a composed game with a menu leg; the no-game
-    // build fetches no packs and loads no menu (S5, #213).
-    #[cfg(any(feature = "push-cube", feature = "legacy-qvm"))]
+    // Needs a composed game with a menu leg and a QVM ui pack
+    // among several; the no-game build fetches no packs and loads
+    // no menu (S5, #213), and the sandbox build has one pack and
+    // no QVM (its own test below).
+    #[cfg(all(
+        not(feature = "sandbox"),
+        any(feature = "push-cube", feature = "legacy-qvm")
+    ))]
     #[test]
     fn menu_waits_until_every_pack_fetch_settles() {
         use crate::contract::StorageError;
@@ -6004,6 +6041,27 @@ mod tests {
         // hold the menu back for good.
         settle(&mut engine, last, Err(StorageError::Network));
         assert!(engine.ui_menu_active && !engine.renderer_stale);
+    }
+
+    /// Guide S1 (#260): the sandbox build requests its own pack
+    /// and not one path under any other game's directory.
+    #[cfg(feature = "sandbox")]
+    #[test]
+    fn sandbox_build_fetches_only_its_own_pack() {
+        assert_eq!(boot_packs(), alloc::vec![String::from("sandbox/pak0.pk3")]);
+        let mut engine = Box::new(EngineComposition::new(StubGpu::default));
+        let (_legs, requests) = engine.step(&FrameInput {
+            events: alloc::vec![gl_event()],
+            ..FrameInput::default()
+        });
+        let fetched: Vec<&str> = requests
+            .iter()
+            .filter_map(|request| match request {
+                HostRequest::Storage(r) if r.kind == StorageKind::Fetch => Some(r.path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fetched, alloc::vec!["sandbox/pak0.pk3"]);
     }
 
     #[test]
@@ -7044,7 +7102,9 @@ mod tests {
     #[test]
     fn game_selection_matches_features() {
         let composition = game_composition();
-        let expect_game = cfg!(feature = "push-cube") || cfg!(feature = "legacy-qvm");
+        let expect_game = cfg!(feature = "push-cube")
+            || cfg!(feature = "sandbox")
+            || cfg!(feature = "legacy-qvm");
         assert_eq!(composition.server.is_some(), expect_game);
         assert_eq!(composition.client.is_some(), expect_game);
         assert_eq!(NO_GAME, !expect_game);
@@ -7055,7 +7115,11 @@ mod tests {
 
     /// S5 (#213): the no-game build boots to the host console
     /// fallback and logs the verdict once, fetching no packs.
-    #[cfg(all(not(feature = "push-cube"), not(feature = "legacy-qvm")))]
+    #[cfg(all(
+        not(feature = "push-cube"),
+        not(feature = "sandbox"),
+        not(feature = "legacy-qvm")
+    ))]
     #[test]
     fn no_game_build_boots_to_no_game_registered() {
         let mut engine = Box::new(EngineComposition::new(StubGpu::default));

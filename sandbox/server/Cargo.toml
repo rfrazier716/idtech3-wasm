@@ -1,0 +1,18 @@
+[package]
+name = "idt3-sandbox-server"
+version = "0.0.0"
+description = "Sandbox game, server side: spawns the player at the map's spawn point, contracts only"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+# The workspace root is rust/, not a parent directory of this crate.
+workspace = "../../rust"
+
+[lib]
+name = "sandbox_server"
+
+[dependencies]
+contracts = { package = "idt3-contracts", path = "../../rust/contracts" }
+sandbox-shared = { package = "idt3-sandbox-shared", path = "../shared" }
+world-entities = { path = "../../rust/world-entities" }
+map-scripting = { path = "../../rust/map-scripting" }

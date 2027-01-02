@@ -110,6 +110,7 @@ version = "0.0.0"
 dependencies = [
  "idt3-pushcube-app",
  "idt3-runtime",
+ "idt3-sandbox-app",
 ]
 
 [[package]]
@@ -184,6 +185,43 @@ dependencies = [
  "idt3-script",
  "idt3-server",
  "idt3-vfs",
+]
+
+[[package]]
+name = "idt3-sandbox-app"
+version = "0.0.0"
+dependencies = [
+ "idt3-engine",
+ "idt3-sandbox-client",
+ "idt3-sandbox-server",
+]
+
+[[package]]
+name = "idt3-sandbox-client"
+version = "0.0.0"
+dependencies = [
+ "idt3-contracts",
+ "idt3-sandbox-shared",
+ "ui",
+]
+
+[[package]]
+name = "idt3-sandbox-server"
+version = "0.0.0"
+dependencies = [
+ "idt3-contracts",
+ "idt3-sandbox-shared",
+ "map-scripting",
+ "world-entities",
+]
+
+[[package]]
+name = "idt3-sandbox-shared"
+version = "0.0.0"
+dependencies = [
+ "idt3-contracts",
+ "movement",
+ "sync",
 ]
 
 [[package]]

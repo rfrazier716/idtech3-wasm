@@ -3,6 +3,7 @@ dist/
 dist-host/
 dist-debug/
 dist-pushcube/
+dist-sandbox/
 dist-nogame/
 target/
 *.pk3
@@ -44,3 +45,4 @@ dist-harness/
 /firefox-profile/
 harness/checks/cbot-match/EVAL.md
 harness/checks/cbot-match/eval-results.json
+sandbox/guide/book/

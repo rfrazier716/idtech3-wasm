@@ -80,6 +80,20 @@ case "${IDT3_PUSH_CUBE:-}" in
         exit 1
         ;;
 esac
+# Sandbox game (guide phase 1, S1 #260): IDT3_SANDBOX=1 composes
+# the native game in sandbox/ instead of QVM OpenArena (tools/build.sh
+# --sandbox, which also turns legacy off). Off by default.
+case "${IDT3_SANDBOX:-}" in
+    ""|0) ;;
+    1)
+        feature_list="${feature_list:+$feature_list,}sandbox"
+        echo "IDT3_SANDBOX=1: native sandbox build; not the OpenArena product" >&2
+        ;;
+    *)
+        echo "IDT3_SANDBOX must be unset, 0, or 1 (got '${IDT3_SANDBOX}')" >&2
+        exit 1
+        ;;
+esac
 features=""
 if [ -n "$feature_list" ]; then
     features="--features $feature_list"

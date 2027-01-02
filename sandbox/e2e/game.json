@@ -1,0 +1,12 @@
+{
+  "name": "sandbox",
+  "paths": {
+    "product": "../../dist-sandbox",
+    "out": "../../harness/out/e2e-framework"
+  },
+  "base_dir": "sandbox",
+  "packs": [
+    "pak0.pk3"
+  ],
+  "startup": []
+}

@@ -19,9 +19,22 @@ generated at build time from the text sources below.
 
 ## Layout
 
-- `maps/range/` — the firing range. `make-map.py` is the source;
-  it drives Caulk and regenerates the committed `range.map` and
-  `range.caulk.json` byte-identically.
+- `shared/`, `server/`, `client/`, `app/` — the game's four crates
+  (`idt3-sandbox-*`), workspace members as `../sandbox/*`, registered
+  in `rust/guardrails.toml`. Server and client depend on `contracts`
+  and `shared` only; `app` wires them to the engine and is named only
+  by the web host's optional `sandbox` feature.
+- `e2e/` — shipped-build browser scenarios (`idt3-e2e sandbox/e2e`).
+- `guide/` — the mdBook guide; `AGENTS.md` carries its writing rules.
+- `index.html` — the landing page `tools/build.sh --sandbox` puts in
+  `dist-sandbox/`.
+- `maps/range/` and `maps/course/` — the firing range and the
+  obstacle course. Each `make-map.py` is the source of its map; it
+  drives Caulk and regenerates the committed `<map>.map` and
+  `<map>.caulk.json` byte-identically. Each map also has a
+  `<map>.script.json`, the text of the sequences its `on_touch` and
+  `on_use` keys name, shipped in the pack as `maps/<map>.script.json`
+  and read by the server.
 - `assets/scripts/` — text shaders: `sandbox.shader` (the zone
   palette and lightmapped surfaces, shipped in the pack) and
   `bake-common.shader` (bake-time definitions for
@@ -33,10 +46,32 @@ generated at build time from the text sources below.
 
 ## Commands
 
+Build the game into `dist-sandbox/` (legacy QVM support off, no
+OpenArena packs, the pack baked by `build_pak.py`), then serve it:
+
+```sh
+./tools/build.sh --sandbox
+python3 -m http.server -d dist-sandbox 8000
+```
+
+Open <http://localhost:8000>, click the page, and press Enter for the
+firing range or **C** for the obstacle course: cross the yellow start
+line and the course timer runs; it stops on the finish ledge and shows
+the session's best (kept in the server, not saved), and the purple
+teleporter at the ledge sends you back for another run.
+
+Run the browser scenarios, and build the guide:
+
+```sh
+.venv/bin/idt3-e2e sandbox/e2e boot start-stop
+mdbook build sandbox/guide
+```
+
 Regenerate the map source:
 
 ```sh
 python3 sandbox/maps/range/make-map.py
+python3 sandbox/maps/course/make-map.py
 ```
 
 Build the pack into `dist-sandbox/sandbox/pak0.pk3`:
@@ -45,7 +80,7 @@ Build the pack into `dist-sandbox/sandbox/pak0.pk3`:
 python3 sandbox/tools/build_pak.py
 ```
 
-`build_pak.py` is pure stdlib Python. It bakes `maps/range.bsp`
+`build_pak.py` is pure stdlib Python. It bakes `maps/range.bsp` and `maps/course.bsp`
 with q3map2 (bsp/vis/light, failing on a leak or a degenerate
 BSP), synthesizes the bitmap font, crosshair, and sound cues,
 and writes a deterministic pack: running it twice produces
@@ -61,7 +96,7 @@ games' entity packs, so `make-map.py` authors through
 `caulk-mcp --pack openarena` purely as a document format. That
 stamps a `caulk:pack openarena` header into the committed text
 sources and makes Caulk's check demand that pack's spawn
-classname; the generator allowlists exactly the seven
+classname; each generator allowlists exactly the
 `sandbox_*` classnames it places plus that one
 `T0_OA_NO_SPAWN` finding, and fails on anything else. No
 OpenArena classname, shader, or asset reaches the map, the

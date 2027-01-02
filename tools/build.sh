@@ -6,6 +6,9 @@
 #   tools/build.sh --debug     debug build into dist-debug/
 #   tools/build.sh --push-cube native proof game into dist-pushcube/
 #                              (legacy QVM support off, S5 #213)
+#   tools/build.sh --sandbox   sandbox game into dist-sandbox/ (legacy
+#                              QVM off, no OpenArena packs; the pack is
+#                              baked by sandbox/tools/build_pak.py)
 #   tools/build.sh --no-game   no game registered into dist-nogame/
 #                              (legacy off, no native game; boots
 #                              to the host console fallback)
@@ -28,8 +31,9 @@ case "${1:-}" in
     "") ;;
     --debug) mode=debug ;;
     --push-cube) mode=push-cube ;;
+    --sandbox) mode=sandbox ;;
     --no-game) mode=no-game ;;
-    *) echo "usage: tools/build.sh [--debug|--push-cube|--no-game]" >&2; exit 2 ;;
+    *) echo "usage: tools/build.sh [--debug|--push-cube|--sandbox|--no-game]" >&2; exit 2 ;;
 esac
 
 if [ "$mode" = debug ]; then
@@ -44,6 +48,12 @@ elif [ "$mode" = push-cube ]; then
     worker=web/engine-worker.js
     map=build/host_web-pushcube.map
     IDT3_HARNESS=0 IDT3_PUSH_CUBE=1 IDT3_LEGACY_QVM=0 ./tools/build-host-web.sh
+elif [ "$mode" = sandbox ]; then
+    out=dist-sandbox
+    page=web/raw.html
+    worker=web/engine-worker.js
+    map=build/host_web-sandbox.map
+    IDT3_HARNESS=0 IDT3_SANDBOX=1 IDT3_LEGACY_QVM=0 ./tools/build-host-web.sh
 elif [ "$mode" = no-game ]; then
     out=dist-nogame
     page=web/raw.html
@@ -79,6 +89,15 @@ if [ "$mode" = debug ] || [ "$mode" = push-cube ]; then
         python3 examples/push-cube/tools/map2bsp.py examples/push-cube/map/pushcube.map build/pushcube/maps/pushcube.bsp
         python3 -c "import zipfile,pathlib; out=pathlib.Path('dist-pushcube/pushcube/pak0.pk3'); z=zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED); z.write('build/pushcube/maps/pushcube.bsp','maps/pushcube.bsp'); z.close(); print(out, out.stat().st_size)"
     fi
+elif [ "$mode" = sandbox ]; then
+    # ANCHOR: sandbox_build
+    # No baseoa/baseq3/missionpack links: the sandbox build owns
+    # its directory and fetches nothing from any other game. The
+    # pack is baked from committed text sources, straight into
+    # $out/sandbox/pak0.pk3 (needs q3map2; see sandbox/README.md).
+    python3 sandbox/tools/build_pak.py
+    cp sandbox/index.html "$out/index.html"
+    # ANCHOR_END: sandbox_build
 else
     # The flipped artifact must not carry the old entry beside it.
     rm -f "$out/ioquake3.html" "$out/ioquake3.js" "$out/ioquake3.wasm" \

@@ -34,7 +34,13 @@ harness = ["runtime/harness"]
 # product; an unconditional dep would make the host a dependent
 # of the game and removal would reach it.
 push-cube = ["dep:pushcube-app"]
+# Sandbox game (guide phase 1, S1 #260): composes the native game
+# in sandbox/ instead of QVM OpenArena and requests none of the
+# baseoa packs. Off by default; tools/build.sh --sandbox opts in.
+# Optional for the same deletability reason as push-cube.
+sandbox = ["dep:sandbox-app"]
 
 [dependencies]
 runtime = { package = "idt3-runtime", path = "../runtime", default-features = false }
 pushcube-app = { package = "idt3-pushcube-app", path = "../pushcube-app", optional = true }
+sandbox-app = { package = "idt3-sandbox-app", path = "../../sandbox/app", optional = true }

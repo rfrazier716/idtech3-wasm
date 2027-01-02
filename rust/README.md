@@ -131,7 +131,8 @@ workspace members and guardrail entries, builds the product from core
 plus legacy, and runs QVM OpenArena's `boot` and `start-match` journeys
 on it. A host may name a game composition only through an optional
 dependency behind a cargo feature, as `host-web` names `pushcube-app`
-behind `push-cube`; removal strips that feature and dependency from
+behind `push-cube` and `sandbox-app` (`sandbox/app`, a workspace member
+as `../sandbox/app`) behind `sandbox`; removal strips that feature and dependency from
 the kept host instead of removing it. A game-tier crate lands with its
 removal covered by that step in the same diff; a non-optional edge
 from a host into the game tier removes the host in that job and the

@@ -113,6 +113,15 @@
 ( 0 480 0 ) ( 0 480 64 ) ( -64 480 0 ) sandbox/purple_trim 0 0 0 1 1 0 0 0 // face:py
 ( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) sandbox/purple_trim 0 0 0 1 1 0 0 0 // face:pz
 }
+// caulk:brush jump_pad_marker solid jump_pad_marker
+{
+( -160 0 0 ) ( -160 0 64 ) ( -160 -64 0 ) sandbox/yellow_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -172 0 ) ( 0 -172 64 ) ( 64 -172 0 ) sandbox/yellow_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) sandbox/yellow_trim 0 0 0 1 1 0 0 0 // face:nz
+( -96 0 0 ) ( -96 0 64 ) ( -96 64 0 ) sandbox/yellow_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 -108 0 ) ( 0 -108 64 ) ( -64 -108 0 ) sandbox/yellow_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) sandbox/yellow_trim 0 0 0 1 1 0 0 0 // face:pz
+}
 // caulk:brush lane_ceiling solid lane_ceiling
 {
 ( 0 0 0 ) ( 0 0 64 ) ( 0 -64 0 ) sandbox/gray_ceiling 0 0 0 1 1 0 0 0 // face:nx
@@ -212,6 +221,15 @@
 ( 0 576 0 ) ( 0 576 64 ) ( -64 576 0 ) sandbox/orange_wall 0 0 0 1 1 0 0 0 // face:py
 ( 0 0 128 ) ( 64 0 128 ) ( 0 -64 128 ) sandbox/orange_wall 0 0 0 1 1 0 0 0 // face:pz
 }
+// caulk:brush pad_ledge solid pad_ledge
+{
+( -44 0 0 ) ( -44 0 64 ) ( -44 -64 0 ) sandbox/gray_floor 0 0 0 1 1 0 0 0 // face:nx
+( 0 -200 0 ) ( 0 -200 64 ) ( 64 -200 0 ) sandbox/gray_floor 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) sandbox/gray_floor 0 0 0 1 1 0 0 0 // face:nz
+( 48 0 0 ) ( 48 0 64 ) ( 48 64 0 ) sandbox/gray_floor 0 0 0 1 1 0 0 0 // face:px
+( 0 -60 0 ) ( 0 -60 64 ) ( -64 -60 0 ) sandbox/gray_floor 0 0 0 1 1 0 0 0 // face:py
+( 0 0 96 ) ( 64 0 96 ) ( 0 -64 96 ) sandbox/gray_floor 0 0 0 1 1 0 0 0 // face:pz
+}
 // caulk:brush pad_marker solid pad_marker
 {
 ( 208 0 0 ) ( 208 0 64 ) ( 208 -64 0 ) sandbox/yellow_trim 0 0 0 1 1 0 0 0 // face:nx
@@ -265,6 +283,24 @@
 ( 112 0 0 ) ( 112 0 64 ) ( 112 64 0 ) sandbox/gray_trim 0 0 0 1 1 0 0 0 // face:px
 ( 0 -160 0 ) ( 0 -160 64 ) ( -64 -160 0 ) sandbox/gray_trim 0 0 0 1 1 0 0 0 // face:py
 ( 0 0 48 ) ( 64 0 48 ) ( 0 -64 48 ) sandbox/gray_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush teleport_exit_marker solid teleport_exit_marker
+{
+( -224 0 0 ) ( -224 0 64 ) ( -224 -64 0 ) sandbox/purple_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 96 0 ) ( 0 96 64 ) ( 64 96 0 ) sandbox/purple_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) sandbox/purple_trim 0 0 0 1 1 0 0 0 // face:nz
+( -160 0 0 ) ( -160 0 64 ) ( -160 64 0 ) sandbox/purple_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 160 0 ) ( 0 160 64 ) ( -64 160 0 ) sandbox/purple_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) sandbox/purple_trim 0 0 0 1 1 0 0 0 // face:pz
+}
+// caulk:brush teleporter_marker solid teleporter_marker
+{
+( 552 0 0 ) ( 552 0 64 ) ( 552 -64 0 ) sandbox/purple_trim 0 0 0 1 1 0 0 0 // face:nx
+( 0 -232 0 ) ( 0 -232 64 ) ( 64 -232 0 ) sandbox/purple_trim 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) sandbox/purple_trim 0 0 0 1 1 0 0 0 // face:nz
+( 616 0 0 ) ( 616 0 64 ) ( 616 64 0 ) sandbox/purple_trim 0 0 0 1 1 0 0 0 // face:px
+( 0 -168 0 ) ( 0 -168 64 ) ( -64 -168 0 ) sandbox/purple_trim 0 0 0 1 1 0 0 0 // face:py
+( 0 0 4 ) ( 64 0 4 ) ( 0 -64 4 ) sandbox/purple_trim 0 0 0 1 1 0 0 0 // face:pz
 }
 // caulk:brush terrace solid terrace
 {
@@ -441,8 +477,8 @@
 // caulk:entity door_button
 {
 "classname" "sandbox_button"
+"on_touch" "press"
 "target" "door_relay"
-"wait_ms" "500"
 // caulk:brush door_button_vol solid door_button volume
 {
 ( 144 0 0 ) ( 144 0 64 ) ( 144 -64 0 ) sandbox/yellow_trim 0 0 0 1 1 0 0 0 // face:nx
@@ -456,8 +492,8 @@
 // caulk:entity door_pad
 {
 "classname" "sandbox_trigger_touch"
+"on_touch" "press"
 "target" "range_door"
-"wait_ms" "500"
 // caulk:brush door_pad_vol trigger door_pad volume
 {
 ( 208 0 0 ) ( 208 0 64 ) ( 208 -64 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:nx
@@ -472,7 +508,7 @@
 {
 "classname" "sandbox_relay"
 "origin" "160 288 96"
-"delay_ms" "250"
+"on_use" "relay"
 "target" "range_door"
 "targetname" "door_relay"
 }
@@ -497,8 +533,7 @@
 // caulk:entity hazard
 {
 "classname" "sandbox_hazard"
-"dmg" "100"
-"wait_ms" "1000"
+"on_touch" "hazard"
 // caulk:brush hazard_vol trigger hazard volume
 {
 ( 384 0 0 ) ( 384 0 64 ) ( 384 -64 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:nx
@@ -507,6 +542,20 @@
 ( 480 0 0 ) ( 480 0 64 ) ( 480 64 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:px
 ( 0 480 0 ) ( 0 480 64 ) ( -64 480 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:py
 ( 0 0 24 ) ( 64 0 24 ) ( 0 -64 24 ) common/trigger 0 0 0 1 1 0 0 0 // face:pz
+}
+}
+// caulk:entity jump_pad
+{
+"classname" "sandbox_jump_pad"
+"target" "pad_apex"
+// caulk:brush jump_pad_vol trigger jump_pad volume
+{
+( -160 0 0 ) ( -160 0 64 ) ( -160 -64 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:nx
+( 0 -172 0 ) ( 0 -172 64 ) ( 64 -172 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:nz
+( -96 0 0 ) ( -96 0 64 ) ( -96 64 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:px
+( 0 -108 0 ) ( 0 -108 64 ) ( -64 -108 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:py
+( 0 0 48 ) ( 64 0 48 ) ( 0 -64 48 ) common/trigger 0 0 0 1 1 0 0 0 // face:pz
 }
 }
 // caulk:entity light_backstop_n
@@ -570,11 +619,18 @@
 "origin" "-128 0 224"
 "light" "300"
 }
+// caulk:entity pad_apex
+{
+"classname" "sandbox_target"
+"origin" "-48 -140 190"
+"targetname" "pad_apex"
+}
 // caulk:entity range_door
 {
 "classname" "sandbox_door"
 "angle" "-1"
 "lip" "8"
+"on_use" "use_mover"
 "speed" "160"
 "targetname" "range_door"
 "wait_ms" "3000"
@@ -588,9 +644,37 @@
 ( 0 0 128 ) ( 64 0 128 ) ( 0 -64 128 ) sandbox/orange_trim 0 0 0 1 1 0 0 0 // face:pz
 }
 }
+// caulk:entity range_home
+{
+"classname" "sandbox_teleport_dest"
+"origin" "-128 0 30"
+"angle" "0"
+"targetname" "range_home"
+}
 // caulk:entity spawn
 {
 "classname" "sandbox_spawn"
 "origin" "-128 0 24"
 "angle" "0"
+}
+// caulk:entity tele_exit
+{
+"classname" "sandbox_teleport_dest"
+"origin" "-192 128 30"
+"angle" "0"
+"targetname" "tele_exit"
+}
+// caulk:entity teleporter
+{
+"classname" "sandbox_teleporter"
+"target" "tele_exit"
+// caulk:brush teleporter_vol trigger teleporter volume
+{
+( 552 0 0 ) ( 552 0 64 ) ( 552 -64 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:nx
+( 0 -232 0 ) ( 0 -232 64 ) ( 64 -232 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:ny
+( 0 0 0 ) ( 64 0 0 ) ( 0 64 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:nz
+( 616 0 0 ) ( 616 0 64 ) ( 616 64 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:px
+( 0 -168 0 ) ( 0 -168 64 ) ( -64 -168 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:py
+( 0 0 48 ) ( 64 0 48 ) ( 0 -64 48 ) common/trigger 0 0 0 1 1 0 0 0 // face:pz
+}
 }
