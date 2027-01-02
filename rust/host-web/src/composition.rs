@@ -30,7 +30,8 @@ use runtime::audio::voip::{CaptureOutcome, VoipCapture, VoipPacket, VoipReceive,
 use runtime::audio::{MixSettings, Mixer, MixerConfig, OutputSpec, SampleFormat};
 use runtime::cinematics::{CinRequest, CinStatus, Cinematics};
 use runtime::client::{
-    ClientSettings, Effect, Effects, KEYCATCH_CGAME, KEYCATCH_MESSAGE, KEYCATCH_UI, key_for_name,
+    ClientSettings, Effect, Effects, KEYCATCH_CGAME, KEYCATCH_CONSOLE, KEYCATCH_MESSAGE,
+    KEYCATCH_UI, key_for_name,
     keynum_to_string,
 };
 use runtime::engine::client::ClientHost;
@@ -970,9 +971,15 @@ pub struct EngineComposition<G: Gpu + 'static> {
     pub console_partial: String,
     pub server_console_partial: String,
     /// Registered gfx/2d/bigchars handle for the console
-    /// notify draw leg; reset whenever the renderer is
-    /// reopened, since handles belong to one renderer.
+    /// draw leg; reset whenever the renderer is reopened,
+    /// since handles belong to one renderer.
     console_charset: Option<i32>,
+    /// Registered `console` background shader handle.
+    console_shader: Option<i32>,
+    /// Registered `white` solid fill shader handle.
+    console_white: Option<i32>,
+    /// Current drop-down console height fraction (0.0..=1.0).
+    console_display_frac: f32,
     pub view_origin: [f32; 3],
     pub view_angles: [f32; 3],
     /// Cbot test instrument, profiling feature only.
@@ -1260,6 +1267,9 @@ impl<G: Gpu + 'static> EngineComposition<G> {
             console_partial: String::new(),
             server_console_partial: String::new(),
             console_charset: None,
+            console_shader: None,
+            console_white: None,
+            console_display_frac: 0.0,
             view_origin: [0.0; 3],
             view_angles: [0.0; 3],
             #[cfg(feature = "cbot")]
@@ -2031,15 +2041,15 @@ impl<G: Gpu + 'static> EngineComposition<G> {
         requests.push(write);
     }
 
-    /// Con_DrawNotify leg (cl_console.c:577-640) in the
-    /// present settlement, after cgame/UI/harness scene
-    /// and before end_frame, where CL_DrawScreen settles
-    /// Con_DrawConsole in the product. Notify only; the
-    /// solid console and chat legs reuse ConsoleDraw
-    /// lines/field/chat when they wire.
-    fn draw_console_notify(&mut self, now_ms: i32) {
+    /// Con_RunConsole + Con_DrawConsole leg (cl_console.c)
+    /// in the present settlement, after cgame/UI/harness
+    /// scene and before end_frame. Advances the drop-down
+    /// fraction, draws the solid console when open (or
+    /// disconnected without UI/cgame), and otherwise draws
+    /// notify lines and the chat field.
+    fn draw_console_notify(&mut self, now_ms: i32, msec: i32) {
         // Refresh config from cvars, binder refresh shape.
-        let (notify_ms, notify_lines, autoclear, autochat) = {
+        let (notify_ms, notify_lines, autoclear, autochat, conspeed) = {
             let cvars = &client_services::<G>(&mut self.client_host).cvars;
             (
                 (cvars.value(b"con_notifytime") * 1000.0) as i32,
@@ -2049,6 +2059,10 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                 },
                 cvars.integer(b"con_autoclear") != 0,
                 cvars.integer(b"con_autochat") != 0,
+                {
+                    let v = cvars.value(b"scr_conspeed");
+                    if v > 0.0 { v } else { 3.0 }
+                },
             )
         };
         self.client_host
@@ -2060,6 +2074,33 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                 notify_ms,
                 notify_lines,
             });
+        // Con_RunConsole: scroll toward 0.5 while KEYCATCH_CONSOLE
+        // is set, else 0.0.
+        let catcher = self.client_host.state.core.input.catcher;
+        let final_frac = if catcher & KEYCATCH_CONSOLE != 0 {
+            0.5f32
+        } else {
+            0.0f32
+        };
+        let step = conspeed * (msec.max(0) as f32) * 0.001;
+        if self.console_display_frac < final_frac {
+            self.console_display_frac = (self.console_display_frac + step).min(final_frac);
+        } else if self.console_display_frac > final_frac {
+            self.console_display_frac = (self.console_display_frac - step).max(final_frac);
+        }
+        let disconnected =
+            self.client_host.state.core.state == runtime::client::SessionState::Disconnected;
+        let solid_frac = if disconnected && catcher & (KEYCATCH_UI | KEYCATCH_CGAME) == 0 {
+            Some(1.0f32)
+        } else if self.console_display_frac > 0.0 {
+            Some(self.console_display_frac)
+        } else {
+            None
+        };
+        if let Some(frac) = solid_frac {
+            self.draw_solid_console(frac, now_ms);
+            return;
+        }
         // Con_DrawConsole draws them over a running game only,
         // and Con_DrawNotify leaves them and the chat field off
         // a menu; the intermission scoreboard keeps the lines.
@@ -2189,6 +2230,218 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                     row * 0.0625 + 0.0625,
                     charset,
                     &mut services.host,
+                );
+            }
+        }
+        renderer.set_color(None);
+    }
+
+    /// Con_DrawSolidConsole (cl_console.c:663-772): background
+    /// shader, red bottom border, version string, scrollback
+    /// rows bottom-up, and the `]` input field.
+    fn draw_solid_console(&mut self, frac: f32, now_ms: i32) {
+        const SMALLCHAR_W: f32 = 8.0;
+        const SMALLCHAR_H: f32 = 16.0;
+        const VERSION: &str = "ioq3 1.36";
+        const COLORS: [[f32; 4]; 8] = [
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 1.0],
+            [1.0, 1.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0, 1.0],
+            [1.0, 0.0, 1.0, 1.0],
+            [1.0, 1.0, 1.0, 1.0],
+        ];
+        if client_services::<G>(&mut self.client_host)
+            .renderer
+            .is_none()
+        {
+            return;
+        }
+        let vid_w = self.render_config.vid_width as f32;
+        let vid_h = self.render_config.vid_height as f32;
+        let lines_px = ((vid_h * frac) as i32).clamp(0, vid_h as i32);
+        if lines_px <= 0 {
+            return;
+        }
+        let lines_f = lines_px as f32;
+        if self.console_charset.is_none() {
+            let services = client_services::<G>(&mut self.client_host);
+            let renderer = services.renderer.as_mut().expect("checked");
+            self.console_charset = renderer
+                .register_shader("gfx/2d/bigchars", false, &mut services.host)
+                .ok();
+        }
+        if self.console_shader.is_none() {
+            let services = client_services::<G>(&mut self.client_host);
+            let renderer = services.renderer.as_mut().expect("checked");
+            self.console_shader = renderer
+                .register_shader("console", false, &mut services.host)
+                .ok();
+        }
+        if self.console_white.is_none() {
+            let services = client_services::<G>(&mut self.client_host);
+            let renderer = services.renderer.as_mut().expect("checked");
+            self.console_white = renderer
+                .register_shader("white", false, &mut services.host)
+                .ok();
+        }
+        let Some(charset) = self.console_charset else {
+            return;
+        };
+        let rows = ((lines_px - SMALLCHAR_H as i32) / SMALLCHAR_H as i32).max(0) as usize;
+        let draw = self.client_host.state.console.draw(rows + 4, now_ms);
+        let draw_input = self.client_host.state.core.state
+            == runtime::client::SessionState::Disconnected
+            || self.client_host.state.core.input.catcher & KEYCATCH_CONSOLE != 0;
+        let services = client_services::<G>(&mut self.client_host);
+        let renderer = services.renderer.as_mut().expect("checked");
+        // Background shader over the console region.
+        let yscale = vid_h / 480.0;
+        let bg_y = (frac * 480.0) as i32;
+        if bg_y >= 1 {
+            if let Some(bg) = self.console_shader {
+                renderer.set_color(None);
+                renderer.draw_stretch_pic(
+                    0.0,
+                    0.0,
+                    vid_w,
+                    bg_y as f32 * yscale,
+                    0.0,
+                    0.0,
+                    1.0,
+                    1.0,
+                    bg,
+                    &mut services.host,
+                );
+            } else if let Some(white) = self.console_white {
+                renderer.set_color(Some([0.0, 0.0, 0.0, 1.0]));
+                renderer.draw_stretch_pic(
+                    0.0,
+                    0.0,
+                    vid_w,
+                    bg_y as f32 * yscale,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    white,
+                    &mut services.host,
+                );
+            }
+        }
+        // Red 2-unit border bar along the bottom edge.
+        if let Some(white) = self.console_white {
+            renderer.set_color(Some(COLORS[1]));
+            renderer.draw_stretch_pic(
+                0.0,
+                bg_y.max(0) as f32 * yscale,
+                vid_w,
+                2.0 * yscale,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                white,
+                &mut services.host,
+            );
+        }
+        let draw_char = |renderer: &mut Renderer<G>, host: &mut CompositionHost, x: f32, y: f32, c: char| {
+            if c == ' ' {
+                return;
+            }
+            let ch = c as u32 & 255;
+            let row = (ch >> 4) as f32;
+            let col = (ch & 15) as f32;
+            renderer.draw_stretch_pic(
+                x,
+                y,
+                SMALLCHAR_W,
+                SMALLCHAR_H,
+                col * 0.0625,
+                row * 0.0625,
+                col * 0.0625 + 0.0625,
+                row * 0.0625 + 0.0625,
+                charset,
+                host,
+            );
+        };
+        // Red version string at bottom-right.
+        renderer.set_color(Some(COLORS[1]));
+        let vlen = VERSION.len();
+        for (i, c) in VERSION.chars().enumerate() {
+            let x = vid_w - (vlen - i + 1) as f32 * SMALLCHAR_W;
+            draw_char(renderer, &mut services.host, x, lines_f - SMALLCHAR_H, c);
+        }
+        // Scrollback rows drawn bottom-up.
+        let mut y = lines_f - SMALLCHAR_H * 3.0;
+        let mut avail = rows;
+        if draw.backscrolled {
+            renderer.set_color(Some(COLORS[1]));
+            let mut x = 0usize;
+            while x < draw.width {
+                draw_char(
+                    renderer,
+                    &mut services.host,
+                    (x + 1) as f32 * SMALLCHAR_W,
+                    y,
+                    '^',
+                );
+                x += 4;
+            }
+            y -= SMALLCHAR_H;
+            avail = avail.saturating_sub(1);
+        }
+        let mut color = 7usize;
+        renderer.set_color(Some(COLORS[color]));
+        for line in draw.lines.iter().rev().take(avail) {
+            if y < -SMALLCHAR_H {
+                break;
+            }
+            color = 7;
+            renderer.set_color(Some(COLORS[color]));
+            let mut x = SMALLCHAR_W;
+            let mut chars = line.text.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == '^'
+                    && let Some(&next) = chars.peek()
+                    && next.is_ascii_alphanumeric()
+                {
+                    chars.next();
+                    color = (next as u8).wrapping_sub(b'0') as usize & 7;
+                    renderer.set_color(Some(COLORS[color]));
+                    continue;
+                }
+                draw_char(renderer, &mut services.host, x, y, c);
+                x += SMALLCHAR_W;
+            }
+            y -= SMALLCHAR_H;
+        }
+        // Con_DrawInput: `]` prompt, visible field window, blinking cursor.
+        if draw_input {
+            let iy = lines_f - SMALLCHAR_H * 2.0;
+            renderer.set_color(Some(COLORS[7]));
+            draw_char(renderer, &mut services.host, SMALLCHAR_W, iy, ']');
+            let field_cols = ((vid_w / SMALLCHAR_W) as usize).saturating_sub(3);
+            let first = draw.field_cursor.saturating_sub(field_cols.saturating_sub(1));
+            for (i, c) in draw.field.chars().skip(first).take(field_cols).enumerate() {
+                draw_char(
+                    renderer,
+                    &mut services.host,
+                    (2 + i) as f32 * SMALLCHAR_W,
+                    iy,
+                    c,
+                );
+            }
+            if (now_ms >> 8) & 1 != 0 {
+                let cursor_col = 2 + draw.field_cursor.saturating_sub(first);
+                draw_char(
+                    renderer,
+                    &mut services.host,
+                    cursor_col as f32 * SMALLCHAR_W,
+                    iy,
+                    '_',
                 );
             }
         }
@@ -2493,13 +2746,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                     }
                 }
                 "toggleconsole" => {
-                    let catcher = self.client_host.state.core.input.catcher ^ 1;
-                    let e = self
-                        .client_host
-                        .state
-                        .core
-                        .set_key_catcher(catcher, now_ms as u32);
-                    self.settle_effects(e, requests);
+                    self.toggle_console(now_ms as u32, requests);
                 }
                 "record" => {
                     let paks = self.pak_facts();
@@ -3300,6 +3547,72 @@ impl<G: Gpu + 'static> EngineComposition<G> {
         }
     }
 
+    /// Con_ToggleConsole_f (cl_console.c:73-89): syncs
+    /// `state.console` and `core.input.catcher` together.
+    fn toggle_console(&mut self, time_ms: u32, requests: &mut Vec<HostRequest>) {
+        let catcher = self.client_host.state.core.input.catcher;
+        let disconnected =
+            self.client_host.state.core.state == runtime::client::SessionState::Disconnected;
+        self.client_host.state.console.set_catcher(catcher);
+        let effect = self.client_host.state.console.toggle_console(disconnected);
+        if let runtime::console_ui::ConsoleEffect::CatcherChanged(after) = effect {
+            self.set_catcher(after, time_ms, requests);
+        }
+    }
+
+    /// Console_Key / CL_CharEvent (cl_keys.c): route a key
+    /// or typed character to the drop-down console field.
+    fn console_input(
+        &mut self,
+        input: ChatInput,
+        down: bool,
+        time_ms: u32,
+        requests: &mut Vec<HostRequest>,
+    ) {
+        use runtime::console_ui::{ConsoleEffect, ConsoleFacts};
+        const K_CTRL: i32 = 137;
+        const K_SHIFT: i32 = 138;
+        let keys = &self.client_host.state.core.input.keys_down;
+        let facts = ConsoleFacts {
+            ctrl: keys[K_CTRL as usize],
+            shift: keys[K_SHIFT as usize],
+            active: self.client_host.state.core.state == runtime::client::SessionState::Active,
+            disconnected: self.client_host.state.core.state
+                == runtime::client::SessionState::Disconnected,
+            now_ms: time_ms as i32,
+            clipboard: None,
+        };
+        let catcher = self.client_host.state.core.input.catcher;
+        let console = &mut self.client_host.state.console;
+        console.set_catcher(catcher);
+        let effects = match input {
+            ChatInput::Key(key) => console.key_facts(key, None, down, &facts),
+            ChatInput::Char(ch) => console.char_event(ch, &facts),
+        };
+        let after = console.catcher();
+        let mut echo_lines = Vec::new();
+        let mut exec_lines = Vec::new();
+        for effect in effects {
+            match effect {
+                ConsoleEffect::Echo(text) => echo_lines.push(text),
+                ConsoleEffect::Execute(cmd) => exec_lines.push(cmd),
+                ConsoleEffect::CatcherChanged(_)
+                | ConsoleEffect::Chat { .. }
+                | ConsoleEffect::None => {}
+            }
+        }
+        for text in echo_lines {
+            self.console_print(&text);
+            Self::log_req(requests, text);
+        }
+        for cmd in exec_lines {
+            self.queue_command(&cmd);
+        }
+        if after != catcher {
+            self.set_catcher(after, time_ms, requests);
+        }
+    }
+
     /// One key transition (keyboard key, mouse button or wheel
     /// notch: all are keys in cl_keys.c). As in CL_KeyDownEvent
     /// and CL_KeyUpEvent the client core judges bindings first,
@@ -3315,11 +3628,28 @@ impl<G: Gpu + 'static> EngineComposition<G> {
     ) {
         const K_ESCAPE: i32 = 27;
         const K_BACKSPACE: i32 = 127;
+        const K_SHIFT: i32 = 138;
+        const K_CONSOLE: i32 = 371;
+        let shift = self.client_host.state.core.input.keys_down[K_SHIFT as usize];
+        // The console key is hardcoded (cl_keys.c:1261, 1349):
+        // toggle on down, ignore on up, never run bindings or
+        // deliver to the UI/chat.
+        if key == K_CONSOLE || (shift && key == K_ESCAPE) {
+            if down {
+                self.toggle_console(time_ms, requests);
+            }
+            return;
+        }
         let catcher = self.client_host.state.core.input.catcher;
         let effects = self.client_host.state.core.key_event(key, down, time_ms);
         self.settle_effects(effects, requests);
         if down && key == K_ESCAPE {
             self.escape_key(time_ms, requests);
+        } else if catcher & KEYCATCH_CONSOLE != 0 {
+            // Backspace edits through its character, as in C.
+            if down && key != K_BACKSPACE {
+                self.console_input(ChatInput::Key(key), true, time_ms, requests);
+            }
         } else if down && catcher & (KEYCATCH_MESSAGE | KEYCATCH_UI) == KEYCATCH_MESSAGE {
             // Backspace edits through its character, as in C.
             if key != K_BACKSPACE {
@@ -4338,6 +4668,8 @@ impl<G: Gpu + 'static> EngineComposition<G> {
         // CL_StartHunkUsers and redraws the table.
         let mut carried_noise = None;
         self.console_charset = None;
+        self.console_shader = None;
+        self.console_white = None;
         if let Some(mut renderer) = client_services::<G>(&mut self.client_host).renderer.take() {
             if carry_noise {
                 carried_noise = Some(renderer.noise.clone());
@@ -4682,11 +5014,14 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                 HostEvent::Key(key) => {
                     self.key_transition(i32::from(key.key), key.down, key.time_ms, &mut requests);
                 }
-                // Typed characters. Only the chat field takes
-                // them so far; the console's are #130.
+                // Typed characters: console field first when
+                // KEYCATCH_CONSOLE is up, else chat field.
                 HostEvent::Text { text, time_ms } => {
                     for ch in text.chars() {
-                        if self.client_host.state.core.input.catcher & KEYCATCH_MESSAGE != 0 {
+                        let catcher = self.client_host.state.core.input.catcher;
+                        if catcher & KEYCATCH_CONSOLE != 0 {
+                            self.console_input(ChatInput::Char(ch), true, *time_ms, &mut requests);
+                        } else if catcher & KEYCATCH_MESSAGE != 0 {
                             self.chat_input(ChatInput::Char(ch), *time_ms, &mut requests);
                         }
                     }
@@ -4977,7 +5312,7 @@ impl<G: Gpu + 'static> EngineComposition<G> {
                     self.settle_shell_step_collect(step);
                 }
             }
-            self.draw_console_notify(now_ms);
+            self.draw_console_notify(now_ms, msec);
             let gamma = runtime::render::gamma_postprocess(
                 self.render_config.gamma,
                 self.render_config.intensity,
