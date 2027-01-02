@@ -28,9 +28,13 @@ generated at build time from the text sources below.
 - `guide/` — the mdBook guide; `AGENTS.md` carries its writing rules.
 - `index.html` — the landing page `tools/build.sh --sandbox` puts in
   `dist-sandbox/`.
-- `maps/range/` — the firing range. `make-map.py` is the source;
-  it drives Caulk and regenerates the committed `range.map` and
-  `range.caulk.json` byte-identically.
+- `maps/range/` and `maps/course/` — the firing range and the
+  obstacle course. Each `make-map.py` is the source of its map; it
+  drives Caulk and regenerates the committed `<map>.map` and
+  `<map>.caulk.json` byte-identically. Each map also has a
+  `<map>.script.json`, the text of the sequences its `on_touch` and
+  `on_use` keys name, shipped in the pack as `maps/<map>.script.json`
+  and read by the server.
 - `assets/scripts/` — text shaders: `sandbox.shader` (the zone
   palette and lightmapped surfaces, shipped in the pack) and
   `bake-common.shader` (bake-time definitions for
@@ -61,6 +65,7 @@ Regenerate the map source:
 
 ```sh
 python3 sandbox/maps/range/make-map.py
+python3 sandbox/maps/course/make-map.py
 ```
 
 Build the pack into `dist-sandbox/sandbox/pak0.pk3`:
@@ -69,7 +74,7 @@ Build the pack into `dist-sandbox/sandbox/pak0.pk3`:
 python3 sandbox/tools/build_pak.py
 ```
 
-`build_pak.py` is pure stdlib Python. It bakes `maps/range.bsp`
+`build_pak.py` is pure stdlib Python. It bakes `maps/range.bsp` and `maps/course.bsp`
 with q3map2 (bsp/vis/light, failing on a leak or a degenerate
 BSP), synthesizes the bitmap font, crosshair, and sound cues,
 and writes a deterministic pack: running it twice produces
@@ -85,7 +90,7 @@ games' entity packs, so `make-map.py` authors through
 `caulk-mcp --pack openarena` purely as a document format. That
 stamps a `caulk:pack openarena` header into the committed text
 sources and makes Caulk's check demand that pack's spawn
-classname; the generator allowlists exactly the eleven
+classname; each generator allowlists exactly the
 `sandbox_*` classnames it places plus that one
 `T0_OA_NO_SPAWN` finding, and fails on anything else. No
 OpenArena classname, shader, or asset reaches the map, the

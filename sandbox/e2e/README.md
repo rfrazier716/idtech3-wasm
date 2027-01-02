@@ -6,7 +6,8 @@ verdicts from canvas pixels, the console and the network only.
 
     ./tools/build.sh --sandbox
     .venv/bin/idt3-e2e sandbox/e2e boot start-stop move look-jump hud sound \
-        double-jump dodge crouch jump-pad teleporter
+        double-jump dodge crouch jump-pad teleporter \
+        range-script button-relay door-blocked course course-hazard
 
 - `boot`: the menu draws, and the page fetched `sandbox/pak0.pk3`
   and nothing under `baseoa/`, `baseq3/` or `missionpack/`.
@@ -47,6 +48,31 @@ verdicts from canvas pixels, the console and the network only.
   server as `sound`). The file is scored block by block: the recording
   wanders in time by a millisecond or two while the game draws the new
   room, and one whole-file alignment scores a genuine copy 0.72.
+
+- `range-script`: on the range, the touch pad runs the script's `press`
+  sequence (`script: pressed`), the door starts to open, reaches the
+  top, comes back after three seconds and reaches the floor; the
+  doorway picture differs from the same viewpoint shut and open; the
+  purple hazard pad sends the player back to the spawn.
+- `button-relay`: the button's sequence uses a relay, and the door
+  does not open until the relay's 250 ms wait has passed.
+- `door-blocked`: a player standing in the doorway when the door
+  comes back down is not crushed or pushed: `mover 70 blocked by 0`,
+  and the door reaches the floor only once they step out. The place
+  is read off the server's crouch and stand lines.
+- `course`: the course from the start line to the loop by real key
+  presses: double jump over the first pit, crouch under the arch, the
+  button that calls the platform (stepped on at x 791, off at 1107
+  across a 352-wide pit), the door's button, the pad onto the ledge,
+  the finish, the teleporter and the start line again. No hazard may
+  fire on the way.
+- `course-hazard`: a single jump from the first pit's edge falls in
+  and the script sends the player to the start; after checkpoint one
+  the same fall sends them to the checkpoint.
+
+The course scenarios start the course with C at the menu (Enter
+starts the range). Their timings are wall-clock frames of 16 ms, so
+they are sensitive to a loaded machine: run them alone.
 
 Every scenario keeps the server's lines in `moves.log` next to its
 screenshots: one line for each jump, air jump, dodge, stance change,
