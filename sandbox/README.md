@@ -85,7 +85,7 @@ games' entity packs, so `make-map.py` authors through
 `caulk-mcp --pack openarena` purely as a document format. That
 stamps a `caulk:pack openarena` header into the committed text
 sources and makes Caulk's check demand that pack's spawn
-classname; the generator allowlists exactly the seven
+classname; the generator allowlists exactly the eleven
 `sandbox_*` classnames it places plus that one
 `T0_OA_NO_SPAWN` finding, and fails on anything else. No
 OpenArena classname, shader, or asset reaches the map, the

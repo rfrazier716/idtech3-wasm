@@ -173,6 +173,7 @@ def build(m):
              contents="trigger", material="common/trigger",
              properties={"dmg": 100, "wait_ms": 1000})
 
+    # ANCHOR: pad_and_teleporter
     # Jump pad: the trigger volume is the pad's footprint up to the
     # height of a standing player's origin, so its middle is where the
     # player's origin is when they stand on it. The target is the apex
@@ -192,6 +193,7 @@ def build(m):
              properties={"target": "tele_exit"})
     m.entity("tele_exit", "sandbox_teleport_dest", origin=(-192, 128, 30),
              properties={"angle": 0, "targetname": "tele_exit"})
+    # ANCHOR_END: pad_and_teleporter
 
     # Compile-time lights: spawn bay, lane, dummy bay, north
     # room, plus one warm light beside the monolith. The

@@ -5,7 +5,8 @@ like the other games' journeys: real input, a fresh profile, and
 verdicts from canvas pixels, the console and the network only.
 
     ./tools/build.sh --sandbox
-    .venv/bin/idt3-e2e sandbox/e2e boot start-stop move look-jump hud sound
+    .venv/bin/idt3-e2e sandbox/e2e boot start-stop move look-jump hud sound \
+        double-jump dodge crouch jump-pad teleporter
 
 - `boot`: the menu draws, and the page fetched `sandbox/pak0.pk3`
   and nothing under `baseoa/`, `baseq3/` or `missionpack/`.
@@ -28,6 +29,28 @@ verdicts from canvas pixels, the console and the network only.
   the browser can open (PulseAudio or PipeWire; a null sink is
   enough), or Firefox leaves its AudioContext suspended and the
   scenario fails at "the page plays audio".
+- `double-jump`: a second press of Space in the air jumps again (the
+  server's `air jump` line, a flight that rises about 75 units against
+  46 for one jump), a third press and a held key do not.
+- `dodge`: a double tap of A or W logs `dodge Left` or `dodge Forward`
+  at 400 units a second; one tap, a held key and taps 560 ms apart do
+  not.
+- `crouch`: C logs `crouch` at x 353, where a standing player was
+  stopped by the arch's face (368 less the body's 15); the crouched
+  player walks under it, and `stand` is logged only past x 447.
+- `jump-pad`: walking onto the yellow pad logs the solver's launch
+  (up 515, across 124) and the flight lands on the 96-high ledge,
+  origin at z 120.
+- `teleporter`: the purple pad logs `teleport to -192 128 30`, the
+  client logs `cue teleport`, and the pack's `sound/teleport.wav` is
+  found in the samples sent to the speakers (needs the same audio
+  server as `sound`). The file is scored block by block: the recording
+  wanders in time by a millisecond or two while the game draws the new
+  room, and one whole-file alignment scores a genuine copy 0.72.
+
+Every scenario keeps the server's lines in `moves.log` next to its
+screenshots: one line for each jump, air jump, dodge, stance change,
+pad, teleport and landing.
 
 Record a video of a run with `--video DIR` (`idt3-e2e sandbox/e2e
 move look-jump --video DIR`). `harness/e2e/record_videos.py` lists
