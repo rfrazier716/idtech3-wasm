@@ -237,3 +237,91 @@ def hud(run):
               pictures.fraction(region(moving, 0.45, 0.42, 0.55, 0.58),
                                 is_green) >= 0.008)
     run.check("the session stayed up", not player.errors)
+
+
+JUMP_SOUND, LAND_SOUND = "sound/jump.wav", "sound/land.wav"
+SOUND_SCORE = 0.9
+LISTEN_S = 1.6
+
+
+def heard_from(recording, at, seconds, rate):
+    return recording.samples(at, int(seconds * rate))
+
+
+@scenario("sound", build="shipped")
+def sound(run):
+    """Guide S3 (#262): jumping and landing play their cues through
+    the engine's audio, on the snapshots that show them. Judged on
+    the samples sent to the speakers, found with a matched filter
+    against the pack's own files, and on the client's log line for
+    each cue."""
+    from idt3e2e import audio
+    player = run.player
+    recording = audio.Recording.attach(player)
+    player.wait_log("sandbox client: menu", 180)
+    player.wait(60)
+    # A browser starts audio on a click, not on a key: Firefox keeps
+    # the AudioContext suspended after Enter. The menu starts the
+    # session on a click as well.
+    player.click_canvas()
+    player.wait_log("sandbox client: session on maps/range.bsp", 90)
+    player.wait(90)
+    # The host resumes its AudioContext on the first pointerdown or
+    # keydown after the context exists; the one on the menu may
+    # have come first, so gesture again until the tap runs.
+    for _ in range(5):
+        if recording.running():
+            break
+        player.click_canvas()
+        player.wait(30)
+    if not recording.running():
+        state = player.page.evaluate(
+            "() => ({ctx: window.__tap.ctx && window.__tap.ctx.state,"
+            " chunks: window.__tap.chunks.length})")
+        run.check("the page plays audio", False,
+                  f"no running AudioContext: {state}")
+        return
+    rate = recording.rate()
+    game = run.game
+    packs = game.paths["product"] / game.data["base_dir"]
+    jump = audio.load_sound(packs, game.data["packs"], JUMP_SOUND, rate)
+    land = audio.load_sound(packs, game.data["packs"], LAND_SOUND, rate)
+    now = lambda: player.page.evaluate(
+        "() => Math.round(window.__tap.ctx.currentTime"
+        " * window.__tap.ctx.sampleRate)")
+
+    # A silent stretch first: nothing has asked for a cue, so the
+    # matched filter must not find either file. This is what gives
+    # the positive scores below their meaning.
+    mark = now()
+    player.wait(int(LISTEN_S * 60))
+    quiet = heard_from(recording, mark, LISTEN_S, rate)
+    quiet_jump = audio.find(quiet, jump)[0]
+    quiet_land = audio.find(quiet, land)[0]
+    run.check("standing still plays neither cue",
+              quiet_jump < 0.6 and quiet_land < 0.6,
+              f"jump {quiet_jump:.2f}, land {quiet_land:.2f}")
+    run.check("no cue was logged while standing",
+              not any("sandbox client: cue" in line for line in player.logs))
+
+    # One hop: Space down, then up once the player has left the floor.
+    mark = now()
+    player.page.keyboard.down("Space")
+    player.wait(15)
+    player.page.keyboard.up("Space")
+    player.wait(int(LISTEN_S * 60) + 30)
+    heard = heard_from(recording, mark, LISTEN_S, rate)
+    j_score, j_at = audio.find(heard, jump)
+    l_score, l_at = audio.find(heard, land)
+    j_ms, l_ms = j_at * 1000 / rate, l_at * 1000 / rate
+    run.check("the jump sounds like its file", j_score >= SOUND_SCORE,
+              f"score {j_score:.2f} at {j_ms:.0f} ms")
+    run.check("the landing sounds like its file", l_score >= SOUND_SCORE,
+              f"score {l_score:.2f} at {l_ms:.0f} ms")
+    run.check("the landing comes after the jump, a hop later",
+              l_ms - j_ms >= 400, f"{l_ms - j_ms:.0f} ms apart")
+    cues = [line for line in player.logs if "sandbox client: cue" in line]
+    run.check("the client logged one jump and one landing, in order",
+              [c.split("cue ")[-1].strip() for c in cues] == ["jump", "land"],
+              f"{len(cues)} lines")
+    run.check("the session stayed up", not player.errors)
