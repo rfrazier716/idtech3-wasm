@@ -1,7 +1,7 @@
 //! The adapter's reach into the client legacy capability set: what
 //! cgame+ui need that no native game gets (immediate console
 //! execution `EXEC_NOW` / `EXEC_INSERT`, nested screen refresh
-//! `CG_UPDATESCREEN` / `UI_UPDATESCREEN`, client collision, LAN
+//! `CG_UPDATESCREEN` / `UI_UPDATESCREEN`, the guest's map load, LAN
 //! browsing, cinematics, the PC parser, clipboard, CD key, and
 //! the file-handle traps), all on `engine::client::ClientState`
 //! and its legacy methods. Only this adapter reaches it, by

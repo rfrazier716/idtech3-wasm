@@ -9,7 +9,10 @@
 //! shaped body. The adapter's legacy set keeps only what no
 //! capability names: immediate console execution (`EXEC_NOW` /
 //! `EXEC_INSERT`), nested screen refresh (`*_UPDATESCREEN`),
-//! client collision (`CG_CM_*`), LAN browsing (`UI_LAN_*`), the
+//! the guest's own map load and mark clipping (`CG_CM_LOADMAP`,
+//! `CG_CM_MARKFRAGMENTS`; the other `CG_CM_*` traps decode onto
+//! [`ClientCollision`], the adapter keeping the clip handles), LAN
+//! browsing (`UI_LAN_*`), the
 //! botlib PC parser, cinematics, file handles, and the module
 //! plumbing (memory, math, entity tokens, clipboard, CD key,
 //! `glconfig_t` / `uiClientState_t` images).
@@ -52,7 +55,7 @@ use core::any::Any;
 
 use abi::{EntityState, PlayerState, UserCmd};
 
-use crate::{Clock, Cvars, GameFault, Log, Vec3, Vfs};
+use crate::{Clock, Cvars, GameFault, Log, TraceResult, Vec3, Vfs};
 
 /// A client game: menus and the in-session view in one
 /// application-lifetime object. The typed host drives it only
@@ -382,7 +385,7 @@ impl<'a> ClientCtx<'a> {
     /// The adapter-only legacy capability set, opaque here:
     /// immediate console execution (`EXEC_NOW` / `EXEC_INSERT`),
     /// nested screen refresh (`CG_UPDATESCREEN` /
-    /// `UI_UPDATESCREEN`), client collision, LAN browsing,
+    /// `UI_UPDATESCREEN`), the guest's own map load, LAN browsing,
     /// cinematics, the PC parser and the other traps no native
     /// capability names, which the cgame+ui adapter needs to keep
     /// QVM behavior exact. Its concrete type is a core-tier host
@@ -442,6 +445,12 @@ impl<'a> SessionCtx<'a> {
     pub fn snapshots(&mut self) -> &mut dyn Snapshots {
         self.inner.caps.snapshots()
     }
+
+    /// Read-only geometry queries against the loaded map, for
+    /// prediction. Caller: `CG_CM_*` (adapter).
+    pub fn collision(&mut self) -> &mut dyn ClientCollision {
+        self.inner.caps.collision()
+    }
 }
 
 /// The host side of [`ClientCtx`]: one value lends every
@@ -453,6 +462,8 @@ pub trait ClientCapabilities {
     /// See [`SessionCtx::snapshots`]. Only the session view
     /// reaches it; the shell view has no path here.
     fn snapshots(&mut self) -> &mut dyn Snapshots;
+    /// See [`SessionCtx::collision`].
+    fn collision(&mut self) -> &mut dyn ClientCollision;
     /// See [`ClientCtx::assets`].
     fn assets(&mut self) -> &mut dyn Assets;
     /// See [`ClientCtx::scene`].
@@ -562,6 +573,114 @@ pub trait Snapshots {
     /// replay; `None` once overwritten. Caller: `CG_GETUSERCMD`
     /// (adapter); proof.
     fn usercmd(&mut self, number: i32) -> Option<UserCmd>;
+}
+
+/// Geometry queries over the session's map. The host answers about
+/// the one shape it is told to and knows nothing of which entities
+/// exist: the game reads them from [`Snapshots`], decides which are
+/// solid and where they are now, asks about each, and keeps the
+/// nearest hit (stock `CG_Trace` / `CG_PointContents`). Session
+/// phase only. No query changes anything a game or server can
+/// observe (`&mut` is for the host's scratch buffers).
+///
+/// For the same map, shape and placement the answer is the
+/// server's [`crate::World`] answer bit for bit.
+///
+/// With no map loaded a trace hits nothing and contents are zero,
+/// as on the server. An inline model the map does not have is the
+/// stock `CM_*` [`GameFault::Drop`].
+pub trait ClientCollision {
+    /// Sweeps the box or capsule against `collider` alone.
+    /// `entity` in the answer is [`crate::HitEntity::World`] for a
+    /// hit on [`Collider::World`] and [`crate::HitEntity::None`]
+    /// otherwise; a game that hits a placed collider records whose
+    /// it was. Caller: `CG_CM_BOXTRACE`, `CG_CM_CAPSULETRACE` and
+    /// the two `TRANSFORMED` traps (adapter).
+    fn trace(&mut self, request: &ClipTrace, collider: &Collider)
+    -> Result<TraceResult, GameFault>;
+
+    /// `CONTENTS_*` of `collider` at `point`. A placed box
+    /// answers `CONTENTS_BODY` inside, zero outside. Caller:
+    /// `CG_CM_POINTCONTENTS`, `CG_CM_TRANSFORMEDPOINTCONTENTS`
+    /// (adapter).
+    fn point_contents(&mut self, point: Vec3, collider: &Collider) -> Result<i32, GameFault>;
+
+    /// Inline models in the map, the static world (index 0)
+    /// included; zero with no map. Caller: `CG_CM_NUMINLINEMODELS`,
+    /// `CG_CM_INLINEMODEL` (adapter).
+    fn inline_model_count(&mut self) -> u32;
+}
+
+/// What an entity state's `solid` word says other clients should
+/// clip against. The host writes the word when the server links the
+/// entity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EntitySolid {
+    /// Nothing to clip against.
+    NotSolid,
+    /// The inline model named by the entity's `modelindex` word
+    /// ([`Collider::InlineModel`]).
+    InlineModel,
+    /// A box around the entity's origin ([`Collider::Box`]). The
+    /// word holds whole units, one half-width for x and y.
+    Box { mins: Vec3, maxs: Vec3 },
+}
+
+impl EntitySolid {
+    /// Decodes the stock word (`CG_ClipMoveToEntities`).
+    pub fn from_word(word: i32) -> Self {
+        match word {
+            0 => Self::NotSolid,
+            0x00ff_ffff => Self::InlineModel,
+            _ => {
+                let half = (word & 255) as f32;
+                let down = ((word >> 8) & 255) as f32;
+                let up = (((word >> 16) & 255) - 32) as f32;
+                Self::Box {
+                    mins: [-half, -half, -down],
+                    maxs: [half, half, up],
+                }
+            }
+        }
+    }
+}
+
+/// A swept box or capsule. [`crate::TraceRequest`] without the pass
+/// entity: there are no entities here to skip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClipTrace {
+    pub start: Vec3,
+    pub end: Vec3,
+    pub mins: Vec3,
+    pub maxs: Vec3,
+    /// `CONTENTS_*` bits that stop the sweep. A placed box is
+    /// `CONTENTS_BODY`, whatever the entity it stands for
+    /// is made of on the server.
+    pub content_mask: i32,
+    /// Sweep a capsule instead of a box.
+    pub capsule: bool,
+}
+
+/// The one shape a query is asked about, and where it stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Collider {
+    /// The static map (inline model 0).
+    World,
+    /// The map's inline model `*index` (a door, a platform): the
+    /// entity's `modelindex` word. `angles` are pitch, yaw, roll in
+    /// degrees.
+    InlineModel {
+        index: u32,
+        origin: Vec3,
+        angles: Vec3,
+    },
+    /// An axis-aligned box around `origin`, as another player.
+    /// Boxes do not turn.
+    Box {
+        mins: Vec3,
+        maxs: Vec3,
+        origin: Vec3,
+    },
 }
 
 /// A registered model. Zero is the stock no-model handle.
@@ -948,3 +1067,22 @@ pub trait ClientCommands {
 /// Non-capturing: the host decides when the one application-
 /// lifetime game is built.
 pub type ClientConstructor = fn() -> Box<dyn ClientGame>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn solid_word_decodes_as_stock_cgame_does() {
+        assert_eq!(EntitySolid::from_word(0), EntitySolid::NotSolid);
+        assert_eq!(EntitySolid::from_word(0xff_ffff), EntitySolid::InlineModel);
+        // The player hull, -15 -15 -24 to 15 15 32.
+        assert_eq!(
+            EntitySolid::from_word((64 << 16) | (24 << 8) | 15),
+            EntitySolid::Box {
+                mins: [-15.0, -15.0, -24.0],
+                maxs: [15.0, 15.0, 32.0],
+            }
+        );
+    }
+}

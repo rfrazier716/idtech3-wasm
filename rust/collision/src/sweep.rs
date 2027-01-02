@@ -80,6 +80,33 @@ pub struct Pose {
     pub axes: Option<[Vec3; 3]>,
 }
 
+/// Axes `[forward, left, up]` for a brush entity's angles (pitch, yaw,
+/// roll in degrees), or `None` when it is not turned. Single-precision
+/// products in the stock order; the turn is observable in every trace
+/// against a rotating door or platform. `trig` answers `(sin, cos)` of an
+/// angle in radians.
+pub fn entity_axes(angles: [f32; 3], trig: &dyn Fn(f64) -> (f64, f64)) -> Option<[Vec3; 3]> {
+    if angles.iter().all(|&a| a == 0.0) {
+        return None;
+    }
+    let turn = |degrees: f32| {
+        let radians = (f64::from(degrees) * (core::f64::consts::PI * 2.0 / 360.0)) as f32;
+        let (s, c) = trig(f64::from(radians));
+        (s as f32, c as f32)
+    };
+    let (sp, cp) = turn(angles[0]);
+    let (sy, cy) = turn(angles[1]);
+    let (sr, cr) = turn(angles[2]);
+    let forward = [cp * cy, cp * sy, -sp];
+    let right = [
+        -sr * sp * cy + -cr * -sy,
+        -sr * sp * sy + -cr * cy,
+        -sr * cp,
+    ];
+    let up = [cr * sp * cy + -sr * -sy, cr * sp * sy + -sr * cy, cr * cp];
+    Some([Vec3(forward), Vec3(right.map(|v| -v)), Vec3(up)])
+}
+
 /// Runtime rules derived from engine cvars (`cm_noCurves`, `cm_playerCurveClip`,
 /// `r_debugSurfaceUpdate`).
 #[derive(Clone, Copy, Debug)]
@@ -1287,4 +1314,22 @@ fn clip_facet_interval(
 
 fn clamp01(v: f32) -> f32 {
     v.clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod axes_tests {
+    use super::*;
+
+    #[test]
+    fn unturned_angles_give_no_axes_and_a_yaw_turns_forward() {
+        // The test's own trigonometry: exact at the quarter turn.
+        let trig = |x: f64| {
+            if x.is_nan() { (x, x) } else { (1.0, 0.0) }
+        };
+        assert!(entity_axes([0.0, -0.0, 0.0], &trig).is_none());
+        assert!(entity_axes([f32::NAN, 0.0, 0.0], &trig).is_some());
+        let yaw = |x: f64| if x == 0.0 { (0.0, 1.0) } else { (1.0, 0.0) };
+        let [f, l, u] = entity_axes([0.0, 90.0, 0.0], &yaw).unwrap();
+        assert!(f.0[1] > 0.999 && l.0[0] < -0.999 && u.0[2] > 0.999);
+    }
 }

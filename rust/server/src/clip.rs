@@ -7,7 +7,9 @@
 //! a brush entity (turned by its angles), or a temporary box or capsule built
 //! from its bounds. Entities are read when the probe reaches them, through a
 //! closure, so the game's array stays the only copy of their state.
-use collision::{Effort, HandleError, Pose, Rules, Scratch, Space, Sweep, Trace, Vec3};
+use collision::{
+    Effort, HandleError, Pose, Rules, Scratch, Space, Sweep, Trace, Vec3, entity_axes,
+};
 
 use crate::sectors::{Bounds, Found, Sectors};
 
@@ -94,32 +96,6 @@ pub struct Scene<'a> {
 }
 
 impl Scene<'_> {
-    /// Axes `[forward, left, up]` for a brush entity's angles (pitch, yaw,
-    /// roll in degrees), or `None` when it is not turned. Single-precision
-    /// products in the stock order; the turn is observable in every trace
-    /// against a rotating door or platform.
-    fn axes(&self, angles: [f32; 3]) -> Option<[Vec3; 3]> {
-        if angles.iter().all(|&a| a == 0.0) {
-            return None;
-        }
-        let turn = |degrees: f32| {
-            let radians = (f64::from(degrees) * (core::f64::consts::PI * 2.0 / 360.0)) as f32;
-            let (s, c) = (self.trig)(f64::from(radians));
-            (s as f32, c as f32)
-        };
-        let (sp, cp) = turn(angles[0]);
-        let (sy, cy) = turn(angles[1]);
-        let (sr, cr) = turn(angles[2]);
-        let forward = [cp * cy, cp * sy, -sp];
-        let right = [
-            -sr * sp * cy + -cr * -sy,
-            -sr * sp * sy + -cr * cy,
-            -sr * cp,
-        ];
-        let up = [cr * sp * cy + -sr * -sy, cr * sp * sy + -sr * cy, cr * cp];
-        Some([Vec3(forward), Vec3(right.map(|v| -v)), Vec3(up)])
-    }
-
     /// Sweeps against one entity's shape where it stands. Building a box or
     /// capsule replaces the world's single temporary shape, as it always has.
     fn sweep_against(&mut self, sweep: Sweep, solid: &Solid) -> Result<Trace, ClipError> {
@@ -142,7 +118,7 @@ impl Scene<'_> {
                 self.space
                     .submodel_handle(index)
                     .map_err(|_| ClipError::BadModel)?,
-                self.axes(solid.angles),
+                entity_axes(solid.angles, self.trig),
             ),
             Shape::Box(bounds) => (self.space.set_temp_box(bounds, false).handle(), None),
             Shape::Capsule(bounds) => (self.space.set_temp_box(bounds, true).handle(), None),
@@ -503,17 +479,6 @@ mod tests {
             BODY
         );
         assert_eq!(w.run(|s, sec, f| s.contents(sec, f, p, 0).unwrap()), 0);
-    }
-
-    #[test]
-    fn unturned_angles_give_no_axes_and_a_yaw_turns_forward() {
-        let mut w = World::new(alloc::vec![]);
-        w.run(|s, _, _| {
-            assert!(s.axes([0.0, -0.0, 0.0]).is_none());
-            assert!(s.axes([f32::NAN, 0.0, 0.0]).is_some());
-            let [f, l, u] = s.axes([0.0, 90.0, 0.0]).unwrap();
-            assert!(f.0[1] > 0.999 && l.0[0] < -0.999 && u.0[2] > 0.999);
-        });
     }
 
     #[test]

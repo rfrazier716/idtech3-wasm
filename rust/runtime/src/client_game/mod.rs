@@ -53,6 +53,7 @@
 //! into the host step after it returns.
 
 pub mod cgame;
+mod clip;
 mod guestio;
 pub mod legacy;
 pub mod ui;

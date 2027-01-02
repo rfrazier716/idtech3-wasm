@@ -15,10 +15,9 @@
 //!
 //! What is not shared: collision. The server slides against the
 //! world through its `world` capability and pushes the cube; the
-//! client has no trace capability (contracts deliberately name
-//! none) and predicts by integrating the same velocity step
-//! without collision, as the QVM cgame did. That divergence is
-//! inherent to pushing and snapshots correct it.
+//! client does not query `ClientCollision` and predicts by
+//! integrating the same velocity step without collision, and
+//! snapshots correct the difference.
 #![no_std]
 #![forbid(unsafe_code)]
 
