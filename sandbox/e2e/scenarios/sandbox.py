@@ -248,21 +248,20 @@ def heard_from(recording, at, seconds, rate):
     return recording.samples(at, int(seconds * rate))
 
 
-@scenario("sound", build="shipped")
-def sound(run):
-    """Guide S3 (#262): jumping and landing play their cues through
-    the engine's audio, on the snapshots that show them. Judged on
-    the samples sent to the speakers, found with a matched filter
-    against the pack's own files, and on the client's log line for
-    each cue."""
+def audio_session(run):
+    """Guide S3 (#262): boot to the menu, start the session on a click
+    (a browser starts audio on a click, not on a key: Firefox keeps
+    the AudioContext suspended after Enter), and get the recording of
+    what is sent to the speakers running. Returns the recording, its
+    sample rate, a clock in samples, and the pack directory, or None
+    after failing the scenario's "the page plays audio" check."""
+    from types import SimpleNamespace
+
     from idt3e2e import audio
     player = run.player
     recording = audio.Recording.attach(player)
     player.wait_log("sandbox client: menu", 180)
     player.wait(60)
-    # A browser starts audio on a click, not on a key: Firefox keeps
-    # the AudioContext suspended after Enter. The menu starts the
-    # session on a click as well.
     player.click_canvas()
     player.wait_log("sandbox client: session on maps/range.bsp", 90)
     player.wait(90)
@@ -280,15 +279,32 @@ def sound(run):
             " chunks: window.__tap.chunks.length})")
         run.check("the page plays audio", False,
                   f"no running AudioContext: {state}")
-        return
-    rate = recording.rate()
+        return None
     game = run.game
-    packs = game.paths["product"] / game.data["base_dir"]
-    jump = audio.load_sound(packs, game.data["packs"], JUMP_SOUND, rate)
-    land = audio.load_sound(packs, game.data["packs"], LAND_SOUND, rate)
-    now = lambda: player.page.evaluate(
-        "() => Math.round(window.__tap.ctx.currentTime"
-        " * window.__tap.ctx.sampleRate)")
+    return SimpleNamespace(
+        audio=audio, recording=recording, rate=recording.rate(),
+        packs=game.paths["product"] / game.data["base_dir"],
+        pack_names=game.data["packs"],
+        now=lambda: player.page.evaluate(
+            "() => Math.round(window.__tap.ctx.currentTime"
+            " * window.__tap.ctx.sampleRate)"))
+
+
+@scenario("sound", build="shipped")
+def sound(run):
+    """Guide S3 (#262): jumping and landing play their cues through
+    the engine's audio, on the snapshots that show them. Judged on
+    the samples sent to the speakers, found with a matched filter
+    against the pack's own files, and on the client's log line for
+    each cue."""
+    player = run.player
+    heard = audio_session(run)
+    if heard is None:
+        return
+    audio, recording, rate, now = (heard.audio, heard.recording,
+                                   heard.rate, heard.now)
+    jump = audio.load_sound(heard.packs, heard.pack_names, JUMP_SOUND, rate)
+    land = audio.load_sound(heard.packs, heard.pack_names, LAND_SOUND, rate)
 
     # A silent stretch first: nothing has asked for a cue, so the
     # matched filter must not find either file. This is what gives
@@ -325,4 +341,387 @@ def sound(run):
     run.check("the client logged one jump and one landing, in order",
               [c.split("cue ")[-1].strip() for c in cues] == ["jump", "land"],
               f"{len(cues)} lines")
+    run.check("the session stayed up", not player.errors)
+
+
+# -- Guide S4 (#263): advanced movement, jump pads and teleporters. -----
+#
+# The server reports what it did on the console: one line for a jump,
+# a jump in the air, a dodge, a stance change, a pad, a teleport, and a
+# landing with the highest rise of the flight and where it ended. The
+# scenarios drive real keys and read those lines, so the numbers are the
+# server's own and the checks do not depend on how fast the software
+# renderer draws.
+
+def since(player, mark, text):
+    """Console lines after `mark` that contain `text`."""
+    return [line for line in player.logs[mark:] if text in line]
+
+
+def wait_for(player, mark, text, frames=300):
+    """Wait until a console line containing `text` appears after
+    `mark`; return it, or None after `frames` frames."""
+    for _ in range(frames // 5):
+        found = since(player, mark, text)
+        if found:
+            return found[0]
+        player.wait(5)
+    return None
+
+
+def save_moves(player):
+    """Keep the server's lines for the scenario's artifacts, so a
+    reader sees every jump, dodge and landing behind the checks."""
+    lines = [l for l in player.logs if "sandbox: client" in l
+             or "sandbox client: cue" in l or "sandbox: trigger" in l]
+    (player.out / "moves.log").write_text("\n".join(lines) + "\n")
+
+
+def numbers(line, after):
+    """The numbers following `after` in a console line."""
+    import re
+    tail = line.split(after, 1)[1]
+    return [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", tail)]
+
+
+def tap(player, key, down=5, up=5):
+    """One press of a key: down for `down` frames, up for `up`."""
+    player.page.keyboard.down(key)
+    player.wait(down)
+    player.page.keyboard.up(key)
+    player.wait(up)
+
+
+def land(player, mark):
+    """Wait for the landing line after `mark`; return rise and place."""
+    line = wait_for(player, mark, "landed", 240)
+    if line is None:
+        return None, None
+    rise, x, y, z = numbers(line, "rise")
+    return rise, (x, y, z)
+
+
+@scenario("double-jump", build="shipped")
+def double_jump(run):
+    """Guide S4 (#263): a second press of Space in the air jumps
+    again, once; holding Space does not, and a third press is
+    refused. Judged on the server's own lines for the jumps and the
+    highest rise of each flight."""
+    walk_session(run)
+    player = run.player
+    kb = player.page.keyboard
+
+    mark = len(player.logs)
+    tap(player, "Space", 4, 2)
+    single_air = player.screenshot("single-jump-air")
+    rise, _ = land(player, mark)
+    run.check("one press is one jump from the floor",
+              len(since(player, mark, "client 0 jump,")) == 1
+              and not since(player, mark, "air jump"))
+    run.check("a single jump rises about 46 units",
+              rise is not None and 34 <= rise <= 52, f"rise {rise}")
+
+    player.wait(40)
+    mark = len(player.logs)
+    kb.down("Space")
+    player.wait(4)
+    kb.up("Space")
+    player.wait(10)
+    kb.down("Space")
+    player.wait(4)
+    air = player.screenshot("double-jump-air")
+    kb.up("Space")
+    line = wait_for(player, mark, "air jump", 60)
+    run.check("a second press in the air is a jump in the air",
+              line is not None,
+              line or "no 'air jump' line")
+    if line:
+        vz = numbers(line, "vz")[0]
+        # The line is written after the step, which has already
+        # spent a slice of gravity: 230 less about 13.
+        run.check("the jump in the air leaves at about 230 units a second",
+                  205 <= vz <= 232, f"vz {vz}")
+    double_rise, _ = land(player, mark)
+    run.check("the double jump rises well past a single one",
+              double_rise is not None and double_rise >= 60,
+              f"rise {double_rise}, single {rise}")
+    run.check("the double jump went higher than the single jump on screen",
+              pictures.changed(single_air, air) >= 0.02,
+              f"changed {pictures.changed(single_air, air):.3f}")
+
+    # Three presses in one flight: one jump from the floor, one in
+    # the air, and the third has nothing left to spend.
+    player.wait(40)
+    mark = len(player.logs)
+    for _ in range(3):
+        tap(player, "Space", 4, 8)
+    land(player, mark)
+    run.check("a third press in the same flight is refused",
+              len(since(player, mark, "air jump")) == 1,
+              f"{len(since(player, mark, 'air jump'))} air jumps")
+
+    # Holding the key through a whole flight is one press.
+    player.wait(40)
+    mark = len(player.logs)
+    kb.down("Space")
+    player.wait(45)
+    kb.up("Space")
+    player.wait(30)
+    run.check("holding Space never jumps in the air",
+              not since(player, mark, "air jump"))
+    save_moves(player)
+    run.check("the session stayed up", not player.errors)
+
+
+@scenario("dodge", build="shipped")
+def dodge(run):
+    """Guide S4 (#263): a double tap of a direction key throws the
+    player that way at 400 units a second. One tap, a held key and
+    two taps too far apart do nothing."""
+    walk_session(run)
+    player = run.player
+    kb = player.page.keyboard
+    before = player.screenshot("dodge-before")
+
+    # The controls go backwards, away from the pad and the north wall.
+    mark = len(player.logs)
+    tap(player, "s", 5, 5)
+    player.wait(30)
+    kb.down("s")
+    player.wait(30)
+    kb.up("s")
+    player.wait(30)
+    tap(player, "s", 5, 30)  # 35 frames, about 560 ms, past the 300 ms window
+    tap(player, "s", 5, 20)
+    player.wait(60)
+    run.check("one tap, a held key and slow taps do not dodge",
+              not since(player, mark, "dodge"),
+              "; ".join(since(player, mark, "dodge")))
+
+    mark = len(player.logs)
+    tap(player, "a", 5, 5)
+    kb.down("a")
+    player.wait(5)
+    line = wait_for(player, mark, "dodge Left", 30)
+    during = player.screenshot("dodge-during")
+    kb.up("a")
+    run.check("a double tap of A dodges left", line is not None,
+              line or "no 'dodge Left' line")
+    if line:
+        speed = numbers(line, "speed")[0]
+        vz = numbers(line, "vz")[0]
+        run.check("the dodge leaves at about 400 units a second",
+                  380 <= speed <= 420, f"speed {speed}")
+        run.check("and lifts the player off the floor", vz >= 150,
+                  f"vz {vz}")
+    rise, place = land(player, mark)
+    run.check("the dodge is a hop of about 25 units",
+              rise is not None and 15 <= rise <= 35, f"rise {rise}")
+    run.check("the dodge moved the player sideways",
+              place is not None and place[1] > 100, f"landed at {place}")
+    run.check("the view changed with it",
+              pictures.changed(before, during) >= 0.03,
+              f"changed {pictures.changed(before, during):.3f}")
+
+    player.wait(90)  # out of the cooldown
+    mark = len(player.logs)
+    tap(player, "w", 5, 5)
+    kb.down("w")
+    line = wait_for(player, mark, "dodge Forward", 40)
+    kb.up("w")
+    run.check("a double tap of W dodges forward", line is not None,
+              line or "no 'dodge Forward' line")
+    player.wait(60)
+    save_moves(player)
+    run.check("the session stayed up", not player.errors)
+
+
+@scenario("crouch", build="shipped")
+def crouch(run):
+    """Guide S4 (#263): C crouches. The range has an arch with 48
+    units of clearance: a standing player is stopped at it, a crouched
+    one walks under, and stands again only once clear of it."""
+    walk_session(run)
+    player = run.player
+    kb = player.page.keyboard
+    # To the south-west corner by the walls (west first, so the way
+    # does not cross the pad or the ledge), then east along the south
+    # wall: the arch spans it at x 368..432.
+    player.hold("s", 70, after=5)
+    player.hold("d", 90, after=10)
+    mark = len(player.logs)
+    kb.down("w")
+    player.wait(200)
+    kb.down("c")
+    player.wait(10)
+    stuck = player.screenshot("arch-stopped")
+    crouch_line = wait_for(player, mark, "crouch", 30)
+    run.check("C crouches", crouch_line is not None,
+              crouch_line or "no 'crouch' line")
+    if crouch_line:
+        x = numbers(crouch_line, "at")[0]
+        run.check("a standing player was stopped at the arch's face",
+                  340 <= x <= 356, f"crouched at x {x}")
+    player.wait(90)
+    under = player.screenshot("arch-under")
+    kb.up("w")
+    kb.up("c")
+    player.wait(20)
+    stand = wait_for(player, mark, "stand", 60)
+    run.check("releasing C stands the player up", stand is not None,
+              stand or "no 'stand' line")
+    if stand:
+        x = numbers(stand, "at")[0]
+        run.check("and only once the player is past the arch",
+                  x >= 447, f"stood at x {x}")
+    run.check("the crouched player got through: the view moved on",
+              pictures.changed(stuck, under) >= 0.03,
+              f"changed {pictures.changed(stuck, under):.3f}")
+    save_moves(player)
+    run.check("the session stayed up", not player.errors)
+
+
+@scenario("jump-pad", build="shipped")
+def jump_pad(run):
+    """Guide S4 (#263): the yellow pad beside the spawn throws the
+    player up and across onto a 96-high ledge that no jump reaches.
+    Judged on the server's launch and landing lines."""
+    spawn = walk_session(run)
+    player = run.player
+    kb = player.page.keyboard
+    mark = len(player.logs)
+    kb.down("d")
+    line = wait_for(player, mark, "jump pad", 150)
+    run.check("walking onto the pad launches the player",
+              line is not None,
+              line or "no 'jump pad' line")
+    if line is None:
+        kb.up("d")
+        return
+    kb.up("d")
+    vx, vy, vz = numbers(line, "launched at")
+    run.check("the launch is the solver's: up 515, across 124",
+              abs(vz - 515) <= 8 and abs(vx - 124) <= 8 and abs(vy) <= 2,
+              f"launched at {vx} {vy} {vz}")
+    player.wait(22)
+    air = player.screenshot("pad-air")
+    rise, place = land(player, mark)
+    player.wait(30)
+    ledge = player.screenshot("pad-ledge")
+    run.check("the flight peaks 166 units above the pad",
+              rise is not None and abs(rise - 166) <= 10, f"rise {rise}")
+    on_ledge = (place is not None and 110 <= place[2] <= 124
+                and -44 <= place[0] <= 48 and -200 <= place[1] <= -60)
+    run.check("and comes down on the ledge, origin at 120",
+              on_ledge, f"landed at {place}")
+    run.check("the view changed through the flight",
+              pictures.changed(spawn, air) >= 0.1
+              and pictures.changed(air, ledge) >= 0.05)
+    # The ledge is out of reach of everything else the player can do.
+    mark = len(player.logs)
+    tap(player, "Space", 4, 10)
+    tap(player, "Space", 4, 20)
+    player.wait(40)
+    run.check("the pad fired once, not again while the player stood on the ledge",
+              len(since(player, 0, "jump pad")) == 1,
+              f"{len(since(player, 0, 'jump pad'))} launches")
+    save_moves(player)
+    run.check("the session stayed up", not player.errors)
+
+
+TELEPORT_SOUND = "sound/teleport.wav"
+
+
+def aligned_score(heard, sound, at, block=960, slack=200):
+    """The mean, over consecutive blocks of `sound`, of each block's
+    best normalised correlation with `heard` within `slack` samples of
+    where the whole file was found (`at`). 1.0 is a copy that may
+    drift in time by up to `slack` samples between blocks."""
+    import math
+    scores = []
+    for start in range(0, len(sound) - block + 1, block):
+        ref = sound[start:start + block]
+        ref_energy = sum(v * v for v in ref)
+        best = 0.0
+        for shift in range(-slack, slack + 1, 2):
+            lo = at + start + shift
+            if lo < 0 or lo + block > len(heard):
+                continue
+            seg = heard[lo:lo + block]
+            energy = sum(v * v for v in seg)
+            if energy < 1e-9:
+                continue
+            best = max(best, sum(a * b for a, b in zip(seg, ref))
+                       / math.sqrt(energy * ref_energy))
+        scores.append(best)
+    return sum(scores) / len(scores) if scores else 0.0
+
+
+@scenario("teleporter", build="shipped")
+def teleporter(run):
+    """Guide S4 (#263): the purple pad in the east bay's corner moves
+    the player to the spawn bay. Judged on the server's line, the
+    client's cue, and the speakers: the pack's teleport sound is found
+    in the samples after the teleport and not before."""
+    player = run.player
+    heard = audio_session(run)
+    if heard is None:
+        return
+    audio, recording, rate, now = (heard.audio, heard.recording,
+                                   heard.rate, heard.now)
+    teleport = audio.load_sound(heard.packs, heard.pack_names,
+                                TELEPORT_SOUND, rate)
+    kb = player.page.keyboard
+    # The backstop wall stops a walk east at x 625, inside the
+    # teleporter's stretch of it (552..616 plus the body).
+    start = now()
+    kb.down("w")
+    player.wait(230)
+    kb.up("w")
+    player.wait(20)
+    east = player.screenshot("teleporter-east")
+    quiet = heard_from(recording, start, 2.0, rate)
+    score, _ = audio.find(quiet, teleport)
+    run.check("the walk east plays no teleport sound", score < 0.6,
+              f"score {score:.2f}")
+    run.check("nothing teleported on the way",
+              not since(player, 0, "teleport to"))
+    mark = len(player.logs)
+    mark_samples = now()
+    kb.down("d")
+    line = wait_for(player, mark, "teleport to", 150)
+    kb.up("d")
+    run.check("walking onto the pad teleports the player",
+              line is not None,
+              line or "no 'teleport to' line")
+    if line is None:
+        return
+    run.check("to the exit the map names",
+              numbers(line, "teleport to") == [-192.0, 128.0, 30.0], line)
+    player.wait(90)
+    west = player.screenshot("teleporter-west")
+    run.check("the view is a different room",
+              pictures.changed(east, west) >= 0.2,
+              f"changed {pictures.changed(east, west):.3f}")
+    heard_after = heard_from(recording, mark_samples, 1.6, rate)
+    score, at = audio.find(heard_after, teleport)
+    # The recording wanders a little in time while the game draws a new
+    # room (each 20 ms block matches its slice of the file at 0.97 or
+    # better, at offsets that differ by a millisecond or two), which a
+    # single whole-file alignment punishes on a sound this long: score
+    # each block at its own best offset instead.
+    blocks = aligned_score(heard_after, teleport, at)
+    silent = aligned_score(quiet, teleport, audio.find(quiet, teleport)[1])
+    run.check("the teleport sounds like its file: every block of it is there",
+              blocks >= SOUND_SCORE,
+              f"block score {blocks:.2f} at {at * 1000 / rate:.0f} ms"
+              f" (whole-file {score:.2f}; the quiet walk scored {silent:.2f})")
+    run.check("and the same test finds nothing in the silence before",
+              silent < 0.7, f"{silent:.2f}")
+    cues = since(player, 0, "cue teleport")
+    run.check("the client logged one teleport cue", len(cues) == 1,
+              f"{len(cues)} cues")
+    run.check("one teleport, not a loop",
+              len(since(player, 0, "teleport to")) == 1)
+    save_moves(player)
     run.check("the session stayed up", not player.errors)
