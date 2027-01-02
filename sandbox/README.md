@@ -54,6 +54,12 @@ OpenArena packs, the pack baked by `build_pak.py`), then serve it:
 python3 -m http.server -d dist-sandbox 8000
 ```
 
+Open <http://localhost:8000>, click the page, and press Enter for the
+firing range or **C** for the obstacle course: cross the yellow start
+line and the course timer runs; it stops on the finish ledge and shows
+the session's best (kept in the server, not saved), and the purple
+teleporter at the ledge sends you back for another run.
+
 Run the browser scenarios, and build the guide:
 
 ```sh

@@ -7,7 +7,7 @@ verdicts from canvas pixels, the console and the network only.
     ./tools/build.sh --sandbox
     .venv/bin/idt3-e2e sandbox/e2e boot start-stop move look-jump hud sound \
         double-jump dodge crouch jump-pad teleporter \
-        range-script button-relay door-blocked course course-hazard
+        range-script button-relay door-blocked course course-hazard timer
 
 - `boot`: the menu draws, and the page fetched `sandbox/pak0.pk3`
   and nothing under `baseoa/`, `baseq3/` or `missionpack/`.
@@ -69,6 +69,15 @@ verdicts from canvas pixels, the console and the network only.
 - `course-hazard`: a single jump from the first pit's edge falls in
   and the script sends the player to the start; after checkpoint one
   the same fall sends them to the checkpoint.
+
+- `timer`: three laps of the course by real keys (slow, quick, slow).
+  The server logs one `timer stopped` a lap and starts a run only at a
+  crossing of the line while the timer is idle; the HUD text is read
+  back off the screenshots with the pack's own font atlas (`TIME` while
+  running, `DONE` and `BEST` after, the best kept by a slower lap
+  and replaced by a quicker one); nothing is drawn before a run and a
+  new session starts with no timer. It needs `dist-sandbox/` built, for
+  the font.
 
 The course scenarios start the course with C at the menu (Enter
 starts the range). Their timings are wall-clock frames of 16 ms, so
