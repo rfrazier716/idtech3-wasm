@@ -309,6 +309,7 @@ def sound(run):
     player.page.keyboard.down("Space")
     player.wait(15)
     player.page.keyboard.up("Space")
+    player.screenshot("sound-jump-air")
     player.wait(int(LISTEN_S * 60) + 30)
     heard = heard_from(recording, mark, LISTEN_S, rate)
     j_score, j_at = audio.find(heard, jump)
