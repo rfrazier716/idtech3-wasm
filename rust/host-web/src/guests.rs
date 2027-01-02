@@ -16,7 +16,7 @@
 //!
 //! The legacy set keeps trap-shaped bodies here, behind the
 //! `legacy-qvm` feature (`cgame_trap` / `ui_trap`): file handles
-//! over the storage cache and mounted packs, `CG_CM_*` collision on
+//! over the storage cache and mounted packs, the guest's map load on
 //! a composed `collision::Space`, the PC parser on a shared script
 //! `SourceSet`, cinematics on the composition player, entity
 //! tokens, memory and math, clipboard, client state, LAN cache.
@@ -46,8 +46,6 @@ use runtime::audio::spatial::SpatialVec;
 use runtime::bots::dispatch::{BotDispatch, CBackend, DispatchAnswer};
 use runtime::bots::instance::{BotHost, HostTrace};
 use runtime::client::Step;
-#[cfg(feature = "legacy-qvm")]
-use runtime::collision::{Bounds, Pose, Rules, Sweep, Trace};
 use runtime::collision::{Scratch, Space, Vec3};
 use runtime::engine::client::services::{FrameArgs, InputService, RetainedServices};
 use runtime::engine::server::{
@@ -644,36 +642,9 @@ impl<G: Gpu> GuestServices<G> {
         })
     }
 
-    fn pose(guest: &dyn GuestAccess, origin_addr: i32, angles_addr: i32) -> Pose {
-        let origin = Vec3(Self::vec3(guest, origin_addr));
-        let axes = if angles_addr == 0 {
-            None
-        } else {
-            // AngleVectors forward, right, up; the pose
-            // basis is [forward, -right, up].
-            let (forward, right, up) =
-                runtime::shim::shared::angle_vectors(Self::vec3(guest, angles_addr));
-            Some([
-                Vec3(forward),
-                Vec3([-right[0], -right[1], -right[2]]),
-                Vec3(up),
-            ])
-        };
-        Pose { origin, axes }
-    }
-
-    fn bounds(guest: &dyn GuestAccess, mins_addr: i32, maxs_addr: i32) -> Bounds {
-        Bounds {
-            mins: Vec3(Self::vec3(guest, mins_addr)),
-            maxs: Vec3(Self::vec3(guest, maxs_addr)),
-        }
-    }
-
-    /// Collision traps 18-27, 82-84 (the legacy set's
-    /// CG_CM_* family), settled on the composed collision
-    /// world. In-PVS (88) decodes onto `Scene::in_pvs`. Load
-    /// model (21) has no C case in the retained dispatch
-    /// and drops loudly here too.
+    /// `CG_CM_LOADMAP` and `CG_CM_MARKFRAGMENTS`, the collision
+    /// traps no capability names (the adapter serves the queries
+    /// over `ClientCollision`).
     fn collision_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
         self.collision_traps += 1;
         match trap.number {
@@ -688,101 +659,6 @@ impl<G: Gpu> GuestServices<G> {
                 self.space
                     .load(&bytes, &mut self.scratch)
                     .map_err(|_| Fault::Drop(alloc::format!("CM_LoadMap: {name} is not a BSP")))?;
-                Ok(0)
-            }
-            19 => Ok(self.space.submodel_count() as i32),
-            20 => self.space.submodel_handle(trap.arg(1)).map_err(|_| {
-                Fault::Drop(alloc::format!("CM_InlineModel: bad index {}", trap.arg(1)))
-            }),
-            22 | 82 => {
-                let bounds = Self::bounds(guest, trap.arg(1), trap.arg(2));
-                Ok(self.space.set_temp_box(bounds, trap.number == 82).handle())
-            }
-            23 => {
-                let point = Vec3(Self::vec3(guest, trap.arg(1)));
-                match self.space.contents_at(point, trap.arg(2)) {
-                    Ok((contents, _)) => Ok(contents),
-                    Err(_) => Err(Fault::Drop(alloc::format!(
-                        "CM_PointContents: bad handle {}",
-                        trap.arg(2)
-                    ))),
-                }
-            }
-            24 => {
-                let point = Vec3(Self::vec3(guest, trap.arg(1)));
-                let pose = Self::pose(guest, trap.arg(3), trap.arg(4));
-                match self.space.contents_at_pose(point, trap.arg(2), pose) {
-                    Ok((contents, _)) => Ok(contents),
-                    Err(_) => Err(Fault::Drop(alloc::format!(
-                        "CM_TransformedPointContents: bad handle {}",
-                        trap.arg(2)
-                    ))),
-                }
-            }
-            25 | 83 => {
-                let sweep = Sweep {
-                    start: Vec3(Self::vec3(guest, trap.arg(2))),
-                    end: Vec3(Self::vec3(guest, trap.arg(3))),
-                    bounds: Self::bounds(guest, trap.arg(4), trap.arg(5)),
-                    mask: trap.arg(7),
-                    capsule: trap.number == 83,
-                };
-                if !self.space.is_loaded() {
-                    // No map: clear miss, the contents
-                    // and in-PVS no-map shape.
-                    let trace = Trace {
-                        fraction: 1.0,
-                        end_pos: sweep.end,
-                        ..Trace::default()
-                    };
-                    write_trace(guest, trap.arg(1) as u32, &trace);
-                    return Ok(0);
-                }
-                let outcome = self
-                    .space
-                    .sweep(trap.arg(6), sweep, Rules::default(), &mut self.scratch)
-                    .map_err(|_| {
-                        Fault::Drop(alloc::format!("CM_BoxTrace: bad handle {}", trap.arg(6)))
-                    })?;
-                self.space.record_outcome(&outcome);
-                write_trace(guest, trap.arg(1) as u32, &outcome.trace);
-                Ok(0)
-            }
-            26 | 84 => {
-                let sweep = Sweep {
-                    start: Vec3(Self::vec3(guest, trap.arg(2))),
-                    end: Vec3(Self::vec3(guest, trap.arg(3))),
-                    bounds: Self::bounds(guest, trap.arg(4), trap.arg(5)),
-                    mask: trap.arg(7),
-                    capsule: trap.number == 84,
-                };
-                let pose = Self::pose(guest, trap.arg(8), trap.arg(9));
-                if !self.space.is_loaded() {
-                    let trace = Trace {
-                        fraction: 1.0,
-                        end_pos: sweep.end,
-                        ..Trace::default()
-                    };
-                    write_trace(guest, trap.arg(1) as u32, &trace);
-                    return Ok(0);
-                }
-                let outcome = self
-                    .space
-                    .sweep_transformed(
-                        trap.arg(6),
-                        sweep,
-                        pose,
-                        Rules::default(),
-                        &mut self.scratch,
-                    )
-                    .map_err(|_| {
-                        Fault::Drop(alloc::format!(
-                            "CM_TransformedBoxTrace: bad handle {}",
-                            trap.arg(6)
-                        ))
-                    })?;
-                self.space.record_outcome(&outcome);
-                write_trace(guest, trap.arg(1) as u32, &outcome.trace);
                 Ok(0)
             }
             27 => {
@@ -1058,27 +934,6 @@ impl<G: Gpu> GuestServices<G> {
             renderer.queue_screenshot(Some(name), true, &mut self.host);
         }
     }
-}
-
-#[cfg(feature = "legacy-qvm")]
-/// Writes `trace_t` (56 bytes: allsolid 0, startsolid
-/// 4, fraction 8, endpos 12, plane normal 24, dist 36,
-/// type 40, signbits 41, surfaceFlags 44, contents 48,
-/// entityNum 52), the server host layout.
-fn write_trace(guest: &mut dyn GuestAccess, at: u32, trace: &Trace) {
-    guest.set_word(at, i32::from(trace.all_solid));
-    guest.set_word(at + 4, i32::from(trace.start_solid));
-    guest.set_float(at + 8, trace.fraction);
-    guest.write_bytes(at + 12, &vec3_bytes(trace.end_pos.0));
-    guest.write_bytes(at + 24, &vec3_bytes(trace.plane.normal.0));
-    guest.set_float(at + 36, trace.plane.dist);
-    guest.set_byte(at + 40, trace.plane.plane_type);
-    guest.set_byte(at + 41, trace.plane.sign_mask);
-    guest.set_byte(at + 42, 0);
-    guest.set_byte(at + 43, 0);
-    guest.set_word(at + 44, trace.surface_flags);
-    guest.set_word(at + 48, trace.contents);
-    guest.set_word(at + 52, trace.entity_num);
 }
 
 #[cfg(feature = "legacy-qvm")]
@@ -1506,6 +1361,19 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
             direction: light.toward,
         })
     }
+    fn native_clip(&mut self) -> Option<runtime::engine::client::ClipWorld<'_>> {
+        self.collision_traps += 1;
+        Some(runtime::engine::client::ClipWorld {
+            space: &mut self.space,
+            scratch: &mut self.scratch,
+            trig: |x| {
+                (
+                    runtime::render::host::sin_f64(x),
+                    runtime::render::host::cos_f64(x),
+                )
+            },
+        })
+    }
     fn native_in_pvs(&mut self, a: [f32; 3], b: [f32; 3]) -> bool {
         self.collision_traps += 1;
         self.space.sees(Vec3(a), Vec3(b)).unwrap_or(true)
@@ -1723,14 +1591,14 @@ impl<G: Gpu> RetainedServices for GuestServices<G> {
     }
 
     // The legacy set: trap-shaped bodies the adapter does not
-    // decode onto a capability (file handles, CG_CM_*, PC
+    // decode onto a capability (file handles, CG_CM_LOADMAP, PC
     // parser, cinematics, entity tokens, memory, math, clipboard,
     // client state, LAN cache). Compiled only with `legacy-qvm`.
     #[cfg(feature = "legacy-qvm")]
     fn cgame_trap(&mut self, trap: &Trap, guest: &mut dyn GuestAccess) -> Result<i32, Fault> {
         match trap.number {
             10..=13 | 89 => self.fs_trap(trap.number, trap, guest),
-            18..=20 | 22..=27 | 82..=84 => self.collision_trap(trap, guest),
+            18 | 27 => self.collision_trap(trap, guest),
             58 => Ok(64 * 1024 * 1024),
             64..=68 => self.pc_trap(trap, guest),
             74..=78 => self.cin_trap(trap.number, trap, guest),

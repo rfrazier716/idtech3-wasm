@@ -475,7 +475,7 @@ pub(crate) fn is_legacy_trap(number: i32) -> bool {
     matches!(
         number,
         10..=13 | 89     // file handles (FS_FOpenFileByMode and kin)
-        | 18..=20 | 22..=27 | 82..=84 // client collision (CG_CM_*)
+        | 18 | 27        // CG_CM_LOADMAP, CG_CM_MARKFRAGMENTS
         | 58             // CG_MEMORY_REMAINING: Hunk_MemoryRemaining (cl_cgame.c:696)
         | 64..=68        // botlib PC parser
         | 74..=78        // cinematics
@@ -1087,6 +1087,11 @@ impl Dispatch<'_> {
                     developer: true,
                 });
                 self.answer(trap, 0)
+            }
+            // ---- client collision ----
+            19 | 20 | 22..=26 | 82..=84 => {
+                let ret = super::clip::trap(self.state, trap, guest)?;
+                self.answer(trap, ret)
             }
             // ---- legacy set ----
             n if is_legacy_trap(n) => {

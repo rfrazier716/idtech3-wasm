@@ -22,6 +22,7 @@
 //!   runtime with the leg.
 
 pub mod cinematics;
+mod clip;
 pub mod console_ui;
 mod host;
 #[cfg(feature = "legacy-qvm")]
@@ -30,6 +31,7 @@ mod loading;
 pub mod services;
 mod state;
 
+pub use clip::ClipWorld;
 pub use host::{ClientHost, ClientPhase, ConsoleOutcome, ConsoleRoute};
 #[cfg(feature = "legacy-qvm")]
 pub use legacy::{ExecWhen, NestedScreen};
