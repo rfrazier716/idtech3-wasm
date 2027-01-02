@@ -277,7 +277,12 @@ impl SandboxClient {
             ..style
         };
         for (i, line) in timer_lines.iter().enumerate() {
-            canvas.draw_text(&font, [632.0, 8.0 + i as f32 * 20.0], line.as_bytes(), &right);
+            canvas.draw_text(
+                &font,
+                [632.0, 8.0 + i as f32 * 20.0],
+                line.as_bytes(),
+                &right,
+            );
         }
         // ANCHOR_END: draw_timer
     }

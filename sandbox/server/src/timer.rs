@@ -81,7 +81,13 @@ mod tests {
         assert!(t.start(1000));
         assert_eq!(t.words(), [words::RUNNING, 1000, 0, 0]);
         let done = t.stop(13_450).unwrap();
-        assert_eq!(done, Finish { elapsed: 12_450, best: true });
+        assert_eq!(
+            done,
+            Finish {
+                elapsed: 12_450,
+                best: true
+            }
+        );
         assert_eq!(t.words(), [words::FINISHED, 1000, 12_450, 12_450]);
     }
 
@@ -110,11 +116,23 @@ mod tests {
         t.stop(20_000);
         t.start(30_000);
         let slower = t.stop(55_000).unwrap();
-        assert_eq!(slower, Finish { elapsed: 25_000, best: false });
+        assert_eq!(
+            slower,
+            Finish {
+                elapsed: 25_000,
+                best: false
+            }
+        );
         assert_eq!(t.words()[2..], [25_000, 20_000]);
         t.start(60_000);
         let faster = t.stop(75_000).unwrap();
-        assert_eq!(faster, Finish { elapsed: 15_000, best: true });
+        assert_eq!(
+            faster,
+            Finish {
+                elapsed: 15_000,
+                best: true
+            }
+        );
         assert_eq!(t.words()[2..], [15_000, 15_000]);
     }
 

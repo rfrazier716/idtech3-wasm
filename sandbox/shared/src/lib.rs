@@ -170,7 +170,16 @@ pub mod timer {
 
         #[test]
         fn a_time_survives_a_trip_through_two_shorts() {
-            for ms in [0, 1, 32_767, 32_768, 65_536, 123_456, 3_600_000, (1 << 30) - 1] {
+            for ms in [
+                0,
+                1,
+                32_767,
+                32_768,
+                65_536,
+                123_456,
+                3_600_000,
+                (1 << 30) - 1,
+            ] {
                 let [low, high] = split(ms);
                 assert!(low <= i16::MAX as i32 && high <= i16::MAX as i32);
                 assert_eq!(join(low as i16 as i32, high as i16 as i32), ms);
