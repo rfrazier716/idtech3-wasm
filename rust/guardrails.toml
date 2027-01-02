@@ -304,7 +304,8 @@ deps = ["engine", "pushcube-client", "pushcube-server"]
 # crates so the server side cannot name the client side (game-sides
 # rule); each depends on contracts and the shared side only. The shared
 # side also names the movement SDK (guide S2 #261): walking is the one
-# routine both halves run.
+# routine both halves run. The client also names the ui SDK (guide S3
+# #262): the HUD's crosshair and text are drawn through it.
 [crate.sandbox-shared]
 path = "sandbox/shared"
 tier = "game"
@@ -324,7 +325,7 @@ path = "sandbox/client"
 tier = "game"
 game = "sandbox"
 side = "client"
-deps = ["contracts", "sandbox-shared"]
+deps = ["contracts", "sandbox-shared", "ui"]
 
 # Sandbox composition: app tier, wiring only. host-web names it
 # only behind its optional `sandbox` feature.

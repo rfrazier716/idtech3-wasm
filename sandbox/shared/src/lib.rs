@@ -181,6 +181,16 @@ pub fn angles_to_axis(angles: Vec3) -> [Vec3; 3] {
     ]
 }
 
+// ANCHOR: horizontal_speed
+/// How fast the player moves along the floor, in world units per
+/// second: the length of the velocity with the vertical part left
+/// out, the number a speedrunner calls "ups". It uses the movement
+/// SDK's square root so the client and any test agree to the bit.
+pub fn horizontal_speed(velocity: Vec3) -> f32 {
+    movement::math::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1])
+}
+// ANCHOR_END: horizontal_speed
+
 pub fn short2angle(x: i32) -> f32 {
     x as f32 * (360.0 / 65536.0)
 }
@@ -214,6 +224,12 @@ mod tests {
     fn short_round_trip() {
         assert!((short2angle(16384) - 90.0).abs() < 1e-4);
         assert_eq!(angle2short(90.0), 16384);
+    }
+
+    #[test]
+    fn speed_ignores_the_vertical_part() {
+        assert_eq!(horizontal_speed([3.0, 4.0, 270.0]), 5.0);
+        assert_eq!(horizontal_speed([0.0, 0.0, -800.0]), 0.0);
     }
 
     #[test]

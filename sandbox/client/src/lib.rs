@@ -7,15 +7,17 @@
 //! drawn, and renders from a camera. The renderer holds no list of
 //! objects between frames. The client sends the player's keys and
 //! mouse to the server as usercmds and draws what the server
-//! answers with; there is no prediction or HUD yet, so the view
-//! is always one round trip behind the hands. Written against
-//! `contracts` plus this game's shared side (guardrails `game
-//! sides`).
+//! answers with; there is no prediction yet, so the view is always
+//! one round trip behind the hands. After the scene it draws a
+//! crosshair and a readout of the player state through the `ui`
+//! SDK crate, and it plays a cue when a snapshot shows the player
+//! leave or meet the floor. Written against `contracts`, the `ui`
+//! SDK and this game's shared side (guardrails `game sides`).
 //!
-//! All assets come from this game's own pack: the map, and the
+//! All assets come from this game's own pack: the map, the
 //! generated font atlas (`gfx/2d/bigchars`, the name the engine
-//! also draws its console from). No other game's content is
-//! referenced.
+//! also draws its console from), the crosshair and the movement
+//! cues. No other game's content is referenced.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -28,10 +30,14 @@ use alloc::string::String;
 use contracts::{
     ClientCtx, ClientGame, ClientQuery, CursorMode, GameFault, KeyCatcher, KeyEvent, Menu,
     PointerEvent, SceneView, SessionBeginInfo, SessionCtx, SessionEndInfo, SessionFrame,
-    ShaderHandle, ShellCtx, ShellFrame, ShellOutcome, ShellRequest, Vec3, Word,
+    ShaderHandle, ShellCtx, ShellFrame, ShellOutcome, ShellRequest, SoundHandle, Vec3, Word,
 };
 use sandbox_shared as shared;
 use shared::player_word as pw;
+use ui::{Anchor, Canvas, GridFont, Rect, Shadow, TextStyle};
+
+mod cues;
+use cues::{Cue, Feet};
 
 /// Stock key numbers (`keycodes.h`), as `KeyEvent::key` carries.
 const K_ENTER: i32 = 13;
@@ -39,6 +45,9 @@ const K_ESCAPE: i32 = 27;
 const K_MOUSE1: i32 = 178;
 /// `KEYCATCH_UI`: the shell holds keys.
 const KEYCATCH_UI: i32 = 2;
+/// `CHAN_LOCAL_SOUND`: the channel stock cgame plays a sound on
+/// when it belongs to the listener rather than to a place.
+const CHAN_LOCAL_SOUND: i32 = 6;
 
 // ANCHOR: bindings
 /// The keys the game binds at startup. The host has no default
@@ -65,6 +74,9 @@ struct Session {
     /// The world this session loaded, reloaded on a renderer
     /// restart.
     map_path: String,
+    /// What the last snapshot said about the player's feet, so the
+    /// next one can be compared with it.
+    feet: Feet,
 }
 
 /// The client game. Constructed once for the application lifetime
@@ -78,6 +90,9 @@ pub struct SandboxClient {
     shell_entries: u32,
     font: ShaderHandle,
     white: ShaderHandle,
+    crosshair: ShaderHandle,
+    jump: SoundHandle,
+    land: SoundHandle,
     session: Option<Session>,
 }
 
@@ -158,8 +173,68 @@ impl SandboxClient {
     fn register_shell(&mut self, ctx: &mut ClientCtx<'_>) -> Result<(), GameFault> {
         self.font = ctx.assets().register_shader(b"gfx/2d/bigchars", true)?;
         self.white = ctx.assets().register_shader(b"sandbox/ui_solid", true)?;
+        self.crosshair = ctx.assets().register_shader(b"gfx/2d/crosshair", true)?;
+        self.jump = ctx.assets().register_sound(b"sound/jump.wav");
+        self.land = ctx.assets().register_sound(b"sound/land.wav");
         Ok(())
     }
+
+    // ANCHOR: draw_hud
+    /// The heads-up display: a crosshair at the middle of the
+    /// screen and a readout of what the last snapshot said about
+    /// the player. It is drawn after the scene, in the same frame,
+    /// on a 640x480 virtual canvas that the `ui` crate maps onto
+    /// whatever size the display is.
+    fn draw_hud(&self, ctx: &mut ClientCtx<'_>, origin: Vec3, velocity: Vec3, grounded: bool) {
+        let mut canvas = Canvas::new(ctx.draw2d(), [640.0, 480.0], Anchor::Center, self.white);
+        canvas.draw_pic(Rect::new(304.0, 224.0, 32.0, 32.0), self.crosshair);
+
+        // The readout hugs the left edge of a wide display, where
+        // the crosshair's centered canvas would leave it floating
+        // in from the edge.
+        canvas.set_anchor(Anchor::Left);
+        let font = GridFont::stock(self.font, [8.0, 8.0]);
+        let style = TextStyle {
+            scale: 2.0,
+            shadow: Some(Shadow {
+                offset: [1.0, 1.0],
+                rgb: [0.0, 0.0, 0.0],
+            }),
+            ..TextStyle::default()
+        };
+        let speed = shared::horizontal_speed(velocity) as i32;
+        let lines = [
+            format!("SPEED {speed}"),
+            format!(
+                "POS {} {} {}",
+                origin[0] as i32, origin[1] as i32, origin[2] as i32
+            ),
+            String::from(if grounded { "GROUND" } else { "AIR" }),
+        ];
+        for (i, line) in lines.iter().enumerate() {
+            canvas.draw_text(&font, [8.0, 8.0 + i as f32 * 18.0], line.as_bytes(), &style);
+        }
+    }
+    // ANCHOR_END: draw_hud
+
+    // ANCHOR: play_cue
+    /// Play the sound for a cue. The player hears their own
+    /// movement, so it is a local sound: no position, no entity.
+    fn play_cue(&self, ctx: &mut ClientCtx<'_>, cue: Cue) {
+        let sound = match cue {
+            Cue::Jump => self.jump,
+            Cue::Land => self.land,
+        };
+        ctx.sound().start_local_sound(sound, CHAN_LOCAL_SOUND);
+        ctx.log().print(
+            match cue {
+                Cue::Jump => "sandbox client: cue jump\n",
+                Cue::Land => "sandbox client: cue land\n",
+            }
+            .as_bytes(),
+        );
+    }
+    // ANCHOR_END: play_cue
 
     fn draw_shell(&mut self, ctx: &mut ClientCtx<'_>, loading: bool) {
         let display = ctx.draw2d().display();
@@ -244,6 +319,7 @@ impl ClientGame for SandboxClient {
         // ANCHOR_END: load_world
         self.session = Some(Session {
             map_path: map_path.clone(),
+            feet: Feet::default(),
         });
         ctx.client().input().set_catcher(KeyCatcher(0));
         ctx.client().input().set_cursor_mode(CursorMode::Locked);
@@ -273,6 +349,8 @@ impl ClientGame for SandboxClient {
         // before borrowing capabilities mutably.
         let origin = word_vec3(snapshot.player, pw::ORIGIN);
         let angles = word_vec3(snapshot.player, pw::VIEW_ANGLES);
+        let velocity = word_vec3(snapshot.player, pw::VELOCITY);
+        let grounded = word_i32(snapshot.player, pw::GROUND_ENTITY_NUM) != shared::ENTITYNUM_NONE;
         let view_height = word_i32(snapshot.player, pw::VIEW_HEIGHT);
         let mut areamask = [0u8; 32];
         let mask_len = snapshot.areamask.len().min(32);
@@ -310,6 +388,16 @@ impl ClientGame for SandboxClient {
         // just asked for.
         client.scene().clear();
         client.scene().render(&view)?;
+        self.draw_hud(client, origin, velocity, grounded);
+        // ANCHOR: cue_detect
+        let cue = self
+            .session
+            .as_mut()
+            .and_then(|session| session.feet.step(grounded, velocity[2]));
+        if let Some(cue) = cue {
+            self.play_cue(client, cue);
+        }
+        // ANCHOR_END: cue_detect
         Ok(())
     }
     // ANCHOR_END: session_frame

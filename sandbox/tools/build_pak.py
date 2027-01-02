@@ -325,8 +325,32 @@ def tone(freq0, freq1, seconds, decay, rate=22050, noise=0.0, seed=1):
     return out
 
 
+# ANCHOR: movement_cues
+def movement_cues():
+    """The cues the client plays for the player's own movement. Each
+    is a sine sweep with an exponential decay, as the other cues
+    are; the numbers are what makes them sound like a hop, a thud
+    and a warp, and all of them are placeholders a sound designer
+    would replace."""
+    return {
+        # A short upward chirp: the body leaving the floor.
+        "sound/jump.wav": wav_pcm(
+            [0.6 * s for s in tone(260, 520, 0.14, 16)]),
+        # A low thump with a little noise: the body meeting it.
+        "sound/land.wav": wav_pcm(
+            [0.8 * s for s in tone(140, 60, 0.16, 20, noise=0.3, seed=21)]),
+        # A two-part warble that rises and falls. Nothing plays it
+        # until the course has a teleporter.
+        "sound/teleport.wav": wav_pcm(
+            [0.6 * s for s in tone(300, 1200, 0.18, 6)]
+            + [0.6 * s for s in tone(1200, 400, 0.22, 9)]),
+    }
+# ANCHOR_END: movement_cues
+
+
 def sounds():
     return {
+        **movement_cues(),
         # Short noise crack over a falling body tone.
         "sound/fire.wav": wav_pcm(
             [0.9 * s for s in tone(900, 120, 0.18, 28, noise=0.65, seed=7)]),
