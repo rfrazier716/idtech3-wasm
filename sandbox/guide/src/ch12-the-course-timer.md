@@ -198,16 +198,17 @@ test that checked only that "the corner changed" would have passed it.
 ## What is still missing
 
 - **Prediction.** The whole phase is built without it, and it is the
-  biggest thing that is not here. The client cannot ask the map a collision
-  question, so it cannot move the player, or carry them along a platform,
+  biggest thing that is not here. This game's client asks the map no collision
+  question, so it does not move the player, or carry them along a platform,
   before the server's snapshot arrives, and everything in this book from
-  chapter 5 on has the delay that chapter describes. The engine feature
-  that gives the client that question is tracked in [issue
-  #245](https://github.com/rfrazier716/idtech3-wasm/issues/245); when it is
-  in the engine this book is built on, the chapter belongs after this one
-  and the table of contents holds its place. Until then this guide says
-  nothing about how prediction behaves in this game, because there is
-  nothing to say.
+  chapter 5 on has the delay that chapter describes. The engine now gives
+  a native client that question ([issue
+  #245](https://github.com/rfrazier716/idtech3-wasm/issues/245), the
+  `collision()` capability on the client context), and this game does not
+  use it. The prediction chapter belongs after this one, and the table of
+  contents holds its place. Until it is written this guide says nothing
+  about how prediction behaves in this game, because the game does not
+  do it.
 - **Persistence.** The best is session-only by design. There is nowhere
   to put it yet.
 - **More than one player.** The timer is per seat and the code does not

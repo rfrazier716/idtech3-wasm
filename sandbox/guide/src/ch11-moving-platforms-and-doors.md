@@ -221,10 +221,10 @@ is stated without softening.
   camera follows the player from the latest snapshot, which carries the
   server's idea of where the rider is. The two differ by up to one frame
   of the platform's travel, 4 units for a platform at 80 units a second.
-  They are not reconciled: the client has no collision question it can
-  ask, so it cannot move the player along with the platform between
+  They are not reconciled: this game's client asks the map no collision
+  question, so it does not move the player along with the platform between
   snapshots. Correcting that is prediction, which this guide does not have
-([chapter 12](ch12-the-course-timer.md) says what it waits for).
+([chapter 12](ch12-the-course-timer.md) says what is missing).
 - **No rotating movers.** Doors slide and platforms translate. The SDK
   has rotating doors, pendulums and trains; this game does not use them.
 - **A blocked mover waits.** It is a game policy, not the SDK's.

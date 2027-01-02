@@ -202,15 +202,15 @@ Prediction. The client should run `walk::step` itself, on a copy of the
 `Mover`, the moment a key goes down, and draw that, then quietly correct
 it when the server's answer differs. The routine is already written for
 it: it is in `shared`, it takes a trace rather than a world, and it
-owns no client or server state. What it lacks is a trace the client can
-call: the client has no way to ask the map a collision question yet, and
-we are not going to fake one with a floor. The engine feature that
-gives it one is tracked in [issue
-#245](https://github.com/rfrazier716/idtech3-wasm/issues/245) and is not
-in the engine this book is built on. So the guide has no prediction
-chapter, and every chapter after this one is written for a client that
-draws only what the server last said. The delay you just felt is in the
-game all the way to the last page.
+owns no client or server state. What it lacked while we wrote this phase was a trace the client can
+call: the client had no way to ask the map a collision question, and
+we were not going to fake one with a floor. The engine has since gained
+one ([issue #245](https://github.com/rfrazier716/idtech3-wasm/issues/245):
+`ClientCtx::collision()`), and this game's client does not call it. Wiring
+it to `walk::step`, and what that does to the feel of the game, is the
+prediction chapter, and it is not written. So every chapter after this
+one is for a client that draws only what the server last said. The delay
+you just felt is in the game all the way to the last page.
 
 Before that there is a range to walk through and a lot of it does
 nothing yet: the doors, the touch pad, the button and the hazard are

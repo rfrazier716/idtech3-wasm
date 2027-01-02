@@ -133,11 +133,13 @@ it is the round-trip time. Chapter 5 shows where the steps in that loop
 sit in our code, and what they do to the feel of the game. The fix is
 called prediction: the client runs the same movement itself, on its
 own copy of the state, and corrects it when the server disagrees. It
-needs the client to be able to ask the map questions, and the engine
-does not offer the client that yet. This guide has no prediction
-chapter: the slot for it is marked in the table of contents and
-[chapter 12](ch12-the-course-timer.md) says what it waits for. Nothing
-in this chapter pretends to it.
+needs the client to be able to ask the map questions. The engine now
+offers that (`ClientCtx::collision()`, [issue
+#245](https://github.com/rfrazier716/idtech3-wasm/issues/245)), and this
+game's client does not use it: this guide has no prediction chapter. The
+slot for it is marked in the table of contents and [chapter
+12](ch12-the-course-timer.md) says what is missing. Nothing in this
+chapter pretends to it.
 
 ## What is still missing
 
