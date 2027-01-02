@@ -234,4 +234,4 @@ What this guide does not yet have is a client that can move the player on
 its own, and the phase is incomplete without it. The next chapter in this
 book is that one.
 
-[See the full files at this commit](https://github.com/rfrazier716/idtech3-wasm/tree/1f897192/sandbox).
+[See the full files at this commit](https://github.com/rfrazier716/idtech3-wasm/tree/0acee70e/sandbox).
