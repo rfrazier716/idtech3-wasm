@@ -386,6 +386,23 @@ mod tests {
     }
 
     #[test]
+    fn the_timer_actions_name_whoever_crossed_the_line() {
+        let timed = br#"{ "format": 1, "schema": [1, 0], "sequences": [
+            { "name": "press", "steps": [ { "call": "timer_start" } ] },
+            { "name": "open", "steps": [ { "call": "mover_use" } ] },
+            { "name": "back", "steps": [ { "call": "timer_stop" } ] } ] }"#;
+        let mut script = load(timed).unwrap();
+        assert_eq!(
+            script.touched(entity(64), entity(2), 1000),
+            alloc::vec![Outcome::TimerStart { seat: 2 }]
+        );
+        assert_eq!(
+            script.touched(entity(66), entity(2), 5000),
+            alloc::vec![Outcome::TimerStop { seat: 2 }]
+        );
+    }
+
+    #[test]
     fn a_wait_in_a_sequence_is_kept_across_ticks() {
         let mut script = load(SCRIPT).unwrap();
         assert!(script.touched(entity(66), entity(3), 1000).is_empty());
