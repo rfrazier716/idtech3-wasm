@@ -167,8 +167,8 @@ pub fn publish(ctx: &mut ServerCtx<'_>, part: &Part) -> Result<(), GameFault> {
     };
     set(ew::NUMBER, Word::from_i32(part.entity.get() as i32));
     set(ew::E_TYPE, Word::from_i32(shared::ET_MOVER));
-    for axis in 0..3 {
-        set(ew::ORIGIN + axis, Word::from_f32(part.origin[axis]));
+    for (axis, value) in part.origin.iter().enumerate() {
+        set(ew::ORIGIN + axis, Word::from_f32(*value));
     }
     mover_wire::write_pos(&part.mover.trajectory(), &mut set);
     set(ew::APOS_TR_TYPE, Word::from_i32(shared::TR_STATIONARY));
