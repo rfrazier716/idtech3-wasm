@@ -499,7 +499,7 @@ export function createGammaFinalPass(gl) {
 export const GL_IMPORT_NAMES = [
   "glActiveTexture","glAttachShader","glBindAttribLocation","glBindBuffer",
   "glBindTexture","glBindVertexArray","glBlendFunc","glBufferData",
-  "glBufferSubData","glClear","glClearColor","glClearDepthf","glCompileShader",
+  "glClear","glClearColor","glClearDepthf","glCompileShader",
   "glCreateProgram","glCreateShader","glCullFace","glDeleteBuffers",
   "glDeleteProgram","glDeleteShader","glDeleteTextures","glDeleteVertexArrays",
   "glDepthFunc","glDepthMask","glDepthRangef","glDetachShader","glDisable",
@@ -515,24 +515,51 @@ export const GL_IMPORT_NAMES = [
 export function createGlImportModule({ gl, getGl, memory } = {}) {
   const ctx = () => (getGl ? getGl() : gl);
   const tables = { program: [null], shader: [null], buffer: [null], texture: [null], vao: [null], uniform: [null] };
-  const intern = (table, obj) => {
+  const free = { program: [], shader: [], buffer: [], texture: [], vao: [], uniform: [] };
+  const uniformIds = new Map();
+  const decoder = new TextDecoder();
+  const alloc = (table, obj) => {
     if (obj == null) return 0;
-    const existing = tables[table].indexOf(obj);
-    if (existing > 0) return existing;
-    tables[table].push(obj);
-    return tables[table].length - 1;
+    const slot = free[table].length ? free[table].pop() : tables[table].length;
+    tables[table][slot] = obj;
+    return slot;
+  };
+  const internUniform = (obj) => {
+    if (obj == null) return -1;
+    const existing = uniformIds.get(obj);
+    if (existing !== undefined) return existing;
+    const id = alloc("uniform", obj);
+    uniformIds.set(obj, id);
+    return id;
   };
   const lookup = (table, id) => (id > 0 ? tables[table][id] ?? null : null);
-  const drop = (table, id) => { if (id > 0) tables[table][id] = null; };
+  const drop = (table, id) => {
+    if (id > 0 && tables[table][id] != null) {
+      tables[table][id] = null;
+      free[table].push(id);
+    }
+  };
   const bytes = (ptr, len) => new Uint8Array(memory.buffer, ptr, len);
   const i32s = (ptr, n) => new Int32Array(memory.buffer, ptr, n);
   const u32s = (ptr, n) => new Uint32Array(memory.buffer, ptr, n);
   const f32s = (ptr, n) => new Float32Array(memory.buffer, ptr, n);
+  // WebGL2 reads synchronously from views over a non-shared ArrayBuffer;
+  // only copy when backed by a SharedArrayBuffer (which WebGL rejects).
+  const isShared = () =>
+    typeof SharedArrayBuffer === "function" && memory.buffer instanceof SharedArrayBuffer;
+  const bytesView = (ptr, len) => {
+    const view = bytes(ptr, len);
+    return isShared() ? view.slice() : view;
+  };
+  const f32View = (ptr, n) => {
+    const view = f32s(ptr, n);
+    return isShared() ? view.slice() : view;
+  };
   const cstring = (ptr) => {
     const view = new Uint8Array(memory.buffer);
     let end = ptr;
     while (view[end] !== 0) end++;
-    return new TextDecoder().decode(view.subarray(ptr, end));
+    return decoder.decode(view.subarray(ptr, end));
   };
   // The bytes GL reads for an image of unsigned bytes: the
   // renderer uploads RGB as well as RGBA, and rows start on the
@@ -541,11 +568,11 @@ export function createGlImportModule({ gl, getGl, memory } = {}) {
   const image = (ptr, w, h, format) => {
     const row = w * (format === 0x1907 /* RGB */ ? 3 : 4);
     const stride = Math.ceil(row / unpackAlignment) * unpackAlignment;
-    return bytes(ptr, w && h ? stride * (h - 1) + row : 0).slice();
+    return bytesView(ptr, w && h ? stride * (h - 1) + row : 0);
   };
   const gen = (table, make) => (n, ptr) => {
     const out = u32s(ptr, n);
-    for (let i = 0; i < n; i++) out[i] = intern(table, make());
+    for (let i = 0; i < n; i++) out[i] = alloc(table, make());
   };
   const del = (table, remove) => (n, ptr) => {
     const ids = [...u32s(ptr, n)];
@@ -559,14 +586,13 @@ export function createGlImportModule({ gl, getGl, memory } = {}) {
     glBindTexture: (t, tex) => ctx().bindTexture(t, lookup("texture", tex)),
     glBindVertexArray: (a) => ctx().bindVertexArray(lookup("vao", a)),
     glBlendFunc: (a, b) => ctx().blendFunc(a, b),
-    glBufferData: (t, size, ptr, usage) => ctx().bufferData(t, ptr ? bytes(ptr, size).slice() : size, usage),
-    glBufferSubData: (t, off, size, ptr) => ctx().bufferSubData(t, off, bytes(ptr, size).slice()),
+    glBufferData: (t, size, ptr, usage) => ctx().bufferData(t, ptr ? bytesView(ptr, size) : size, usage),
     glClear: (m) => ctx().clear(m),
     glClearColor: (r, g, b, a) => ctx().clearColor(r, g, b, a),
     glClearDepthf: (d) => ctx().clearDepth(d),
     glCompileShader: (s) => ctx().compileShader(lookup("shader", s)),
-    glCreateProgram: () => intern("program", ctx().createProgram()),
-    glCreateShader: (kind) => intern("shader", ctx().createShader(kind)),
+    glCreateProgram: () => alloc("program", ctx().createProgram()),
+    glCreateShader: (kind) => alloc("shader", ctx().createShader(kind)),
     glCullFace: (m) => ctx().cullFace(m),
     glDeleteBuffers: del("buffer", (o) => ctx().deleteBuffer(o)),
     glDeleteProgram: (p) => { const o = lookup("program", p); if (o) ctx().deleteProgram(o); drop("program", p); },
@@ -589,10 +615,7 @@ export function createGlImportModule({ gl, getGl, memory } = {}) {
     glGetIntegerv: (pname, ptr) => { i32s(ptr, 1)[0] = ctx().getParameter(pname) ?? 0; },
     glGetProgramiv: (p, pname, ptr) => { i32s(ptr, 1)[0] = ctx().getProgramParameter(lookup("program", p), pname) ? 1 : 0; },
     glGetShaderiv: (s, pname, ptr) => { i32s(ptr, 1)[0] = ctx().getShaderParameter(lookup("shader", s), pname) ? 1 : 0; },
-    glGetUniformLocation: (p, name) => {
-      const loc = ctx().getUniformLocation(lookup("program", p), cstring(name));
-      return loc == null ? -1 : intern("uniform", loc);
-    },
+    glGetUniformLocation: (p, name) => internUniform(ctx().getUniformLocation(lookup("program", p), cstring(name))),
     glLinkProgram: (p) => ctx().linkProgram(lookup("program", p)),
     glPixelStorei: (p, v) => {
       if (p === 0x0cf5 /* UNPACK_ALIGNMENT */) unpackAlignment = v;
@@ -605,7 +628,7 @@ export function createGlImportModule({ gl, getGl, memory } = {}) {
       let source = "";
       const ptrArr = u32s(ptrs, count);
       for (let i = 0; i < count; i++) {
-        if (lens) source += new TextDecoder().decode(bytes(ptrArr[i], i32s(lens, count)[i]));
+        if (lens) source += decoder.decode(bytes(ptrArr[i], i32s(lens, count)[i]));
         else source += cstring(ptrArr[i]);
       }
       ctx().shaderSource(lookup("shader", s), source);
@@ -621,7 +644,7 @@ export function createGlImportModule({ gl, getGl, memory } = {}) {
     glUniform3f: (loc, a, b, c) => ctx().uniform3f(lookup("uniform", loc), a, b, c),
     glUniform4f: (loc, a, b, c, d) => ctx().uniform4f(lookup("uniform", loc), a, b, c, d),
     glUniformMatrix4fv: (loc, count, transpose, ptr) =>
-      ctx().uniformMatrix4fv(lookup("uniform", loc), Boolean(transpose), f32s(ptr, count * 16).slice()),
+      ctx().uniformMatrix4fv(lookup("uniform", loc), Boolean(transpose), f32View(ptr, count * 16)),
     glUseProgram: (p) => ctx().useProgram(lookup("program", p)),
     glVertexAttribPointer: (i, size, kind, norm, stride, ptr) =>
       ctx().vertexAttribPointer(i, size, kind, Boolean(norm), stride, ptr),

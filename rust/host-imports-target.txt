@@ -41,7 +41,6 @@ gl.glBindTexture
 gl.glBindVertexArray
 gl.glBlendFunc
 gl.glBufferData
-gl.glBufferSubData
 gl.glClear
 gl.glClearColor
 gl.glClearDepthf
