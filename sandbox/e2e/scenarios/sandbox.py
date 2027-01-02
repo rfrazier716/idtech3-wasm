@@ -754,9 +754,9 @@ def drive_course(run, player, tag="", dawdle=0, from_wall=False,
         # Every lap of a timed run starts from rest against the back
         # wall of the start bay, so the laps are the same keys.
         kb.down("s")
-        player.wait(40)
+        player.wait(90)
         kb.up("s")
-        player.wait(20)
+        player.wait(30)
 
     # The double jump over the first pit.
     kb.down("w")
