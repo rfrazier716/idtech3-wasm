@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Build dist-sandbox/sandbox/pak0.pk3 from committed text sources.
 
-Pure stdlib. Stages sandbox/maps/range/range.map plus the text
-shaders, bakes maps/range.bsp with q3map2 (bsp/vis/light; fails
+Pure stdlib. Stages each map (range, course) plus the text
+shaders, bakes maps/<name>.bsp with q3map2 (bsp/vis/light; fails
 on a leak or a degenerate BSP with leaves <= 1), procedurally
 generates the bitmap font, crosshair, and sound cues, and packs
 everything into a deterministic pk3: fixed member order, fixed
 zip timestamps, so running twice produces identical bytes.
 
 No binary asset is committed to the repo; every byte in the
-pack is either baked from range.map or synthesized here.
+pack is either baked from a map source, a shipped text script, or
+synthesized here.
 
 q3map2 is not in this repo and not in apt. It is built from
 pinned NetRadiant-custom source cached outside git at
@@ -30,7 +31,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent          # sandbox/tools
 SANDBOX = HERE.parent                            # sandbox/
 REPO = SANDBOX.parent
-MAP_SRC = SANDBOX / "maps" / "range" / "range.map"
+# The maps the pack carries: each has <name>/<name>.map (baked) and
+# <name>/<name>.script.json (shipped as text, read by the server).
+MAPS = ("range", "course")
 SHADER_SRC = SANDBOX / "assets" / "scripts" / "sandbox.shader"
 BAKE_COMMON_SRC = SANDBOX / "assets" / "scripts" / "bake-common.shader"
 DIST = REPO / "dist-sandbox"
@@ -82,14 +85,15 @@ def run(cmd):
     return proc.stdout + proc.stderr
 
 
-def bake_bsp(q3map2):
-    """Stage sources, bake range.bsp, return its bytes."""
+def bake_bsp(q3map2, name):
+    """Stage sources, bake maps/<name>.bsp, return its bytes."""
     if STAGE.exists():
         shutil.rmtree(STAGE)
     game = STAGE / "sandbox"
     (game / "maps").mkdir(parents=True)
     (game / "scripts").mkdir(parents=True)
-    shutil.copy(MAP_SRC, game / "maps" / "range.map")
+    shutil.copy(SANDBOX / "maps" / name / f"{name}.map",
+                game / "maps" / f"{name}.map")
     shutil.copy(SHADER_SRC, game / "scripts" / "sandbox.shader")
     # Bake-only: common/trigger must be defined or trigger
     # brushes bake solid. Never packaged into the pk3.
@@ -100,16 +104,16 @@ def bake_bsp(q3map2):
     # byte-identical across builds.
     common = ["-threads", "1", "-game", "quake3",
               "-fs_basepath", str(STAGE), "-fs_basegame", "sandbox"]
-    target = str(game / "maps" / "range.map")
+    target = str(game / "maps" / f"{name}.map")
     run([q3map2, "-bsp", *common, target])
-    leak = game / "maps" / "range.lin"
+    leak = game / "maps" / f"{name}.lin"
     if leak.exists():
         raise RuntimeError(f"q3map2 leaked ({leak}); map is not sealed")
     run([q3map2, "-vis", *common, target])
     run([q3map2, "-light", "-fast", *common, target])
-    bsp = game / "maps" / "range.bsp"
+    bsp = game / "maps" / f"{name}.bsp"
     nodes, leaves, clusters = bsp_stats(bsp)
-    print(f"range.bsp: {bsp.stat().st_size} bytes, nodes={nodes} "
+    print(f"{name}.bsp: {bsp.stat().st_size} bytes, nodes={nodes} "
           f"leaves={leaves} clusters={clusters}")
     if leaves <= 1:
         raise RuntimeError(f"degenerate BSP, leaves={leaves}")
@@ -371,12 +375,21 @@ def sounds():
 
 
 def main():
-    for src in (MAP_SRC, SHADER_SRC, BAKE_COMMON_SRC):
+    sources = [SHADER_SRC, BAKE_COMMON_SRC]
+    for name in MAPS:
+        sources += [SANDBOX / "maps" / name / f"{name}.map",
+                    SANDBOX / "maps" / name / f"{name}.script.json"]
+    for src in sources:
         if not src.exists():
             sys.exit(f"missing source: {src}")
-    bsp = bake_bsp(find_q3map2())
-    members = [
-        ("maps/range.bsp", bsp),
+    q3map2 = find_q3map2()
+    members = []
+    for name in MAPS:
+        members.append((f"maps/{name}.bsp", bake_bsp(q3map2, name)))
+        members.append((f"maps/{name}.script.json",
+                        (SANDBOX / "maps" / name
+                         / f"{name}.script.json").read_bytes()))
+    members += [
         ("scripts/sandbox.shader", SHADER_SRC.read_bytes()),
         # The engine draws console and notify text from
         # gfx/2d/bigchars; the game menu uses the same atlas.

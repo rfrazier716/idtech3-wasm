@@ -1,0 +1,49 @@
+{
+  "format": 1,
+  "schema": [1, 0],
+  "registers": [
+    { "name": "run", "scope": "global", "kind": "int", "initial": 0, "min": 0, "max": 2 },
+    { "name": "checkpoint", "scope": "global", "kind": "int", "initial": 0, "min": 0, "max": 2 }
+  ],
+  "sequences": [
+    { "name": "start_run", "on_busy": "ignore", "steps": [
+        { "guard": { "reg": "run", "ne": 1 }, "else": "abort" },
+        { "reg": "run", "set": 1 },
+        { "reg": "checkpoint", "set": 0 },
+        { "call": "announce", "args": { "text": "course started" } } ] },
+    { "name": "checkpoint_one", "on_busy": "ignore", "steps": [
+        { "guard": { "reg": "checkpoint", "lt": 1 }, "else": "abort" },
+        { "reg": "checkpoint", "set": 1 },
+        { "call": "announce", "args": { "text": "checkpoint 1" } } ] },
+    { "name": "checkpoint_two", "on_busy": "ignore", "steps": [
+        { "guard": { "reg": "checkpoint", "lt": 2 }, "else": "abort" },
+        { "reg": "checkpoint", "set": 2 },
+        { "call": "announce", "args": { "text": "checkpoint 2" } } ] },
+    { "name": "finish_run", "on_busy": "ignore", "steps": [
+        { "guard": { "reg": "run", "eq": 1 }, "else": "abort" },
+        { "reg": "run", "set": 2 },
+        { "call": "announce", "args": { "text": "course finished" } } ] },
+    { "name": "hazard", "on_busy": "ignore", "steps": [
+        { "call": "announce", "args": { "text": "hazard, back to the last checkpoint" } },
+        { "wait_ms": 300 },
+        { "branch_if": { "reg": "checkpoint", "eq": 2 }, "to": "at_two" },
+        { "branch_if": { "reg": "checkpoint", "eq": 1 }, "to": "at_one" },
+        { "call": "send_to", "args": { "dest": "course_start_point" } },
+        { "halt": true },
+        { "label": "at_one" },
+        { "call": "send_to", "args": { "dest": "checkpoint_one" } },
+        { "halt": true },
+        { "label": "at_two" },
+        { "call": "send_to", "args": { "dest": "checkpoint_two" } } ] },
+    { "name": "press", "on_busy": "ignore", "steps": [
+        { "call": "announce", "args": { "text": "pressed" } },
+        { "emit": "use", "to": "targets" },
+        { "wait_ms": 500 } ] },
+    { "name": "call_platform", "on_busy": "ignore", "steps": [
+        { "call": "announce", "args": { "text": "platform called" } },
+        { "wait_ms": 1200 },
+        { "emit": "use", "to": "targets" } ] },
+    { "name": "use_mover", "steps": [
+        { "call": "mover_use" } ] }
+  ]
+}

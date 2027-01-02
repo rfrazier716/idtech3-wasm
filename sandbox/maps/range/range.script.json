@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "schema": [1, 0],
+  "sequences": [
+    { "name": "press", "on_busy": "ignore", "steps": [
+        { "call": "announce", "args": { "text": "pressed" } },
+        { "emit": "use", "to": "targets" },
+        { "wait_ms": 500 } ] },
+    { "name": "relay", "steps": [
+        { "wait_ms": 250 },
+        { "emit": "use", "to": "targets" } ] },
+    { "name": "use_mover", "steps": [
+        { "call": "mover_use" } ] },
+    { "name": "hazard", "on_busy": "ignore", "steps": [
+        { "call": "announce", "args": { "text": "hazard, back to the spawn" } },
+        { "wait_ms": 300 },
+        { "call": "send_to", "args": { "dest": "range_home" } } ] }
+  ]
+}

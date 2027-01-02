@@ -156,22 +156,29 @@ def build(m):
              bounds=((192, 256, 0), (320, 272, 128)),
              contents="solid", material="sandbox/orange_trim",
              properties={"targetname": "range_door", "angle": -1,
-                         "lip": 8, "speed": 160, "wait_ms": 3000})
+                         "lip": 8, "speed": 160, "wait_ms": 3000,
+                         "on_use": "use_mover"})
+    # ANCHOR: script_entities
+    # What these do is named, not written: each on_* key names a
+    # sequence in maps/range.script.json.
     m.entity("door_pad", "sandbox_trigger_touch",
              bounds=((208, 176, 0), (304, 256, 32)),
              contents="trigger", material="common/trigger",
-             properties={"target": "range_door", "wait_ms": 500})
+             properties={"target": "range_door", "on_touch": "press"})
     m.entity("door_button", "sandbox_button",
              bounds=((144, 248, 32), (176, 256, 80)),
              contents="solid", material="sandbox/yellow_trim",
-             properties={"target": "door_relay", "wait_ms": 500})
+             properties={"target": "door_relay", "on_touch": "press"})
     m.entity("door_relay", "sandbox_relay", origin=(160, 288, 96),
              properties={"targetname": "door_relay",
-                         "target": "range_door", "delay_ms": 250})
+                         "target": "range_door", "on_use": "relay"})
     m.entity("hazard", "sandbox_hazard",
              bounds=((384, 384, 0), (480, 480, 24)),
              contents="trigger", material="common/trigger",
-             properties={"dmg": 100, "wait_ms": 1000})
+             properties={"on_touch": "hazard"})
+    m.entity("range_home", "sandbox_teleport_dest", origin=(-128, 0, 30),
+             properties={"angle": 0, "targetname": "range_home"})
+    # ANCHOR_END: script_entities
 
     # ANCHOR: pad_and_teleporter
     # Jump pad: the trigger volume is the pad's footprint up to the
@@ -246,7 +253,7 @@ def main():
             "sandbox_jump_pad": 1,
             "sandbox_target": 1,
             "sandbox_teleporter": 1,
-            "sandbox_teleport_dest": 1,
+            "sandbox_teleport_dest": 2,
             "light": 10,
         })
     # The schema handshake must survive export verbatim.

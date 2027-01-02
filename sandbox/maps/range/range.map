@@ -477,8 +477,8 @@
 // caulk:entity door_button
 {
 "classname" "sandbox_button"
+"on_touch" "press"
 "target" "door_relay"
-"wait_ms" "500"
 // caulk:brush door_button_vol solid door_button volume
 {
 ( 144 0 0 ) ( 144 0 64 ) ( 144 -64 0 ) sandbox/yellow_trim 0 0 0 1 1 0 0 0 // face:nx
@@ -492,8 +492,8 @@
 // caulk:entity door_pad
 {
 "classname" "sandbox_trigger_touch"
+"on_touch" "press"
 "target" "range_door"
-"wait_ms" "500"
 // caulk:brush door_pad_vol trigger door_pad volume
 {
 ( 208 0 0 ) ( 208 0 64 ) ( 208 -64 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:nx
@@ -508,7 +508,7 @@
 {
 "classname" "sandbox_relay"
 "origin" "160 288 96"
-"delay_ms" "250"
+"on_use" "relay"
 "target" "range_door"
 "targetname" "door_relay"
 }
@@ -533,8 +533,7 @@
 // caulk:entity hazard
 {
 "classname" "sandbox_hazard"
-"dmg" "100"
-"wait_ms" "1000"
+"on_touch" "hazard"
 // caulk:brush hazard_vol trigger hazard volume
 {
 ( 384 0 0 ) ( 384 0 64 ) ( 384 -64 0 ) common/trigger 0 0 0 1 1 0 0 0 // face:nx
@@ -631,6 +630,7 @@
 "classname" "sandbox_door"
 "angle" "-1"
 "lip" "8"
+"on_use" "use_mover"
 "speed" "160"
 "targetname" "range_door"
 "wait_ms" "3000"
@@ -643,6 +643,13 @@
 ( 0 272 0 ) ( 0 272 64 ) ( -64 272 0 ) sandbox/orange_trim 0 0 0 1 1 0 0 0 // face:py
 ( 0 0 128 ) ( 64 0 128 ) ( 0 -64 128 ) sandbox/orange_trim 0 0 0 1 1 0 0 0 // face:pz
 }
+}
+// caulk:entity range_home
+{
+"classname" "sandbox_teleport_dest"
+"origin" "-128 0 30"
+"angle" "0"
+"targetname" "range_home"
 }
 // caulk:entity spawn
 {
