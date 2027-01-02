@@ -475,14 +475,14 @@ mod tests {
             plane: Plane::default(),
             surface_flags: 0,
             contents: 0,
-            entity_num: contracts::EntityNum::NONE.get() as i32,
+            entity: contracts::HitEntity::None,
         };
         if bottom_end >= 0.0 {
             return Ok(hit);
         }
         hit.plane = up;
         hit.contents = 1;
-        hit.entity_num = crate::ENTITYNUM_WORLD;
+        hit.entity = contracts::HitEntity::World;
         if bottom_start < 0.0 {
             hit.start_solid = true;
             hit.all_solid = true;
@@ -602,7 +602,7 @@ mod tests {
                 plane: Plane::default(),
                 surface_flags: 0,
                 contents: 0,
-                entity_num: contracts::EntityNum::NONE.get() as i32,
+                entity: contracts::HitEntity::None,
             };
             if bottom_s < 0.0 || top_s > ceil {
                 hit.start_solid = true;
@@ -632,7 +632,7 @@ mod tests {
                 return Ok(hit);
             };
             hit.contents = 1;
-            hit.entity_num = crate::ENTITYNUM_WORLD;
+            hit.entity = contracts::HitEntity::World;
             hit.fraction = fraction;
             for (i, end) in hit.end_pos.iter_mut().enumerate() {
                 *end = sweep.start[i] + (sweep.end[i] - sweep.start[i]) * fraction;

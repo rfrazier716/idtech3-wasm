@@ -271,7 +271,7 @@ impl PushWorld for Pusher<'_, '_> {
             absmin: [0, 1, 2].map(|i| body.origin[i] + body.mins[i] - 1.0),
             absmax: [0, 1, 2].map(|i| body.origin[i] + body.maxs[i] + 1.0),
             ground: if ground.on_ground {
-                EntityNum::new(ground.entity_num, 1022)
+                EntityNum::new(ground.entity.word(), 1022)
             } else {
                 None
             },
@@ -305,7 +305,7 @@ impl PushWorld for Pusher<'_, '_> {
         });
         match hit {
             Ok(hit) if hit.start_solid || hit.all_solid => {
-                Some(EntityNum::new(hit.entity_num, 1024).unwrap_or(self.part.entity))
+                Some(EntityNum::new(hit.entity.word(), 1024).unwrap_or(self.part.entity))
             }
             Ok(_) => None,
             Err(fault) => {
@@ -350,7 +350,7 @@ fn report_riders(players: &[Player], part: &mut Part) -> Vec<String> {
     let mut now = 0u64;
     for (seat, player) in players.iter().enumerate().take(64) {
         let ground = player.mover.ground;
-        if player.begun && ground.on_ground && ground.entity_num == part.entity.get() as i32 {
+        if player.begun && ground.on_ground && ground.entity.word() == part.entity.get() as i32 {
             now |= 1 << seat;
         }
     }

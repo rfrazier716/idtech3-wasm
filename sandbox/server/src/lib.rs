@@ -196,7 +196,7 @@ impl SandboxServer {
         let (origin, velocity) = (player.mover.body.origin, player.mover.body.velocity);
         let (hull_mins, hull_maxs) = (player.mover.body.mins, player.mover.body.maxs);
         let ground = if player.mover.ground.on_ground {
-            player.mover.ground.entity_num
+            player.mover.ground.entity.word()
         } else {
             shared::ENTITYNUM_NONE
         };
@@ -808,7 +808,7 @@ mod tests {
             plane: contracts::Plane::default(),
             surface_flags: 0,
             contents: 0,
-            entity_num: shared::ENTITYNUM_NONE,
+            entity: contracts::HitEntity::None,
         };
         if bottom_end >= 0.0 {
             return Ok(hit);
@@ -816,7 +816,7 @@ mod tests {
         hit.plane.normal = [0.0, 0.0, 1.0];
         hit.plane.kind = 2;
         hit.contents = 1;
-        hit.entity_num = shared::ENTITYNUM_WORLD;
+        hit.entity = contracts::HitEntity::World;
         if bottom_start < 0.0 {
             hit.all_solid = true;
             hit.start_solid = true;
