@@ -1023,13 +1023,164 @@ fn vorbis_window(i: usize, n: usize, prev_n: usize, next_n: usize) -> f32 {
     }
 }
 
-fn imdct(spectrum: &[f32], out: &mut [f32]) {
+/// Precomputed FFT-based IMDCT plan for a power-of-two
+/// Vorbis block size `n` (`n >= 64`).
+///
+/// Reduces the unscaled Vorbis inverse MDCT (spec 4.3.7)
+/// from O(n²) with per-term software trig to an O(n log n)
+/// complex FFT of length `n / 4` using precomputed twiddles.
+struct ImdctPlan {
+    n: usize,
+    m: usize,
+    bitrev: Vec<usize>,
+    /// Pre-twiddle factors for k = 0..m: exp(i * pi / (2m) * (k + 0.25))
+    pre: Vec<(f32, f32)>,
+    /// Post-twiddle factors for q = 0..m: exp(i * pi / (2m) * q)
+    post: Vec<(f32, f32)>,
+    /// Stage twiddle factors: `stage_twiddles[s][j]` for
+    /// butterfly half-size `1 << s`, offset `j`.
+    stage_twiddles: Vec<Vec<(f32, f32)>>,
+}
+
+impl ImdctPlan {
+    fn new(n: usize) -> Self {
+        let m = n / 4;
+        let bits = m.trailing_zeros();
+        let bitrev: Vec<usize> = (0..m)
+            .map(|i| {
+                if bits == 0 {
+                    0
+                } else {
+                    i.reverse_bits() >> (usize::BITS - bits)
+                }
+            })
+            .collect();
+        let pi = core::f64::consts::PI;
+        let pre: Vec<(f32, f32)> = (0..m)
+            .map(|k| {
+                let angle = pi / (2.0 * m as f64) * (k as f64 + 0.25);
+                (cos_f64(angle) as f32, sin_f64(angle) as f32)
+            })
+            .collect();
+        let post: Vec<(f32, f32)> = (0..m)
+            .map(|q| {
+                let angle = pi / (2.0 * m as f64) * q as f64;
+                (cos_f64(angle) as f32, sin_f64(angle) as f32)
+            })
+            .collect();
+        let mut stage_twiddles = Vec::new();
+        let mut half = 1usize;
+        while half < m {
+            let step = half * 2;
+            let row: Vec<(f32, f32)> = (0..half)
+                .map(|j| {
+                    let angle = 2.0 * pi * j as f64 / step as f64;
+                    (cos_f64(angle) as f32, sin_f64(angle) as f32)
+                })
+                .collect();
+            stage_twiddles.push(row);
+            half = step;
+        }
+        Self {
+            n,
+            m,
+            bitrev,
+            pre,
+            post,
+            stage_twiddles,
+        }
+    }
+
+    fn run(&self, spectrum: &[f32], out: &mut [f32]) {
+        debug_assert_eq!(out.len(), self.n);
+        let m = self.m;
+        let n2 = 2 * m;
+        // Pre-twiddle and pack even/odd spectrum bins into
+        // a length-m complex buffer in bit-reversed order.
+        let mut buf = vec![(0.0f32, 0.0f32); m];
+        for (k, &rev) in self.bitrev.iter().enumerate() {
+            let xr = spectrum[2 * k];
+            let xi = -spectrum[n2 - 1 - 2 * k];
+            let (pr, pi) = self.pre[k];
+            buf[rev] = (xr * pr - xi * pi, xr * pi + xi * pr);
+        }
+        // Iterative radix-2 Cooley-Tukey FFT (+2pi*q*k/m).
+        let mut half = 1usize;
+        for row in &self.stage_twiddles {
+            let step = half * 2;
+            let mut start = 0usize;
+            while start < m {
+                for (j, &(wr, wi)) in row.iter().enumerate() {
+                    let (ar, ai) = buf[start + j];
+                    let (br, bi) = buf[start + j + half];
+                    let tr = br * wr - bi * wi;
+                    let ti = br * wi + bi * wr;
+                    buf[start + j] = (ar + tr, ai + ti);
+                    buf[start + j + half] = (ar - tr, ai - ti);
+                }
+                start += step;
+            }
+            half = step;
+        }
+        // Post-twiddle into t[0..2m], then unfold symmetry
+        // and apply the n/4 Vorbis phase shift.
+        let mut t = vec![0.0f32; n2];
+        for q in 0..m {
+            let (zr, zi) = buf[q];
+            let (pr, pi) = self.post[q];
+            t[2 * q] = zr * pr - zi * pi;
+            t[n2 - 1 - 2 * q] = zr * pi + zi * pr;
+        }
+        // out[i] = t[i + m] (mod 4m with anti-periodicity):
+        //   t[2m + r] = -t[2m - 1 - r]  for 0 <= r < 2m
+        //   t[4m + s] = -t[s]           for 0 <= s < m
+        for i in 0..m {
+            out[i] = t[m + i];
+        }
+        for r in 0..n2 {
+            out[m + r] = -t[n2 - 1 - r];
+        }
+        for s in 0..m {
+            out[3 * m + s] = -t[s];
+        }
+    }
+}
+
+/// High-precision `sin` for one-time IMDCT twiddle setup.
+fn sin_f64(x: f64) -> f64 {
+    let pi = core::f64::consts::PI;
+    let mut v = x % (2.0 * pi);
+    if v > pi {
+        v -= 2.0 * pi;
+    } else if v < -pi {
+        v += 2.0 * pi;
+    }
+    if v > pi / 2.0 {
+        v = pi - v;
+    } else if v < -pi / 2.0 {
+        v = -pi - v;
+    }
+    let x2 = v * v;
+    v * (1.0
+        + x2 * (-1.0 / 6.0
+            + x2 * (1.0 / 120.0
+                + x2 * (-1.0 / 5040.0
+                    + x2 * (1.0 / 362_880.0
+                        + x2 * (-1.0 / 39_916_800.0
+                            + x2 * (1.0 / 6_227_020_800.0
+                                + x2 * (-1.0 / 1_307_674_368_000.0
+                                    + x2 / 355_687_428_096_000.0))))))))
+}
+
+fn cos_f64(x: f64) -> f64 {
+    sin_f64(x + core::f64::consts::FRAC_PI_2)
+}
+
+#[cfg(test)]
+fn imdct_naive(spectrum: &[f32], out: &mut [f32]) {
     let n = out.len();
     let half = n / 2;
     let pi = core::f32::consts::PI;
-    // Naive IMDCT; block sizes in content are 256/2048 and
-    // the differential check bounds accuracy. The Vorbis
-    // inverse MDCT is unscaled (spec 4.3.7).
     for (i, slot) in out.iter_mut().enumerate() {
         let mut sum = 0.0f32;
         let phase_i = i as f32 + 0.5 + n as f32 / 4.0;
@@ -1042,12 +1193,11 @@ fn imdct(spectrum: &[f32], out: &mut [f32]) {
     }
 }
 
-/// Streaming decoder over borrowed file bytes.
-pub struct VorbisDecoder<'a> {
-    #[allow(dead_code)]
-    bytes: &'a [u8],
+/// Streaming decoder owning parsed Ogg packets.
+pub struct VorbisDecoder {
     info: VorbisInfo,
     blocksize: [usize; 2],
+    imdct_plans: [ImdctPlan; 2],
     setup: Setup,
     packets: Vec<OggPacket>,
     packet_index: usize,
@@ -1063,8 +1213,8 @@ pub struct VorbisDecoder<'a> {
     finished: bool,
 }
 
-impl<'a> VorbisDecoder<'a> {
-    pub fn new(bytes: &'a [u8]) -> Result<Self, VorbisError> {
+impl VorbisDecoder {
+    pub fn new(bytes: &[u8]) -> Result<Self, VorbisError> {
         let mut reader = OggReader::new(bytes);
         let mut packets = Vec::new();
         while let Some(packet) = reader.next_packet()? {
@@ -1104,13 +1254,13 @@ impl<'a> VorbisDecoder<'a> {
             .find(|p| p.granule != u64::MAX)
             .map(|p| p.granule);
         Ok(Self {
-            bytes,
             info: VorbisInfo {
                 channels,
                 sample_rate,
                 total_frames,
             },
             blocksize: [blocksize0, blocksize1],
+            imdct_plans: [ImdctPlan::new(blocksize0), ImdctPlan::new(blocksize1)],
             setup,
             packets,
             packet_index: 3,
@@ -1262,7 +1412,7 @@ impl<'a> VorbisDecoder<'a> {
                 }
             }
             let mut time = vec![0.0f32; n];
-            imdct(&spectrum, &mut time);
+            self.imdct_plans[mode.blockflag as usize].run(&spectrum, &mut time);
             if self.accum[channel].len() < offset + n {
                 self.accum[channel].resize(offset + n, 0.0);
             }
@@ -1294,6 +1444,17 @@ impl<'a> VorbisDecoder<'a> {
                 self.pending.push(clamped as i16);
             }
             self.emitted += 1;
+        }
+        // Keep overlap-add memory bounded while preserving
+        // room for a short-to-long block transition.
+        let keep_from = self.emitted as i64 - self.blocksize[1] as i64;
+        if keep_from > self.accum_base {
+            let drop = (keep_from - self.accum_base) as usize;
+            for ch in &mut self.accum {
+                let take = drop.min(ch.len());
+                ch.drain(..take);
+            }
+            self.accum_base += drop as i64;
         }
     }
 
@@ -1427,5 +1588,31 @@ mod tests {
         let tail = decoder.read(100).unwrap();
         assert_eq!(tail.as_slice(), &all[5000..5100]);
         assert!(matches!(decoder.seek(99999), Err(VorbisError::BadPacket)));
+    }
+
+    #[test]
+    fn fft_imdct_matches_naive() {
+        for &n in &[64usize, 256, 2048] {
+            let half = n / 2;
+            let mut spectrum = vec![0.0f32; half];
+            for (k, slot) in spectrum.iter_mut().enumerate() {
+                // Deterministic pseudo-spectrum spanning low and high bins.
+                let phase = (k as f32 * 1.618_034 + 0.37) % 1.0 - 0.5;
+                *slot = phase / (1.0 + (k as f32 / half as f32) * 3.0);
+            }
+            let mut expected = vec![0.0f32; n];
+            let mut actual = vec![0.0f32; n];
+            imdct_naive(&spectrum, &mut expected);
+            ImdctPlan::new(n).run(&spectrum, &mut actual);
+            let max_err = expected
+                .iter()
+                .zip(actual.iter())
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(
+                max_err < 1e-2,
+                "n={n}: FFT IMDCT diverged from naive by {max_err}"
+            );
+        }
     }
 }
