@@ -168,11 +168,12 @@ did.
 
 ## What is still missing
 
-The game only reads one thing from the map: a spawn. The range has
-doors, a touch pad, a button and a hazard in it already, placed with
-classnames nothing listens for yet. Those records are the reason the
-shared crate will grow a vocabulary, and chapters on triggers and movers
-will give each classname a meaning. Before that we have to split the
+At this point the game only reads one thing from the map: a spawn. The
+range has doors, a touch pad, a button and a hazard in it already,
+placed with classnames nothing listens for yet. Those records are the
+reason the shared crate grows a vocabulary, and later chapters (jump pads
+and teleporters, touch triggers and map scripting, moving platforms and
+doors) give each classname a meaning. Before that we have to split the
 work properly: the next chapter is about what the server owns, what the
 client owns, and how they talk.
 

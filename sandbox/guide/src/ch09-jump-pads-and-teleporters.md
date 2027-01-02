@@ -129,9 +129,9 @@ the exit's yaw.*
   pad; only the teleporter has a marker.
 - **Only the local player.** Other bodies do not use pads. There are no
   other bodies yet.
-- **A tiny, fixed set of classnames.** Everything else in the range's
-  entity list (doors, the touch pad, the button, the hazard) is still
-  placed and not listened to.
+- **Two classnames decided in Rust.** The pad and the teleporter each do
+  one fixed thing. The door, the touch pad, the button and the hazard
+  are the next chapter's: their meaning is in a script the map ships.
 
 The `jump-pad` scenario asserts the solver's launch numbers and the
 landing, and that the pad fires once. The `teleporter` scenario asserts

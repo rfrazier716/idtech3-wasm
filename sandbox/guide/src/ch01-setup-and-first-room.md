@@ -87,7 +87,7 @@ python3 -m http.server -d dist-sandbox 8000
 
 Open <http://localhost:8000/> and follow the link to the game. The
 page fetches `sandbox/pak0.pk3` and nothing else from any game
-directory. You get a menu: a dark field, a title and a line of text.
+directory. You get a menu: a dark field, a title and two lines of text, one for each map the game has (Enter starts the range, C the obstacle course of chapter 11).
 
 ![The sandbox menu](images/sandbox-menu.png)
 

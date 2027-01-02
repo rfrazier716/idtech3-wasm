@@ -209,8 +209,8 @@ ends.
 
 Before that there is a range to walk through and a lot of it does
 nothing yet: the doors, the touch pad, the button and the hazard are
-still placed and not listened to. The jump pad and teleporter of
-[Jump pads and teleporters](ch09-jump-pads-and-teleporters.md)
-are the first classnames that get a meaning.
+placed and not listened to until [Jump pads and
+teleporters](ch09-jump-pads-and-teleporters.md) and the two chapters
+after it give those classnames a meaning.
 
 [See the full files at this commit](https://github.com/rfrazier716/idtech3-wasm/tree/902b52785f8ef2c6da9e42741b16ee4dc51f30f5/sandbox).

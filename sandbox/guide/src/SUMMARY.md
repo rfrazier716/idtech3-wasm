@@ -13,3 +13,5 @@
 - [Sound](ch07-sound.md)
 - [Advanced movement](ch08-advanced-movement.md)
 - [Jump pads and teleporters](ch09-jump-pads-and-teleporters.md)
+- [Touch triggers and map scripting](ch10-touch-triggers-and-map-scripting.md)
+- [Moving platforms and doors](ch11-moving-platforms-and-doors.md)
