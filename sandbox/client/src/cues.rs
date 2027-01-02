@@ -3,8 +3,11 @@
 //! The server publishes where the player is, how fast, and what
 //! they stand on. It publishes no event for a jump or a landing, so
 //! the client works them out from what changed between one
-//! snapshot and the next. Pure logic over two numbers a frame, so it
-//! is tested natively without a host.
+//! snapshot and the next. A teleport is different: the server marks
+//! it in the player's flags. Pure logic over a few numbers a frame,
+//! so it is tested natively without a host.
+
+use sandbox_shared as shared;
 
 // ANCHOR: cue
 /// A sound the player's own movement asks for.
@@ -12,6 +15,7 @@
 pub enum Cue {
     Jump,
     Land,
+    Teleport,
 }
 // ANCHOR_END: cue
 
@@ -59,6 +63,28 @@ impl Feet {
 }
 // ANCHOR_END: feet
 
+// ANCHOR: teleports
+/// Whether the server has moved the player between two snapshots.
+///
+/// The server flips one bit of the player's flags each time it
+/// teleports them and leaves it alone otherwise, so a difference
+/// between this snapshot and the last is a teleport. Comparing the
+/// bit, not counting events, means a snapshot the network dropped
+/// cannot lose the cue: the next one still differs.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Teleports {
+    bit: Option<bool>,
+}
+
+impl Teleports {
+    pub fn step(&mut self, eflags: i32) -> Option<Cue> {
+        let bit = eflags & shared::EF_TELEPORT_BIT != 0;
+        let before = self.bit.replace(bit);
+        (before.is_some_and(|b| b != bit)).then_some(Cue::Teleport)
+    }
+}
+// ANCHOR_END: teleports
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,5 +129,25 @@ mod tests {
         assert_eq!(feet.step(false, -60.0), None);
         assert_eq!(feet.step(false, -300.0), None);
         assert_eq!(feet.step(true, 0.0), Some(Cue::Land));
+    }
+
+    #[test]
+    fn a_flipped_bit_is_a_teleport_and_a_steady_one_is_not() {
+        let mut tele = Teleports::default();
+        assert_eq!(
+            tele.step(0),
+            None,
+            "the first snapshot only sets the baseline"
+        );
+        assert_eq!(tele.step(0), None);
+        assert_eq!(tele.step(shared::EF_TELEPORT_BIT), Some(Cue::Teleport));
+        assert_eq!(tele.step(shared::EF_TELEPORT_BIT), None);
+        assert_eq!(tele.step(0), Some(Cue::Teleport), "the bit alternates");
+    }
+
+    #[test]
+    fn a_session_that_starts_with_the_bit_set_does_not_chime() {
+        let mut tele = Teleports::default();
+        assert_eq!(tele.step(shared::EF_TELEPORT_BIT), None);
     }
 }

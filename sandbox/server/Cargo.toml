@@ -14,3 +14,4 @@ name = "sandbox_server"
 [dependencies]
 contracts = { package = "idt3-contracts", path = "../../rust/contracts" }
 sandbox-shared = { package = "idt3-sandbox-shared", path = "../shared" }
+world-entities = { path = "../../rust/world-entities" }

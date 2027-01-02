@@ -305,7 +305,9 @@ deps = ["engine", "pushcube-client", "pushcube-server"]
 # rule); each depends on contracts and the shared side only. The shared
 # side also names the movement SDK (guide S2 #261): walking is the one
 # routine both halves run. The client also names the ui SDK (guide S3
-# #262): the HUD's crosshair and text are drawn through it.
+# #262): the HUD's crosshair and text are drawn through it. The server
+# names the world-entities SDK (guide S4 #263): the entity lump is read
+# through it, and a jump pad's launch is its apex solver.
 [crate.sandbox-shared]
 path = "sandbox/shared"
 tier = "game"
@@ -318,7 +320,7 @@ path = "sandbox/server"
 tier = "game"
 game = "sandbox"
 side = "server"
-deps = ["contracts", "sandbox-shared"]
+deps = ["contracts", "sandbox-shared", "world-entities"]
 
 [crate.sandbox-client]
 path = "sandbox/client"

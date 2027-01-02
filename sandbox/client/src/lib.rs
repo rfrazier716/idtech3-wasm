@@ -37,7 +37,7 @@ use shared::player_word as pw;
 use ui::{Anchor, Canvas, GridFont, Rect, Shadow, TextStyle};
 
 mod cues;
-use cues::{Cue, Feet};
+use cues::{Cue, Feet, Teleports};
 
 /// Stock key numbers (`keycodes.h`), as `KeyEvent::key` carries.
 const K_ENTER: i32 = 13;
@@ -55,7 +55,7 @@ const CHAN_LOCAL_SOUND: i32 = 6;
 /// bindings are ordinary console commands, so the client queues
 /// them through the same command surface it uses for `map`.
 const BINDINGS: &str = "bind w +forward; bind s +back; bind a +moveleft; \
-                        bind d +moveright; bind SPACE +moveup";
+                        bind d +moveright; bind SPACE +moveup; bind c +movedown";
 // ANCHOR_END: bindings
 
 /// Which phase the one client game is in. Shell state lives on
@@ -77,6 +77,8 @@ struct Session {
     /// What the last snapshot said about the player's feet, so the
     /// next one can be compared with it.
     feet: Feet,
+    /// The same for the server's teleport flag.
+    teleports: Teleports,
 }
 
 /// The client game. Constructed once for the application lifetime
@@ -93,6 +95,7 @@ pub struct SandboxClient {
     crosshair: ShaderHandle,
     jump: SoundHandle,
     land: SoundHandle,
+    teleport: SoundHandle,
     session: Option<Session>,
 }
 
@@ -176,6 +179,7 @@ impl SandboxClient {
         self.crosshair = ctx.assets().register_shader(b"gfx/2d/crosshair", true)?;
         self.jump = ctx.assets().register_sound(b"sound/jump.wav");
         self.land = ctx.assets().register_sound(b"sound/land.wav");
+        self.teleport = ctx.assets().register_sound(b"sound/teleport.wav");
         Ok(())
     }
 
@@ -213,7 +217,12 @@ impl SandboxClient {
             String::from(if grounded { "GROUND" } else { "AIR" }),
         ];
         for (i, line) in lines.iter().enumerate() {
-            canvas.draw_text(&font, [8.0, 418.0 + i as f32 * 18.0], line.as_bytes(), &style);
+            canvas.draw_text(
+                &font,
+                [8.0, 418.0 + i as f32 * 18.0],
+                line.as_bytes(),
+                &style,
+            );
         }
     }
     // ANCHOR_END: draw_hud
@@ -225,12 +234,14 @@ impl SandboxClient {
         let sound = match cue {
             Cue::Jump => self.jump,
             Cue::Land => self.land,
+            Cue::Teleport => self.teleport,
         };
         ctx.sound().start_local_sound(sound, CHAN_LOCAL_SOUND);
         ctx.log().print(
             match cue {
                 Cue::Jump => "sandbox client: cue jump\n",
                 Cue::Land => "sandbox client: cue land\n",
+                Cue::Teleport => "sandbox client: cue teleport\n",
             }
             .as_bytes(),
         );
@@ -321,6 +332,7 @@ impl ClientGame for SandboxClient {
         self.session = Some(Session {
             map_path: map_path.clone(),
             feet: Feet::default(),
+            teleports: Teleports::default(),
         });
         ctx.client().input().set_catcher(KeyCatcher(0));
         ctx.client().input().set_cursor_mode(CursorMode::Locked);
@@ -353,6 +365,7 @@ impl ClientGame for SandboxClient {
         let velocity = word_vec3(snapshot.player, pw::VELOCITY);
         let grounded = word_i32(snapshot.player, pw::GROUND_ENTITY_NUM) != shared::ENTITYNUM_NONE;
         let view_height = word_i32(snapshot.player, pw::VIEW_HEIGHT);
+        let eflags = word_i32(snapshot.player, pw::EFLAGS);
         let mut areamask = [0u8; 32];
         let mask_len = snapshot.areamask.len().min(32);
         areamask[..mask_len].copy_from_slice(&snapshot.areamask[..mask_len]);
@@ -391,11 +404,13 @@ impl ClientGame for SandboxClient {
         client.scene().render(&view)?;
         self.draw_hud(client, origin, velocity, grounded);
         // ANCHOR: cue_detect
-        let cue = self
-            .session
-            .as_mut()
-            .and_then(|session| session.feet.step(grounded, velocity[2]));
-        if let Some(cue) = cue {
+        let cues = self.session.as_mut().map(|session| {
+            [
+                session.feet.step(grounded, velocity[2]),
+                session.teleports.step(eflags),
+            ]
+        });
+        for cue in cues.into_iter().flatten().flatten() {
             self.play_cue(client, cue);
         }
         // ANCHOR_END: cue_detect

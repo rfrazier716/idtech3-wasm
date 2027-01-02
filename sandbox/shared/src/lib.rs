@@ -27,6 +27,18 @@ pub const MAP_NAME: &str = "range";
 pub const SPAWN_CLASSNAME: &str = "sandbox_spawn";
 // ANCHOR_END: map_contract
 
+// ANCHOR: trigger_classnames
+/// The classnames the game interprets as triggers. A jump pad and a
+/// teleporter are brush volumes; each names its destination with a
+/// `target` key, and the destination is a point entity whose
+/// `targetname` matches: the apex of the leap for a pad, the exit
+/// (`origin` and `angle`) for a teleporter.
+pub const JUMP_PAD_CLASSNAME: &str = "sandbox_jump_pad";
+pub const TARGET_CLASSNAME: &str = "sandbox_target";
+pub const TELEPORTER_CLASSNAME: &str = "sandbox_teleporter";
+pub const TELEPORT_DEST_CLASSNAME: &str = "sandbox_teleport_dest";
+// ANCHOR_END: trigger_classnames
+
 /// Player bounding box and eye height, in world units.
 pub const PLAYER_MINS: Vec3 = [-15.0, -15.0, -24.0];
 pub const PLAYER_MAXS: Vec3 = [15.0, 15.0, 32.0];
@@ -69,10 +81,16 @@ pub mod player_word {
     pub const SPEED: usize = 13;
     pub const DELTA_ANGLES: usize = 14;
     pub const GROUND_ENTITY_NUM: usize = 17;
+    pub const EFLAGS: usize = 26;
     pub const CLIENT_NUM: usize = 35;
     pub const VIEW_ANGLES: usize = 38;
     pub const VIEW_HEIGHT: usize = 41;
 }
+
+/// The `eFlags` bit a teleport flips (`EF_TELEPORT_BIT`). The bit
+/// itself means nothing; a client that sees it differ between two
+/// snapshots knows the player was moved in between.
+pub const EF_TELEPORT_BIT: i32 = 4;
 
 /// Trajectory types (`trType_t`).
 pub const TR_STATIONARY: i32 = 0;

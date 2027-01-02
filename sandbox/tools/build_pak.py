@@ -339,8 +339,8 @@ def movement_cues():
         # A low thump with a little noise: the body meeting it.
         "sound/land.wav": wav_pcm(
             [0.8 * s for s in tone(140, 60, 0.16, 20, noise=0.3, seed=21)]),
-        # A two-part warble that rises and falls. Nothing plays it
-        # until the course has a teleporter.
+        # A two-part warble that rises and falls. The client plays it
+        # when the server teleports the player.
         "sound/teleport.wav": wav_pcm(
             [0.6 * s for s in tone(300, 1200, 0.18, 6)]
             + [0.6 * s for s in tone(1200, 400, 0.22, 9)]),

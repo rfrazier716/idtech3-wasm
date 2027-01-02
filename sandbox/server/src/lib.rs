@@ -1,8 +1,10 @@
 //! Sandbox, server side. The game module the engine runs as the
 //! authority: it reads the map's entity lump, finds the spawn
-//! point, places the player there, and moves them from the
-//! usercmds the client sends. The moving is the shared side's
-//! `walk::step`, run here over the host's trace; the server owns
+//! point and the trigger volumes, places the player at the spawn,
+//! and moves them from the usercmds the client sends. The moving
+//! is the shared side's `walk::step`, run here over the host's
+//! trace; after each step the server checks the triggers (jump
+//! pads, teleporters) the player's body touches. The server owns
 //! the result and publishes it. Written against `contracts` plus
 //! this game's shared side, so it cannot name the client half
 //! (guardrails `game sides`).
@@ -10,6 +12,8 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+
+mod triggers;
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -21,8 +25,10 @@ use contracts::{
     PlayerWords, Seat, ServerCtx, ServerGame, TraceResult, UserCmd, Vec3, Word,
 };
 use sandbox_shared as shared;
-use shared::walk::{self, Mover};
+use shared::walk::{self, Mover, Moves};
 use shared::{entity_word as ew, player_word as pw};
+use triggers::{Effect, Trigger};
+use world_entities::parse_entity_lump;
 
 /// Entity slots reserved for seats: entity number = seat index.
 const MAX_SEATS: usize = 64;
@@ -39,6 +45,46 @@ struct Player {
     /// turns it into `delta_angles`; until then nothing moves.
     spawn_yaw: f32,
     awaiting_first_command: bool,
+    /// Which triggers the body overlapped after the last step, one
+    /// bit each. A trigger fires on the step that sets its bit, not
+    /// on every step the player stays inside.
+    touching: u32,
+    /// Flipped at each teleport, published as `EF_TELEPORT_BIT`.
+    teleport_bit: bool,
+    /// The flight in progress, for the console line that reports
+    /// how high it went.
+    flight: Flight,
+}
+
+/// What the server remembers of one stretch in the air.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Flight {
+    airborne: bool,
+    takeoff_z: f32,
+    peak_rise: f32,
+}
+
+impl Flight {
+    /// Note where the player is after a step, given where they were
+    /// before it (the takeoff point is the last place on the floor).
+    /// Returns the highest rise above it when the stretch just ended.
+    fn note(&mut self, on_ground: bool, z_before: f32, z: f32) -> Option<f32> {
+        if !on_ground && !self.airborne {
+            *self = Flight {
+                airborne: true,
+                takeoff_z: z_before,
+                peak_rise: 0.0,
+            };
+        }
+        if self.airborne {
+            self.peak_rise = self.peak_rise.max(z - self.takeoff_z);
+            if on_ground {
+                self.airborne = false;
+                return Some(self.peak_rise);
+            }
+        }
+        None
+    }
 }
 // ANCHOR_END: player
 
@@ -47,7 +93,7 @@ struct Player {
 /// server's movement: the shared routine, over whatever answers
 /// the trace. In the game that is the host's world; in the tests
 /// it is a floor.
-fn advance<T>(player: &mut Player, cmd: &UserCmd, trace: &mut T) -> Result<(), GameFault>
+fn advance<T>(player: &mut Player, cmd: &UserCmd, trace: &mut T) -> Result<Moves, GameFault>
 where
     T: FnMut(walk::Sweep) -> Result<TraceResult, GameFault>,
 {
@@ -69,6 +115,8 @@ pub struct SandboxServer {
     spawn_yaw: f32,
     have_spawn: bool,
     players: Vec<Player>,
+    /// The map's jump pads and teleporters, measured at init.
+    triggers: Vec<Trigger>,
 }
 
 /// The constructor `sandbox-app` registers as
@@ -130,6 +178,7 @@ impl SandboxServer {
             return Ok(());
         }
         let (origin, velocity) = (player.mover.body.origin, player.mover.body.velocity);
+        let (hull_mins, hull_maxs) = (player.mover.body.mins, player.mover.body.maxs);
         let ground = if player.mover.ground.on_ground {
             player.mover.ground.entity_num
         } else {
@@ -153,8 +202,8 @@ impl SandboxServer {
         let entity = Entity {
             state,
             shared: EntityShared {
-                mins: shared::PLAYER_MINS,
-                maxs: shared::PLAYER_MAXS,
+                mins: hull_mins,
+                maxs: hull_maxs,
                 contents: shared::CONTENTS_BODY,
                 current_origin: origin,
                 current_angles: angles,
@@ -176,91 +225,121 @@ impl SandboxServer {
         player_i32(&mut ps, pw::GROUND_ENTITY_NUM, ground);
         player_i32(&mut ps, pw::CLIENT_NUM, index as i32);
         player_vec3(&mut ps, pw::VIEW_ANGLES, player.mover.view);
-        player_i32(&mut ps, pw::VIEW_HEIGHT, shared::VIEW_HEIGHT);
+        player_i32(&mut ps, pw::VIEW_HEIGHT, player.mover.view_height());
+        // Only the bit the game defines is set: the client reads it
+        // as "moved by the game between snapshots".
+        let eflags = if player.teleport_bit {
+            shared::EF_TELEPORT_BIT
+        } else {
+            0
+        };
+        player_i32(&mut ps, pw::EFLAGS, eflags);
         let seat = Seat::new(index as i32, MAX_SEATS as u32).expect("seat in range");
         ctx.world().set_player(seat, &ps)?;
         ctx.world().link(entity_num(index as i32))
     }
 }
 
-/// Split the map's entity lump into blocks of key/value pairs.
-/// The lump is the text of the `.map` entities, quoted pairs in
-/// braces; the engine hands it over as bytes and interprets none
-/// of it.
-fn entity_blocks(text: &[u8]) -> Vec<Vec<(String, String)>> {
-    let mut tokens: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < text.len() {
-        match text[i] {
-            b' ' | b'\t' | b'\r' | b'\n' | 0 => i += 1,
-            b'"' => {
-                let start = i + 1;
-                let mut end = start;
-                while end < text.len() && text[end] != b'"' {
-                    end += 1;
-                }
-                tokens.push(String::from_utf8_lossy(&text[start..end]).into_owned());
-                i = end + 1;
-            }
-            _ => {
-                let start = i;
-                while i < text.len() && !matches!(text[i], b' ' | b'\t' | b'\r' | b'\n' | 0) {
-                    i += 1;
-                }
-                tokens.push(String::from_utf8_lossy(&text[start..i]).into_owned());
-            }
-        }
-    }
-    let mut blocks = Vec::new();
-    let mut pos = 0;
-    while pos < tokens.len() {
-        if tokens[pos] != "{" {
-            break;
-        }
-        pos += 1;
-        let mut block = Vec::new();
-        while pos < tokens.len() && tokens[pos] != "}" {
-            if pos + 1 >= tokens.len() {
-                break;
-            }
-            block.push((tokens[pos].clone(), tokens[pos + 1].clone()));
-            pos += 2;
-        }
-        pos += 1;
-        blocks.push(block);
-    }
-    blocks
-}
-
-fn parse_vec3(text: &str) -> Vec3 {
-    let mut out = [0.0; 3];
-    for (slot, part) in out.iter_mut().zip(text.split_whitespace()) {
-        *slot = part.parse().unwrap_or(0.0);
-    }
-    out
-}
-
 // ANCHOR: find_spawn
 /// The first `sandbox_spawn` in the lump: its `origin` and
-/// `angle` (yaw, degrees). `None` if the map has none.
+/// `angle` (yaw, degrees). `None` if the map has none. The lump is
+/// the text of the map's entities, handed over as bytes; the
+/// world-entities SDK walks it and the classname is ours.
 fn find_spawn(lump: &[u8]) -> Option<(Vec3, f32)> {
-    entity_blocks(lump).iter().find_map(|block| {
-        let get = |key: &str| {
-            block
-                .iter()
-                .find(|(k, _)| k == key)
-                .map(|(_, v)| v.as_str())
-                .unwrap_or("")
-        };
-        (get("classname") == shared::SPAWN_CLASSNAME).then(|| {
+    parse_entity_lump(lump)
+        .map_while(Result::ok)
+        .find(|record| {
+            record
+                .get("classname")
+                .is_some_and(|class| class.eq_ignore_ascii_case(shared::SPAWN_CLASSNAME))
+        })
+        .map(|record| {
             (
-                parse_vec3(get("origin")),
-                get("angle").parse().unwrap_or(0.0),
+                record.get("origin").map_or([0.0; 3], |v| v.vec3_stock()),
+                record.get("angle").map_or(0.0, |v| v.f32_stock()),
             )
         })
-    })
 }
 // ANCHOR_END: find_spawn
+
+// ANCHOR: touch_triggers
+/// Fire the triggers the player has just entered. Returns the
+/// console line for what happened.
+fn touch_triggers(
+    triggers: &[Trigger],
+    player: &mut Player,
+    cmd: &UserCmd,
+    index: usize,
+) -> Option<String> {
+    let before = player.touching;
+    let mut line = None;
+    for (i, trigger) in triggers.iter().enumerate().take(32) {
+        let body = player.mover.body;
+        let entered =
+            triggers::touches(trigger, body.origin, body.mins, body.maxs) && before & (1 << i) == 0;
+        if !entered || line.is_some() {
+            continue;
+        }
+        match trigger.effect {
+            Effect::Launch { velocity } => {
+                player.mover.launch(velocity);
+                line = Some(format!(
+                    "sandbox: client {index} jump pad, launched at {:.0} {:.0} {:.0}",
+                    velocity[0], velocity[1], velocity[2]
+                ));
+            }
+            Effect::Teleport { origin, yaw } => {
+                player.mover.relocate(cmd, origin, yaw);
+                player.teleport_bit = !player.teleport_bit;
+                // The body is somewhere else now: its old flight is over.
+                player.flight = Flight::default();
+                line = Some(format!(
+                    "sandbox: client {index} teleport to {:.0} {:.0} {:.0}",
+                    origin[0], origin[1], origin[2]
+                ));
+            }
+        }
+    }
+    // What the body touches is decided by where it is now, after
+    // any teleport, so the next step compares against that.
+    let body = player.mover.body;
+    player.touching = triggers
+        .iter()
+        .enumerate()
+        .take(32)
+        .filter(|(_, t)| triggers::touches(t, body.origin, body.mins, body.maxs))
+        .fold(0, |bits, (i, _)| bits | 1 << i);
+    line
+}
+// ANCHOR_END: touch_triggers
+
+/// The console lines for what a command did. The lines are the
+/// game's own telemetry: the end-to-end scenarios read them to see
+/// a jump in the air or a dodge without reaching into the server.
+fn describe_moves(index: usize, moves: &Moves, mover: &Mover) -> Vec<String> {
+    let (z, vz) = (mover.body.origin[2], mover.body.velocity[2]);
+    let mut lines = Vec::new();
+    if moves.jumped {
+        lines.push(format!("sandbox: client {index} jump, z {z:.0} vz {vz:.0}"));
+    }
+    if moves.air_jumped {
+        lines.push(format!(
+            "sandbox: client {index} air jump, z {z:.0} vz {vz:.0}"
+        ));
+    }
+    if let Some(dir) = moves.dodged {
+        let speed = shared::horizontal_speed(mover.body.velocity);
+        lines.push(format!(
+            "sandbox: client {index} dodge {dir:?}, speed {speed:.0} vz {vz:.0}"
+        ));
+    }
+    match moves.stance {
+        Some(true) => lines.push(format!("sandbox: client {index} crouch, z {z:.0}")),
+        Some(false) => lines.push(format!("sandbox: client {index} stand, z {z:.0}")),
+        None => {}
+    }
+    lines
+}
 
 impl ServerGame for SandboxServer {
     fn init(&mut self, ctx: &mut ServerCtx<'_>, info: InitInfo) -> Result<(), GameFault> {
@@ -294,11 +373,43 @@ impl ServerGame for SandboxServer {
             }
         }
 
-        ctx.world().set_entity_count(MAX_SEATS as u32)?;
+        // Seats first, then one slot per trigger, used only to ask
+        // the host how big each trigger's brush is.
+        // ANCHOR: spawn_triggers
+        self.triggers.clear();
+        let (specs, problems) = triggers::find_specs(ctx.world().map_entities());
+        for problem in problems {
+            ctx.log()
+                .print(format!("sandbox: WARNING trigger skipped: {problem}\n").as_bytes());
+        }
+        ctx.world()
+            .set_entity_count((MAX_SEATS + specs.len()) as u32)?;
         for seat in 0..MAX_SEATS {
             ctx.world()
                 .set_entity(entity_num(seat as i32), &invisible(seat as i32))?;
         }
+        for (i, spec) in specs.iter().enumerate().take(32) {
+            let slot = entity_num((MAX_SEATS + i) as i32);
+            ctx.world()
+                .set_entity(slot, &invisible(slot.get() as i32))?;
+            let (mins, maxs) = ctx.world().set_brush_model(slot, spec.model.as_bytes())?;
+            // The slot only measured the brush: take it out of the
+            // world again so nothing traces against it.
+            ctx.world().unlink(slot)?;
+            match spec.resolve(mins, maxs) {
+                Ok(trigger) => {
+                    ctx.log().print(
+                        format!("sandbox: trigger {} {:?}\n", spec.model, trigger.effect)
+                            .as_bytes(),
+                    );
+                    self.triggers.push(trigger);
+                }
+                Err(problem) => ctx
+                    .log()
+                    .print(format!("sandbox: WARNING trigger skipped: {problem}\n").as_bytes()),
+            }
+        }
+        // ANCHOR_END: spawn_triggers
 
         ctx.net()
             .set_configstring(shared::CS_GAME_VERSION, b"sandbox-1")?;
@@ -347,6 +458,7 @@ impl ServerGame for SandboxServer {
             mover,
             spawn_yaw: yaw,
             awaiting_first_command: true,
+            ..Player::default()
         };
         self.publish_player(ctx, seat.index())?;
         ctx.log().print(
@@ -376,11 +488,31 @@ impl ServerGame for SandboxServer {
         // The pass entity is the player's own body, so its sweeps
         // do not stop on itself.
         let pass = index as i32;
+        let z_before = self.players[index].mover.body.origin[2];
         let world = ctx.world();
-        advance(&mut self.players[index], &cmd, &mut |sweep| {
+        let moves = advance(&mut self.players[index], &cmd, &mut |sweep| {
             world.trace(&sweep.request(pass, walk::MASK_PLAYERSOLID, false))
         })?;
+        let mut report = describe_moves(index, &moves, &self.players[index].mover);
+        // Triggers are checked on where the step left the player.
+        // A trigger fires when the body enters it; staying inside
+        // does not fire it again.
+        if let Some(line) = touch_triggers(&self.triggers, &mut self.players[index], &cmd, index) {
+            report.push(line);
+        }
+        let player = &mut self.players[index];
+        let on_ground = player.mover.ground.on_ground;
+        if let Some(rise) = player
+            .flight
+            .note(on_ground, z_before, player.mover.body.origin[2])
+            && rise >= 8.0
+        {
+            report.push(format!("sandbox: client {index} landed, rise {rise:.0}"));
+        }
         // ANCHOR_END: think
+        for line in report {
+            ctx.log().print(format!("{line}\n").as_bytes());
+        }
         self.publish_player(ctx, index)
     }
 
@@ -407,6 +539,7 @@ impl ServerGame for SandboxServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
 
     #[test]
     fn constructor_builds_a_fresh_game() {
@@ -468,6 +601,7 @@ mod tests {
             mover,
             spawn_yaw: yaw,
             awaiting_first_command: true,
+            ..Player::default()
         }
     }
 
@@ -538,5 +672,77 @@ mod tests {
         assert_eq!(server.players.len(), 3);
         assert!(!server.players[0].connected);
         assert!(server.players[2].connected);
+    }
+
+    fn pad_and_teleporter() -> Vec<Trigger> {
+        vec![
+            Trigger {
+                mins: [100.0, -32.0, 0.0],
+                maxs: [164.0, 32.0, 48.0],
+                effect: Effect::Launch {
+                    velocity: [50.0, 0.0, 600.0],
+                },
+            },
+            Trigger {
+                mins: [300.0, -32.0, 0.0],
+                maxs: [364.0, 32.0, 48.0],
+                effect: Effect::Teleport {
+                    origin: [-64.0, 0.0, 24.0],
+                    yaw: 180.0,
+                },
+            },
+        ]
+    }
+
+    #[test]
+    fn a_pad_fires_once_on_entry_not_every_step_inside() {
+        let triggers = pad_and_teleporter();
+        let mut player = spawned(0.0);
+        player.mover.body.origin = [132.0, 0.0, 24.0];
+        let c = command(1000, 0, 0);
+        let line = touch_triggers(&triggers, &mut player, &c, 0);
+        assert!(line.unwrap().contains("jump pad"));
+        assert_eq!(player.mover.body.velocity, [50.0, 0.0, 600.0]);
+        // Still inside: a second check changes nothing, even if the
+        // velocity has since changed.
+        player.mover.body.velocity = [0.0; 3];
+        assert_eq!(touch_triggers(&triggers, &mut player, &c, 0), None);
+        assert_eq!(player.mover.body.velocity, [0.0; 3]);
+        // Out and in again fires again.
+        player.mover.body.origin = [0.0, 0.0, 24.0];
+        touch_triggers(&triggers, &mut player, &c, 0);
+        player.mover.body.origin = [132.0, 0.0, 24.0];
+        assert!(touch_triggers(&triggers, &mut player, &c, 0).is_some());
+    }
+
+    #[test]
+    fn a_teleporter_moves_turns_and_flips_the_bit() {
+        let triggers = pad_and_teleporter();
+        let mut player = spawned(0.0);
+        player.mover.body.origin = [330.0, 0.0, 24.0];
+        let mut c = command(1000, 0, 0);
+        c.angles = [0, 9000, 0];
+        let line = touch_triggers(&triggers, &mut player, &c, 0).unwrap();
+        assert!(line.contains("teleport to -64 0 24"), "{line}");
+        assert_eq!(player.mover.body.origin, [-64.0, 0.0, 24.0]);
+        assert!(player.teleport_bit);
+        assert_eq!(player.touching, 0, "the exit is outside every trigger");
+        // Teleporting again flips it back: the client compares two
+        // snapshots, so the bit alternates.
+        player.mover.body.origin = [330.0, 0.0, 24.0];
+        touch_triggers(&triggers, &mut player, &c, 0);
+        assert!(!player.teleport_bit);
+    }
+
+    #[test]
+    fn a_flight_reports_its_highest_rise_when_it_ends() {
+        let mut flight = Flight::default();
+        assert_eq!(flight.note(true, 24.0, 24.0), None);
+        assert_eq!(flight.note(false, 24.0, 28.0), None);
+        assert_eq!(flight.note(false, 28.0, 70.0), None);
+        assert_eq!(flight.note(false, 70.0, 50.0), None);
+        // Took off from 24, peaked at 70.
+        assert_eq!(flight.note(true, 50.0, 24.0), Some(46.0));
+        assert_eq!(flight.note(true, 24.0, 24.0), None);
     }
 }
