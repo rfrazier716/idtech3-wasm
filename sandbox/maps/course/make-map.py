@@ -7,18 +7,19 @@ thick. Six stretches in order, each one a thing the guide built:
 
   Start bay      x[-256,0]     spawn (-192,0,24) facing +X; the
                                start line at x[-64,-48] begins a run
-  Double-jump    x[128,384]    a 256-wide pit; a jump carries 246
-  gap                          units, a jump in the air about 350
-  Landing and    x[384,768]    checkpoint one; a 48-clear crouch
-  crouch arch                  arch at x[448,576]; a button on the
-                               south wall at x[736,768]
-  Platform gap   x[768,1088]   a 320-wide pit; the platform waits at
+  Double-jump    x[128,400]    a 272-wide pit; a jump from the edge
+  gap                          does not reach the far side, a jump
+                               and a jump in the air do
+  Landing and    x[400,768]    checkpoint one; a 48-clear crouch
+  crouch arch                  arch at x[520,648]; a button on the
+                               south wall at x[672,768]
+  Platform gap   x[768,1120]   a 352-wide pit; the platform waits at
                                the near edge, carries the player 224
                                units across when the button is
                                pressed, and waits before going back
-  Far side and   x[1088,1248]  checkpoint two; a door at x[1232,1248]
-  door                         opened by a button at x[1184,1216]
-  Pad and ledge  x[1248,1540]  a jump pad throws the player onto a
+  Far side and   x[1120,1280]  checkpoint two; a door at x[1264,1280]
+  door                         opened by a button at x[1216,1248]
+  Pad and ledge  x[1280,1572]  a jump pad throws the player onto a
                                96-high ledge; the finish volume and
                                the teleporter that loops the run
                                back to the start are on the ledge
@@ -39,17 +40,17 @@ from caulk_map import CaulkMap  # noqa: E402
 T = 16
 CEIL = 256
 HALF = 128                   # hall half-width
-X0, X1 = -256, 1540          # hall interior, west and east ends
+X0, X1 = -256, 1572          # hall interior, west and east ends
 PIT = -144                   # pit floor top is PIT + 16
 
 # Floor blocks (solid from the pit floor up to z=0) and the pits
 # between them. (name, x0, x1, color)
 FLOORS = (
     ("floor_start", -256, 128, "blue"),
-    ("floor_landing", 384, 768, "green"),
-    ("floor_far", 1088, 1540, "orange"),
+    ("floor_landing", 400, 768, "green"),
+    ("floor_far", 1120, 1572, "orange"),
 )
-PITS = (("pit_one", 128, 384), ("pit_two", 768, 1088))
+PITS = (("pit_one", 128, 400), ("pit_two", 768, 1120))
 
 
 def build(m):
@@ -63,10 +64,10 @@ def build(m):
     # Side walls, ceiling, end walls: one piece per stretch.
     stretches = (
         ("start", -256, 128, "blue"),
-        ("pit_one", 128, 384, "gray"),
-        ("landing", 384, 768, "green"),
-        ("pit_two", 768, 1088, "gray"),
-        ("far", 1088, 1540, "orange"),
+        ("pit_one", 128, 400, "gray"),
+        ("landing", 400, 768, "green"),
+        ("pit_two", 768, 1120, "gray"),
+        ("far", 1120, 1572, "orange"),
     )
     for name, x0, x1, color in stretches:
         m.wall(f"wall_s_{name}", (x0, -HALF - T, PIT), (x1, -HALF, CEIL), color)
@@ -78,30 +79,31 @@ def build(m):
 
     # Start line, checkpoint and finish markers on the floor.
     m.slab("start_marker", (-64, -HALF, -48, HALF), 0, 2, "yellow", "trim")
-    m.slab("cp1_marker", (416, -HALF, 432, HALF), 0, 2, "yellow", "trim")
-    m.slab("cp2_marker", (1120, -HALF, 1136, HALF), 0, 2, "yellow", "trim")
+    m.slab("cp1_marker", (416, -HALF, 440, HALF), 0, 2, "yellow", "trim")
+    m.slab("cp2_marker", (1152, -HALF, 1168, HALF), 0, 2, "yellow", "trim")
 
-    # Crouch arch: the same 48 units of clearance as the range's.
-    m.box("crouch_lintel", (448, -HALF, 48), (576, HALF, CEIL),
+    # Crouch arch: the same 48 units of clearance as the range's. No
+    # floor marker under it: a 2-unit lip makes the body try a step
+    # up, and at 18 units it meets the lintel.
+    m.box("crouch_lintel", (520, -HALF, 48), (648, HALF, CEIL),
           "sandbox/gray_upper")
-    m.slab("crouch_marker", (448, -HALF, 576, HALF), 0, 2, "purple", "trim")
 
     # The door's wall: a doorway 96 wide and 112 clear, filled by
     # the sandbox_door brush, with a lintel above.
-    m.box("door_wall_s", (1232, -HALF, 0), (1248, -48, CEIL),
+    m.box("door_wall_s", (1264, -HALF, 0), (1280, -48, CEIL),
           "sandbox/orange_wall")
-    m.box("door_wall_n", (1232, 48, 0), (1248, HALF, CEIL),
+    m.box("door_wall_n", (1264, 48, 0), (1280, HALF, CEIL),
           "sandbox/orange_wall")
-    m.box("door_lintel", (1232, -48, 112), (1248, 48, CEIL),
+    m.box("door_lintel", (1264, -48, 112), (1280, 48, CEIL),
           "sandbox/orange_upper")
 
     # Jump pad marker, and the ledge the pad aims at. The numbers
     # are the range's pad, moved east: the apex is 176 above the
     # launch point and 80 ahead of it, and the ledge starts 4 units
     # past the apex.
-    m.slab("pad_marker", (1300, -32, 1364, 32), 0, 4, "yellow", "trim")
-    m.box("ledge", (1416, -70, 0), (1540, 70, 96), "sandbox/gray_floor")
-    m.slab("ledge_marker", (1416, -70, 1540, 70), 96, 98, "purple", "trim")
+    m.slab("pad_marker", (1332, -32, 1396, 32), 0, 4, "yellow", "trim")
+    m.box("ledge", (1448, -70, 0), (1572, 70, 96), "sandbox/gray_floor")
+    m.slab("ledge_marker", (1448, -70, 1572, 70), 96, 98, "purple", "trim")
 
     m.worldspawn_prop("sandbox_schema_version", "1")
     m.worldspawn_prop("message", "Sandbox Obstacle Course")
@@ -113,9 +115,9 @@ def build(m):
     # three named points, used by the script's send_to.
     m.entity("start_point", "sandbox_teleport_dest", origin=(-192, 0, 30),
              properties={"angle": 0, "targetname": "course_start_point"})
-    m.entity("cp1_point", "sandbox_teleport_dest", origin=(400, 0, 30),
+    m.entity("cp1_point", "sandbox_teleport_dest", origin=(424, 0, 30),
              properties={"angle": 0, "targetname": "checkpoint_one"})
-    m.entity("cp2_point", "sandbox_teleport_dest", origin=(1152, 0, 30),
+    m.entity("cp2_point", "sandbox_teleport_dest", origin=(1184, 0, 30),
              properties={"angle": 0, "targetname": "checkpoint_two"})
     # ANCHOR_END: course_spawn
 
@@ -127,23 +129,23 @@ def build(m):
              contents="trigger", material="common/trigger",
              properties={"on_touch": "start_run"})
     m.entity("checkpoint_1", "sandbox_trigger_touch",
-             bounds=((416, -HALF, 0), (432, HALF, 64)),
+             bounds=((416, -HALF, 0), (440, HALF, 64)),
              contents="trigger", material="common/trigger",
              properties={"on_touch": "checkpoint_one"})
     m.entity("checkpoint_2", "sandbox_trigger_touch",
-             bounds=((1120, -HALF, 0), (1136, HALF, 64)),
+             bounds=((1152, -HALF, 0), (1168, HALF, 64)),
              contents="trigger", material="common/trigger",
              properties={"on_touch": "checkpoint_two"})
     m.entity("finish_line", "sandbox_trigger_touch",
-             bounds=((1436, -70, 96), (1540, 70, 160)),
+             bounds=((1468, -70, 96), (1572, 70, 160)),
              contents="trigger", material="common/trigger",
              properties={"on_touch": "finish_run"})
     m.entity("pit_one_hazard", "sandbox_hazard",
-             bounds=((128, -HALF, PIT + 16), (384, HALF, PIT + 64)),
+             bounds=((128, -HALF, PIT + 16), (400, HALF, PIT + 64)),
              contents="trigger", material="common/trigger",
              properties={"on_touch": "hazard"})
     m.entity("pit_two_hazard", "sandbox_hazard",
-             bounds=((768, -HALF, PIT + 16), (1088, HALF, PIT + 64)),
+             bounds=((768, -HALF, PIT + 16), (1120, HALF, PIT + 64)),
              contents="trigger", material="common/trigger",
              properties={"on_touch": "hazard"})
     # ANCHOR_END: course_triggers
@@ -152,25 +154,25 @@ def build(m):
     # Buttons: solid bricks proud of the south wall. The platform's
     # button calls it; the door's button opens the door.
     m.entity("platform_button", "sandbox_button",
-             bounds=((736, -HALF, 32), (768, -HALF + 8, 80)),
+             bounds=((672, -HALF, 32), (768, -HALF + 8, 80)),
              contents="solid", material="sandbox/yellow_trim",
              properties={"target": "lift", "on_touch": "call_platform"})
     m.entity("door_button", "sandbox_button",
-             bounds=((1184, -HALF, 32), (1216, -HALF + 8, 80)),
+             bounds=((1184, -HALF, 32), (1248, -HALF + 8, 80)),
              contents="solid", material="sandbox/yellow_trim",
              properties={"target": "gate", "on_touch": "press"})
     # The platform waits flush with the near edge of the second pit.
     # "move" is how far it travels from where the map built it: 224
     # units puts its far edge flush with the far floor.
     m.entity("lift", "sandbox_platform",
-             bounds=((768, -56, -16), (864, 56, 0)),
+             bounds=((768, -112, -16), (896, 112, 0)),
              contents="solid", material="sandbox/orange_trim",
              properties={"targetname": "lift", "move": "224 0 0",
                          "speed": 80, "wait_ms": 6000,
                          "on_use": "use_mover"})
     # angle -1 is the id Tech 3 mover convention for "up".
     m.entity("gate", "sandbox_door",
-             bounds=((1232, -48, 0), (1248, 48, 112)),
+             bounds=((1264, -48, 0), (1280, 48, 112)),
              contents="solid", material="sandbox/orange_trim",
              properties={"targetname": "gate", "angle": -1, "lip": 8,
                          "speed": 160, "wait_ms": 5000,
@@ -179,24 +181,24 @@ def build(m):
 
     # ANCHOR: course_pad_and_loop
     m.entity("jump_pad", "sandbox_jump_pad",
-             bounds=((1300, -32, 0), (1364, 32, 48)),
+             bounds=((1332, -32, 0), (1396, 32, 48)),
              contents="trigger", material="common/trigger",
              properties={"target": "pad_apex"})
-    m.entity("pad_apex", "sandbox_target", origin=(1412, 0, 190),
+    m.entity("pad_apex", "sandbox_target", origin=(1444, 0, 190),
              properties={"targetname": "pad_apex"})
     # The loop: the teleporter on the ledge sends the player back to
     # the start bay, where the start line begins the next run.
     m.entity("loop_teleporter", "sandbox_teleporter",
-             bounds=((1490, -70, 96), (1540, 70, 160)),
+             bounds=((1522, -70, 96), (1572, 70, 160)),
              contents="trigger", material="common/trigger",
              properties={"target": "course_start_point"})
     # ANCHOR_END: course_pad_and_loop
 
-    for i, x in enumerate((-128, 64, 256, 512, 704, 928, 1152, 1344, 1488)):
+    for i, x in enumerate((-128, 64, 256, 512, 704, 944, 1200, 1376, 1520)):
         m.light(f"light_{i}", (x, 0, 224), intensity=300)
     # The pits are dark without their own light.
     m.light("light_pit_one", (256, 0, -64), intensity=300)
-    m.light("light_pit_two", (928, 0, -64), intensity=300)
+    m.light("light_pit_two", (944, 0, -64), intensity=300)
 
 
 def main():

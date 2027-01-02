@@ -725,3 +725,160 @@ def teleporter(run):
               len(since(player, 0, "teleport to")) == 1)
     save_moves(player)
     run.check("the session stayed up", not player.errors)
+
+
+def course_session(run, name="course"):
+    """Boot, choose the course from the menu with C, and wait for
+    the session on its map."""
+    boot_to_menu(run)
+    player = run.player
+    player.key("c", 30)
+    player.wait_log("sandbox client: session on maps/course.bsp", 90)
+    player.wait(90)
+    return player.screenshot(name)
+
+
+@scenario("course", build="shipped")
+def course(run):
+    """Guide S5 (#264): the obstacle course from the start line to
+    the finish and round again, by real key presses: a double jump
+    over the first pit, a crouch under the arch, a button that calls
+    the platform across the second pit, a button that opens the
+    door, the jump pad onto the ledge, the finish, and the
+    teleporter that loops the run."""
+    spawn = course_session(run)
+    player = run.player
+    kb = player.page.keyboard
+    t0 = len(player.logs)
+
+    # The double jump over the first pit.
+    kb.down("w")
+    player.wait(60)
+    tap(player, "Space", 3, 0)
+    player.wait(22)
+    tap(player, "Space", 3, 0)
+    started = wait_for(player, t0, "course started", 60)
+    land1 = wait_for(player, t0, "landed", 200)
+    cp1 = wait_for(player, t0, "checkpoint 1", 60)
+    run.check("crossing the start line begins the run", started is not None,
+              started or "no 'course started' line")
+    run.check("a jump and a jump in the air clear the 272-wide pit",
+              land1 is not None and "landed" in land1
+              and cp1 is not None and not since(player, t0, "hazard"),
+              land1 or "no landing")
+    shot_landing = player.screenshot("landing")
+
+    # The crouch under the arch.
+    mark = len(player.logs)
+    kb.down("c")
+    player.wait(60)
+    shot_arch = player.screenshot("arch-under")
+    player.wait(80)
+    kb.up("c")
+    stand = wait_for(player, mark, "stand", 120)
+    kb.up("w")
+    crouched = since(player, mark, "crouch")
+    run.check("a standing player is stopped at the arch's face, a crouched "
+              "one walks under it",
+              bool(crouched) and 500 <= numbers(crouched[0], "at")[0] <= 506,
+              crouched[0] if crouched else "no 'crouch' line")
+    run.check("and stands again only once past the arch",
+              stand is not None and numbers(stand, "at")[0] >= 648,
+              stand or "no 'stand' line")
+    player.wait(20)
+
+    # The button that calls the platform.
+    mark = len(player.logs)
+    kb.down("d")
+    called = wait_for(player, mark, "platform called", 90)
+    kb.up("d")
+    run.check("walking into the button calls the platform",
+              called is not None, called or "no 'platform called' line")
+    kb.down("w")
+    player.wait(18)
+    kb.up("w")
+    boards = wait_for(player, mark, "boards mover", 60)
+    shot_board = player.screenshot("platform-boarded")
+    run.check("the player steps onto the waiting platform",
+              boards is not None, boards or "no 'boards' line")
+    start_move = wait_for(player, mark, "mover 72 opening", 120)
+    run.check("the script's one-second wait passes, then the platform moves",
+              start_move is not None, start_move or "no 'opening' line")
+    player.wait(90)
+    shot_mid = player.screenshot("platform-midgap")
+    far = wait_for(player, mark, "mover 72 at far end", 300)
+    run.check("the platform reaches the far end", far is not None,
+              far or "no 'at far end' line")
+    kb.down("w")
+    left = wait_for(player, mark, "leaves mover 72", 90)
+    cp2 = wait_for(player, mark, "checkpoint 2", 120)
+    kb.up("w")
+    bx = numbers(boards, "at")[0] if boards else 0
+    lx = numbers(left, "at")[0] if left else 0
+    run.check("the server carried the rider across the pit: stepped on at "
+              "the near edge, off at the far one",
+              boards is not None and left is not None
+              and bx < 870 and lx > 1090 and lx - bx > 240,
+              f"boards x {bx}, leaves x {lx}")
+    run.check("the far side is reached without a fall",
+              cp2 is not None and not since(player, t0, "hazard"),
+              cp2 or "no checkpoint 2")
+
+    # The button that opens the door, and the door.
+    mark = len(player.logs)
+    kb.down("w")
+    kb.down("d")
+    pressed = wait_for(player, mark, "pressed", 90)
+    kb.up("d")
+    kb.up("w")
+    run.check("the door's button reports a press", pressed is not None,
+              pressed or "no 'pressed' line")
+    opening = wait_for(player, mark, "mover 70 opening", 60)
+    run.check("the press opens the door", opening is not None,
+              opening or "no 'opening' line")
+    shot_door_shut = player.screenshot("door-opening")
+    kb.down("a")
+    player.wait(24)
+    kb.up("a")
+    kb.down("w")
+    at_far = wait_for(player, mark, "mover 70 at far end", 90)
+    shot_door_open = player.screenshot("door-open")
+    run.check("the door finishes opening", at_far is not None,
+              at_far or "no 'at far end' line")
+
+    # The pad, the ledge, the finish and the loop. The key is let go
+    # as the pad fires: held in the air it would carry the player
+    # past the ledge.
+    mark = len(player.logs)
+    pad = wait_for(player, mark, "jump pad", 150)
+    kb.up("w")
+    landed = wait_for(player, mark, "landed", 200)
+    finished = wait_for(player, mark, "course finished", 100)
+    player.wait(20)
+    shot_finish = player.screenshot("finish")
+    no_hazard = not since(player, t0, "hazard")
+    kb.down("w")
+    looped = wait_for(player, mark, "teleport to", 150)
+    kb.up("w")
+    run.check("the pad throws the player onto the ledge",
+              pad is not None and landed is not None
+              and 110 <= numbers(landed, "at")[2] <= 124
+              and numbers(landed, "at")[0] >= 1448,
+              f"{pad} / {landed}")
+    run.check("standing on the ledge finishes the run", finished is not None,
+              finished or "no 'course finished' line")
+    run.check("the teleporter sends the player back to the start",
+              looped is not None and "-192 0 30" in looped,
+              looped or "no teleport line")
+    # Back at the start bay, moving forward (the teleporter's exit
+    # speed): the start line begins the next run. Keys are held for a
+    # moment only, so the player stops short of the first pit.
+    mark = len(player.logs)
+    kb.down("w")
+    again = wait_for(player, mark, "course started", 40)
+    kb.up("w")
+    run.check("crossing the start line again begins a new run",
+              again is not None, again or "no second start")
+    run.check("no hazard fired on the way round", no_hazard)
+    run.check("the session stayed up", not player.errors)
+    save_moves(player)
