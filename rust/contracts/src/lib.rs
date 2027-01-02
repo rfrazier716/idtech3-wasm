@@ -46,8 +46,9 @@ pub use client::{
 };
 pub use server::{
     Admission, Audience, Clock, Commands, ConnectInfo, CvarFlags, CvarHandle, CvarRead, Cvars,
-    Entity, EntityShared, FrameStep, InitInfo, Log, Net, Plane, RealTime, ServerCapabilities,
-    ServerConstructor, ServerCtx, ServerGame, TraceRequest, TraceResult, Vfs, World,
+    Entity, EntityShared, FrameStep, HitEntity, InitInfo, Log, Net, Plane, RealTime,
+    ServerCapabilities, ServerConstructor, ServerCtx, ServerGame, TraceRequest, TraceResult, Vfs,
+    World,
 };
 pub use words::{EntityWords, PlayerWords};
 

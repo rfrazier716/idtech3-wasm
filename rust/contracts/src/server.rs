@@ -275,9 +275,46 @@ pub struct TraceResult {
     pub plane: Plane,
     pub surface_flags: i32,
     pub contents: i32,
-    /// The hit entity's `s.number` word, or the stock world or
-    /// none number when no entity was hit.
-    pub entity_num: i32,
+    pub entity: HitEntity,
+}
+
+/// What a trace stopped on. The game module and the wire carry this
+/// as one number word, with two numbers reserved; [`from_word`] and
+/// [`word`] convert at those edges.
+///
+/// [`from_word`]: HitEntity::from_word
+/// [`word`]: HitEntity::word
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HitEntity {
+    /// No entity (stock `ENTITYNUM_NONE`).
+    None,
+    /// The static world (stock `ENTITYNUM_WORLD`).
+    World,
+    /// An entity's `s.number` word, kept as the game wrote it: it
+    /// need not be a slot in range. Never a reserved number when
+    /// built by [`HitEntity::from_word`].
+    Entity(i32),
+}
+
+impl HitEntity {
+    const NONE_WORD: i32 = EntityNum::NONE.get() as i32;
+    const WORLD_WORD: i32 = EntityNum::WORLD.get() as i32;
+
+    pub const fn from_word(word: i32) -> Self {
+        match word {
+            Self::NONE_WORD => HitEntity::None,
+            Self::WORLD_WORD => HitEntity::World,
+            number => HitEntity::Entity(number),
+        }
+    }
+
+    pub const fn word(self) -> i32 {
+        match self {
+            HitEntity::None => Self::NONE_WORD,
+            HitEntity::World => Self::WORLD_WORD,
+            HitEntity::Entity(number) => number,
+        }
+    }
 }
 
 /// The plane a trace stopped on (stock `cplane_t`).
@@ -543,3 +580,18 @@ pub trait Log {
 
 /// A server game's constructor, as composition registers it.
 pub type ServerConstructor = fn() -> Box<dyn ServerGame>;
+
+#[cfg(test)]
+mod hit_entity_tests {
+    use super::HitEntity;
+
+    #[test]
+    fn words_round_trip_and_reserved_numbers_have_their_own_variants() {
+        assert_eq!(HitEntity::from_word(1022), HitEntity::World);
+        assert_eq!(HitEntity::from_word(1023), HitEntity::None);
+        assert_eq!(HitEntity::from_word(0), HitEntity::Entity(0));
+        for word in [i32::MIN, -1, 0, 1021, 1022, 1023, 1024, i32::MAX] {
+            assert_eq!(HitEntity::from_word(word).word(), word);
+        }
+    }
+}

@@ -6,7 +6,7 @@
 //! QVM code (q3lcc's `double` is 4 bytes), never from the crate docs.
 #![allow(dead_code)]
 
-use contracts::{GameFault, Plane, PointLight, SceneEntity, SceneView};
+use contracts::{GameFault, HitEntity, Plane, PointLight, SceneEntity, SceneView};
 use vfx::{Scene, SceneVertex, ShaderHandle, TraceResult, Vec3};
 
 /// One recorded `Scene` call.
@@ -136,7 +136,7 @@ impl PlaneWorld {
                     plane: *plane,
                     surface_flags: 0,
                     contents: 1,
-                    entity_num: ENTITYNUM_WORLD,
+                    entity: HitEntity::World,
                 };
             }
             if d1 < 0.0 {
@@ -155,7 +155,7 @@ impl PlaneWorld {
                 plane: Plane::default(),
                 surface_flags: 0,
                 contents: 0,
-                entity_num: ENTITYNUM_NONE,
+                entity: HitEntity::None,
             },
             Some((fraction, plane)) => TraceResult {
                 all_solid: false,
@@ -169,15 +169,11 @@ impl PlaneWorld {
                 plane,
                 surface_flags: 0,
                 contents: 1,
-                entity_num: ENTITYNUM_WORLD,
+                entity: HitEntity::World,
             },
         }
     }
 }
-
-/// Stock-style world/none numbers for a fake trace result.
-pub const ENTITYNUM_WORLD: i32 = 1022;
-pub const ENTITYNUM_NONE: i32 = 1023;
 
 /// Deterministic LCG for seeded property cases (no dev-dependency).
 pub fn lcg(state: &mut u64) -> u64 {

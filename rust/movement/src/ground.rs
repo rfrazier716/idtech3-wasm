@@ -1,7 +1,7 @@
 //! Ground contact: is the body standing on something, and can it walk
 //! on it.
 
-use contracts::{EntityNum, TraceResult};
+use contracts::{HitEntity, TraceResult};
 
 use crate::{KinematicBody, Sweep, Vec3};
 
@@ -40,9 +40,8 @@ pub struct GroundState {
     /// `min_walk_normal`.
     pub walking: bool,
     pub plane_normal: Vec3,
-    /// Stock number word of what the body stands on; the stock "no
-    /// entity" number when airborne.
-    pub entity_num: i32,
+    /// What the body stands on; [`HitEntity::None`] when airborne.
+    pub entity: HitEntity,
     pub surface_flags: i32,
 }
 
@@ -52,7 +51,7 @@ impl GroundState {
         on_ground: false,
         walking: false,
         plane_normal: [0.0; 3],
-        entity_num: EntityNum::NONE.get() as i32,
+        entity: HitEntity::None,
         surface_flags: 0,
     };
 }
@@ -117,7 +116,7 @@ where
         on_ground: true,
         walking: crate::math::dot(normal, up) >= params.min_walk_normal,
         plane_normal: normal,
-        entity_num: hit.entity_num,
+        entity: hit.entity,
         surface_flags: hit.surface_flags,
     })
 }
@@ -187,7 +186,7 @@ mod tests {
             },
             surface_flags: 0,
             contents: 1,
-            entity_num: 1022,
+            entity: HitEntity::World,
         }
     }
 
@@ -232,6 +231,6 @@ mod tests {
         })
         .unwrap();
         assert!(ground.on_ground && ground.walking);
-        assert_eq!(ground.entity_num, 1022);
+        assert_eq!(ground.entity, HitEntity::World);
     }
 }
