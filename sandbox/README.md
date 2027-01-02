@@ -19,6 +19,15 @@ generated at build time from the text sources below.
 
 ## Layout
 
+- `shared/`, `server/`, `client/`, `app/` — the game's four crates
+  (`idt3-sandbox-*`), workspace members as `../sandbox/*`, registered
+  in `rust/guardrails.toml`. Server and client depend on `contracts`
+  and `shared` only; `app` wires them to the engine and is named only
+  by the web host's optional `sandbox` feature.
+- `e2e/` — shipped-build browser scenarios (`idt3-e2e sandbox/e2e`).
+- `guide/` — the mdBook guide; `AGENTS.md` carries its writing rules.
+- `index.html` — the landing page `tools/build.sh --sandbox` puts in
+  `dist-sandbox/`.
 - `maps/range/` — the firing range. `make-map.py` is the source;
   it drives Caulk and regenerates the committed `range.map` and
   `range.caulk.json` byte-identically.
@@ -32,6 +41,21 @@ generated at build time from the text sources below.
   helper, and `build_pak.py`, the pack builder.
 
 ## Commands
+
+Build the game into `dist-sandbox/` (legacy QVM support off, no
+OpenArena packs, the pack baked by `build_pak.py`), then serve it:
+
+```sh
+./tools/build.sh --sandbox
+python3 -m http.server -d dist-sandbox 8000
+```
+
+Run the browser scenarios, and build the guide:
+
+```sh
+.venv/bin/idt3-e2e sandbox/e2e boot start-stop
+mdbook build sandbox/guide
+```
 
 Regenerate the map source:
 

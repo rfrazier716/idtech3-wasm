@@ -304,3 +304,18 @@ textures/sandbox/backstop_lit
 		rgbGen identity
 	}
 }
+
+// Flat fill for the menu: a 2D shader whose color is whatever the
+// client sets (vertex color) over the built-in white image. Not
+// a surface shader; nothing in the map uses it.
+sandbox/ui_solid
+{
+	nopicmip
+	nomipmaps
+	{
+		map $whiteimage
+		blendFunc blend
+		rgbGen vertex
+		alphaGen vertex
+	}
+}

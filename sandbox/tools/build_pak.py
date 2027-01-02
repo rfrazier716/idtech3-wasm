@@ -39,6 +39,7 @@ PAK = DIST / "sandbox" / "pak0.pk3"
 ZIP_DATE = (1980, 1, 1, 0, 0, 0)
 
 
+# ANCHOR: find_q3map2
 def find_q3map2():
     cand = os.environ.get("Q3MAP2") or str(
         Path.home() / "workspace" / "e2e-maps-tools" / "bin" / "q3map2")
@@ -50,6 +51,7 @@ def find_q3map2():
     sys.exit(f"q3map2 not found (looked at $Q3MAP2={cand}, PATH); "
              "it is built from pinned NetRadiant-custom source "
              "outside git, see sandbox/README.md")
+# ANCHOR_END: find_q3map2
 
 
 def bsp_stats(path):
@@ -352,7 +354,9 @@ def main():
     members = [
         ("maps/range.bsp", bsp),
         ("scripts/sandbox.shader", SHADER_SRC.read_bytes()),
-        ("gfx/2d/font.tga", font_tga()),
+        # The engine draws console and notify text from
+        # gfx/2d/bigchars; the game menu uses the same atlas.
+        ("gfx/2d/bigchars.tga", font_tga()),
         ("gfx/2d/crosshair.tga", crosshair_tga()),
     ]
     members += sorted(sounds().items())
