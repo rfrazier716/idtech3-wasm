@@ -6,6 +6,7 @@
 // screenshots, which ride each frame message back to
 // raw-debug.html. Never deploy it.
 import { startEngineWorker } from "./engine-worker-core.js";
+import { createGlImportModule } from "./host.js";
 
 let manual = false;
 let stepMs = 16;
@@ -53,6 +54,66 @@ function ioPack(handle) {
   return (io.byPack[name] ??= { reads: 0, bytes: 0, longest: 0, size: null });
 }
 
+// WebGL calls the module's GL imports made, counted on the
+// context under them: what reaches the driver, and whether an
+// upload was a view of module memory or a copy of it.
+const glCounts = {
+  createBuffer: 0, deleteBuffer: 0, drawElements: 0, useProgram: 0,
+  uniforms: 0, copiedUploads: 0,
+};
+const GL_COUNTED = {
+  createBuffer: "createBuffer", deleteBuffer: "deleteBuffer",
+  drawElements: "drawElements", useProgram: "useProgram",
+  uniform1i: "uniforms", uniform1f: "uniforms", uniform3f: "uniforms",
+  uniform4f: "uniforms", uniformMatrix4fv: "uniforms",
+};
+// The calls that take module bytes, and where.
+const GL_UPLOAD_ARG = {
+  bufferData: 1, bufferSubData: 2, texImage2D: 8, texSubImage2D: 8,
+  uniformMatrix4fv: 2,
+};
+
+function countGlImports(engine) {
+  const { host, browserHost } = engine;
+  let real = null;
+  let counted = null;
+  const wrap = (gl) => {
+    const methods = new Map();
+    return new Proxy(gl, {
+      get(target, name) {
+        const value = target[name];
+        if (typeof value !== "function") return value;
+        let method = methods.get(name);
+        if (!method) {
+          const count = GL_COUNTED[name];
+          const upload = GL_UPLOAD_ARG[name];
+          method = (...args) => {
+            if (count) glCounts[count]++;
+            const data = upload === undefined ? null : args[upload];
+            if (ArrayBuffer.isView(data) && data.buffer !== host.memory.buffer) {
+              glCounts.copiedUploads++;
+            }
+            return value.apply(target, args);
+          };
+          methods.set(name, method);
+        }
+        return method;
+      },
+    });
+  };
+  host.setGlImports(createGlImportModule({
+    memory: host.memory,
+    getGl: () => {
+      const gl = browserHost.gl();
+      if (gl !== real) {
+        real = gl;
+        counted = gl && wrap(gl);
+      }
+      return counted;
+    },
+  }));
+}
+
 function capture(request) {
   if (request.kind === "Write") {
     extra.files.push({ op: "write", path: request.path, bytes: Uint8Array.from(request.bytes ?? []) });
@@ -65,7 +126,7 @@ function capture(request) {
 
 function probeWithIo(engine) {
   const probe = engine.host.probe();
-  return probe && { ...probe, io: structuredClone(io) };
+  return probe && { ...probe, io: structuredClone(io), gl: { ...glCounts } };
 }
 
 startEngineWorker({
@@ -87,6 +148,8 @@ startEngineWorker({
     pack.longest = Math.max(pack.longest, got);
   },
   onInit(init, engine) {
+    // Before the first frame: no GL handle exists yet.
+    countGlImports(engine);
     manual = init.manual === true;
     stepMs = init.stepMs ?? 16;
     // Manual stepping implies the gate: the driver's first

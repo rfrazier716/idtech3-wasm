@@ -55,6 +55,11 @@ Any path can also be given on the command line (`--product DIR`).
         run.check("what was proved",
                   "jump" in run.game.names(take.timeline))
 
+`map` names a baked map under `paths.maps`, or a stock map that one
+of the game's `packs` already holds. On the debug build
+`player.live()` also counts the WebGL calls made so far (`gl`) and
+the pack reads (`io`).
+
 `run.game` is the binding, `run.ui` its menus and status bar,
 `run.player` the player. On the debug build `player.position()` and
 `player.walk_to(x, y)` read the live probe: use them to steer only,

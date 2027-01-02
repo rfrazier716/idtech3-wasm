@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 from . import demo, engine
@@ -78,11 +79,25 @@ def _dumper(game) -> Path:
     return given or demo.build(game.paths["engine"])
 
 
+def stock_map(game, name: str) -> bool:
+    """Whether one of the game's own packs in the debug build
+    holds the map."""
+    base = game.paths["debug"] / game.data["base_dir"]
+    for pack in game.data["packs"]:
+        if (base / pack).is_file():
+            with zipfile.ZipFile(base / pack) as z:
+                if f"maps/{name}.bsp" in z.namelist():
+                    return True
+    return False
+
+
 def run_debug(game, scenario, args, out: Path) -> list[dict]:
-    packs = [game.paths["maps"] / name / f"{name}.pk3"
-             for name in (scenario.map, *scenario.also)]
-    for pk3 in packs:
-        if not pk3.exists():
+    packs = []
+    for name in (scenario.map, *scenario.also):
+        pk3 = game.paths["maps"] / name / f"{name}.pk3"
+        if pk3.exists():
+            packs.append(pk3)
+        elif not stock_map(game, name):
             return [{"check": "map built", "ok": False, "detail": str(pk3)}]
     results: list[dict] = []
     dumper = _dumper(game)
