@@ -738,51 +738,56 @@ def course_session(run, name="course"):
     return player.screenshot(name)
 
 
-@scenario("course", build="shipped")
-def course(run):
-    """Guide S5 (#264): the obstacle course from the start line to
-    the finish and round again, by real key presses: a double jump
-    over the first pit, a crouch under the arch, a button that calls
-    the platform across the second pit, a button that opens the
-    door, the jump pad onto the ledge, the finish, and the
-    teleporter that loops the run."""
-    spawn = course_session(run)
-    player = run.player
+def drive_course(run, player, tag="", dawdle=0, from_wall=False,
+                 restart=True):
+    """The course from the start line to the loop by real keys (the
+    `course` scenario's checks). `tag` prefixes each check and
+    screenshot name, `dawdle` is frames spent standing on the far side
+    of the second pit, `from_wall` starts from rest at the back wall of
+    the start bay, and `restart` goes on to cross the start line again."""
+    tag_name = "-" + tag.strip(": ").replace(" ", "-") if tag else ""
     kb = player.page.keyboard
     t0 = len(player.logs)
+    if from_wall:
+        # Every lap of a timed run starts from rest against the back
+        # wall of the start bay, so the laps are the same keys.
+        kb.down("s")
+        player.wait(40)
+        kb.up("s")
+        player.wait(20)
 
     # The double jump over the first pit.
     kb.down("w")
-    player.wait(60)
+    player.wait(69 if from_wall else 60)
     tap(player, "Space", 3, 0)
     player.wait(22)
     tap(player, "Space", 3, 0)
     started = wait_for(player, t0, "course started", 60)
     land1 = wait_for(player, t0, "landed", 200)
     cp1 = wait_for(player, t0, "checkpoint 1", 60)
-    run.check("crossing the start line begins the run", started is not None,
+    run.check(tag + "crossing the start line begins the run", started is not None,
               started or "no 'course started' line")
-    run.check("a jump and a jump in the air clear the 272-wide pit",
+    run.check(tag + "a jump and a jump in the air clear the 272-wide pit",
               land1 is not None and "landed" in land1
               and cp1 is not None and not since(player, t0, "hazard"),
               land1 or "no landing")
-    shot_landing = player.screenshot("landing")
+    shot_landing = player.screenshot("landing" + tag_name)
 
     # The crouch under the arch.
     mark = len(player.logs)
     kb.down("c")
     player.wait(60)
-    shot_arch = player.screenshot("arch-under")
+    shot_arch = player.screenshot("arch-under" + tag_name)
     player.wait(80)
     kb.up("c")
     stand = wait_for(player, mark, "stand", 120)
     kb.up("w")
     crouched = since(player, mark, "crouch")
-    run.check("a standing player is stopped at the arch's face, a crouched "
+    run.check(tag + "a standing player is stopped at the arch's face, a crouched "
               "one walks under it",
               bool(crouched) and 500 <= numbers(crouched[0], "at")[0] <= 506,
               crouched[0] if crouched else "no 'crouch' line")
-    run.check("and stands again only once past the arch",
+    run.check(tag + "and stands again only once past the arch",
               stand is not None and numbers(stand, "at")[0] >= 648,
               stand or "no 'stand' line")
     player.wait(20)
@@ -792,35 +797,39 @@ def course(run):
     kb.down("d")
     called = wait_for(player, mark, "platform called", 90)
     kb.up("d")
-    run.check("walking into the button calls the platform",
+    run.check(tag + "walking into the button calls the platform",
               called is not None, called or "no 'platform called' line")
     kb.down("w")
     player.wait(18)
     kb.up("w")
     boards = wait_for(player, mark, "boards mover", 60)
-    shot_board = player.screenshot("platform-boarded")
-    run.check("the player steps onto the waiting platform",
+    shot_board = player.screenshot("platform-boarded" + tag_name)
+    run.check(tag + "the player steps onto the waiting platform",
               boards is not None, boards or "no 'boards' line")
     start_move = wait_for(player, mark, "mover 72 opening", 120)
-    run.check("the script's one-second wait passes, then the platform moves",
+    run.check(tag + "the script's one-second wait passes, then the platform moves",
               start_move is not None, start_move or "no 'opening' line")
     player.wait(90)
-    shot_mid = player.screenshot("platform-midgap")
+    shot_mid = player.screenshot("platform-midgap" + tag_name)
     far = wait_for(player, mark, "mover 72 at far end", 300)
-    run.check("the platform reaches the far end", far is not None,
+    run.check(tag + "the platform reaches the far end", far is not None,
               far or "no 'at far end' line")
+    if dawdle:
+        # A slower lap: stand on the platform at the far end, which
+        # waits six seconds before it goes back.
+        player.wait(dawdle)
     kb.down("w")
     left = wait_for(player, mark, "leaves mover 72", 90)
     cp2 = wait_for(player, mark, "checkpoint 2", 120)
     kb.up("w")
     bx = numbers(boards, "at")[0] if boards else 0
     lx = numbers(left, "at")[0] if left else 0
-    run.check("the server carried the rider across the pit: stepped on at "
+    run.check(tag + "the server carried the rider across the pit: stepped on at "
               "the near edge, off at the far one",
               boards is not None and left is not None
               and bx < 870 and lx > 1090 and lx - bx > 240,
               f"boards x {bx}, leaves x {lx}")
-    run.check("the far side is reached without a fall",
+    run.check(tag + "the far side is reached without a fall",
               cp2 is not None and not since(player, t0, "hazard"),
               cp2 or "no checkpoint 2")
 
@@ -831,19 +840,19 @@ def course(run):
     pressed = wait_for(player, mark, "pressed", 90)
     kb.up("d")
     kb.up("w")
-    run.check("the door's button reports a press", pressed is not None,
+    run.check(tag + "the door's button reports a press", pressed is not None,
               pressed or "no 'pressed' line")
     opening = wait_for(player, mark, "mover 70 opening", 60)
-    run.check("the press opens the door", opening is not None,
+    run.check(tag + "the press opens the door", opening is not None,
               opening or "no 'opening' line")
-    shot_door_shut = player.screenshot("door-opening")
+    shot_door_shut = player.screenshot("door-opening" + tag_name)
     kb.down("a")
     player.wait(24)
     kb.up("a")
     kb.down("w")
     at_far = wait_for(player, mark, "mover 70 at far end", 90)
-    shot_door_open = player.screenshot("door-open")
-    run.check("the door finishes opening", at_far is not None,
+    shot_door_open = player.screenshot("door-open" + tag_name)
+    run.check(tag + "the door finishes opening", at_far is not None,
               at_far or "no 'at far end' line")
 
     # The pad, the ledge, the finish and the loop. The key is let go
@@ -855,21 +864,25 @@ def course(run):
     landed = wait_for(player, mark, "landed", 200)
     finished = wait_for(player, mark, "course finished", 100)
     player.wait(20)
-    shot_finish = player.screenshot("finish")
+    shot_finish = player.screenshot("finish" + tag_name)
     no_hazard = not since(player, t0, "hazard")
     kb.down("w")
     looped = wait_for(player, mark, "teleport to", 150)
     kb.up("w")
-    run.check("the pad throws the player onto the ledge",
+    run.check(tag + "the pad throws the player onto the ledge",
               pad is not None and landed is not None
               and 110 <= numbers(landed, "at")[2] <= 124
               and numbers(landed, "at")[0] >= 1448,
               f"{pad} / {landed}")
-    run.check("standing on the ledge finishes the run", finished is not None,
+    run.check(tag + "standing on the ledge finishes the run", finished is not None,
               finished or "no 'course finished' line")
-    run.check("the teleporter sends the player back to the start",
+    run.check(tag + "the teleporter sends the player back to the start",
               looped is not None and "-192 0 30" in looped,
               looped or "no teleport line")
+    if not restart:
+        kb.up("w")
+        return {"shot_mid": shot_mid, "shot_finish": shot_finish,
+                "finished": finished}
     # Back at the start bay, moving forward (the teleporter's exit
     # speed): the start line begins the next run. Keys are held for a
     # moment only, so the player stops short of the first pit.
@@ -877,11 +890,189 @@ def course(run):
     kb.down("w")
     again = wait_for(player, mark, "course started", 40)
     kb.up("w")
-    run.check("crossing the start line again begins a new run",
+    run.check(tag + "crossing the start line again begins a new run",
               again is not None, again or "no second start")
-    run.check("no hazard fired on the way round", no_hazard)
+    run.check(tag + "no hazard fired on the way round", no_hazard)
     run.check("the session stayed up", not player.errors)
     save_moves(player)
+    return {"shot_mid": shot_mid, "shot_finish": shot_finish,
+            "finished": finished}
+
+
+@scenario("course", build="shipped")
+def course(run):
+    """Guide S5 (#264): the obstacle course from the start line to
+    the finish and round again, by real key presses: a double jump
+    over the first pit, a crouch under the arch, a button that calls
+    the platform across the second pit, a button that opens the
+    door, the jump pad onto the ledge, the finish, and the
+    teleporter that loops the run."""
+    course_session(run)
+    drive_course(run, run.player)
+
+
+# ---------------------------------------------------------------- timer
+
+ATLAS = "gfx/2d/bigchars.tga"
+CELL_PX = 20  # an 8x8 glyph at text scale 2 on the 800x600 canvas (x1.25)
+
+
+HUD_CHARS = "0123456789:.-DONEBSTIM"
+
+
+def font_glyphs():
+    """The HUD font's glyphs as 20x20 grey pictures, cut from the
+    pack's own atlas (the file the game draws with), for reading the
+    screen."""
+    import io
+    import zipfile
+    from pathlib import Path
+    from PIL import Image
+    pak = Path(__file__).resolve().parents[3] / "dist-sandbox/sandbox/pak0.pk3"
+    with zipfile.ZipFile(pak) as z:
+        atlas = Image.open(io.BytesIO(z.read(ATLAS))).convert("RGBA")
+    glyphs = {}
+    for ch in HUD_CHARS:
+        row, col = divmod(ord(ch), 16)
+        cell = atlas.crop((col * 8, row * 8, col * 8 + 8, row * 8 + 8))
+        alpha = cell.getchannel("A").resize((CELL_PX, CELL_PX), Image.BILINEAR)
+        glyphs[ch] = list(alpha.getdata())
+    return glyphs
+
+
+def correlation(a, b):
+    """Normalised cross-correlation of two equal-length lists."""
+    n = len(a)
+    ma, mb = sum(a) / n, sum(b) / n
+    cov = sum((x - ma) * (y - mb) for x, y in zip(a, b))
+    va = sum((x - ma) ** 2 for x in a)
+    vb = sum((y - mb) ** 2 for y in b)
+    return cov / ((va * vb) ** 0.5) if va and vb else 0.0
+
+
+def read_hud_line(shot, line, glyphs, cells=14):
+    """Read one line of the top-right timer text off a screenshot: the
+    text is right-aligned at the right edge less 10 pixels and a line
+    starts at 10 + 25 * line pixels. Each 20x20 cell is correlated with
+    every glyph of the pack's font (whiteness against the glyph's
+    shape, a pixel either way); an empty cell is a space and a cell
+    nothing matches is '?'."""
+    from PIL import ImageChops
+    r, g, b = shot.convert("RGB").split()
+    white = ImageChops.darker(ImageChops.darker(r, g), b)
+    right, top = shot.size[0] - 10, 10 + 25 * line
+    out = []
+    for i in range(cells):
+        x0 = right - CELL_PX * (cells - i)
+        plain = white.crop((x0, top, x0 + CELL_PX, top + CELL_PX))
+        if plain.getextrema()[1] < 140:
+            out.append(" ")
+            continue
+        best, best_score = "?", 0.0
+        for ox in (-1, 0, 1):
+            for oy in (-1, 0, 1):
+                crop = list(white.crop((x0 + ox, top + oy, x0 + ox + CELL_PX,
+                                        top + oy + CELL_PX)).getdata())
+                for ch, glyph in glyphs.items():
+                    score = correlation(crop, glyph)
+                    if score > best_score:
+                        best, best_score = ch, score
+        out.append(best if best_score > 0.4 else "?")
+    return "".join(out).strip()
+
+
+def same_text(read, expected):
+    """The read line equals the expected one. The dot and the colon
+    are a pixel or two wide at this scale and sometimes do not
+    correlate: a '?' is allowed in their place, and nowhere else."""
+    return len(read) == len(expected) and all(
+        r == e or (r == "?" and e in ".:") for r, e in zip(read, expected))
+
+
+def read_ms(text):
+    """The milliseconds in a read 'TIME m:ss.mmm' line, or None."""
+    import re
+    m = re.search(r"(\d):(\d\d)\D(\d\d\d)$", text)
+    return int(m[1]) * 60000 + int(m[2]) * 1000 + int(m[3]) if m else None
+
+
+def top_right_text(shot):
+    """How much of the top right corner is white text."""
+    w, h = shot.size
+    return pictures.fraction(shot.crop((w - 300, 0, w, 60)), is_text_white)
+
+
+def stopped_ms(line):
+    """The milliseconds in a 'timer stopped, N ms' line."""
+    return int(numbers(line, "stopped,")[0])
+
+
+@scenario("timer", build="shipped")
+def timer(run):
+    """Guide S7 (#266): the course timer. The server starts the clock
+    when the player crosses the start line and stops it at the finish;
+    the HUD draws what the server published, and the session keeps the
+    best. Three laps by real keys: a slow one (sets the best), a quick
+    one (beats it), a slow one (the best stays). The HUD text is read
+    back off the screenshots with the game's own font."""
+    shot0 = course_session(run, "course-idle")
+    player = run.player
+    glyphs = font_glyphs()
+    run.check("before a run the timer is not drawn",
+              top_right_text(shot0) < 0.004 and not any(
+                  "timer" in line for line in player.logs),
+              f"white {top_right_text(shot0):.4f}")
+
+    laps = []
+    for n, (slow, label) in enumerate(((150, "lap 1: "), (0, "lap 2: "),
+                                       (150, "lap 3: ")), 1):
+        mark = len(player.logs)
+        got = drive_course(run, player, tag=label, dawdle=slow,
+                           from_wall=True, restart=False)
+        starts = since(player, mark, "timer started")
+        stops = since(player, mark, "timer stopped")
+        run.check(label + "the server starts the clock once, at the start "
+                  "line, and stops it once, at the finish",
+                  len(starts) == 1 and len(stops) == 1,
+                  f"{len(starts)} starts, {len(stops)} stops")
+        if not stops:
+            return
+        laps.append((stopped_ms(stops[0]), ", best" in stops[0]))
+        mid = read_hud_line(got["shot_mid"], 0, glyphs)
+        end0 = read_hud_line(got["shot_finish"], 0, glyphs)
+        end1 = read_hud_line(got["shot_finish"], 1, glyphs)
+        best = min(ms for ms, _ in laps)
+        mid_ms = read_ms(mid) if mid.startswith("TIME ") else None
+        run.check(label + "the HUD counts while the run is on: read "
+                  "between 3 seconds and the lap's time",
+                  mid_ms is not None and 3000 < mid_ms < laps[-1][0], mid)
+        run.check(label + "the HUD shows the server's time when it stops",
+                  same_text(end0, f"DONE {format_ms(laps[-1][0])}"),
+                  f"read {end0!r}, server {laps[-1][0]} ms")
+        run.check(label + "the HUD shows the session best",
+                  same_text(end1, f"BEST {format_ms(best)}"),
+                  f"read {end1!r}, best {best} ms")
+
+    (t1, best1), (t2, best2), (t3, best3) = laps
+    run.check("the first run sets the best, and its HUD showed none before "
+              "the run ended", best1)
+    run.check("a quicker second run replaces it", t2 < t1 - 1500 and best2,
+              f"{t1} then {t2} ms")
+    run.check("a slower third run keeps the second's best",
+              t3 > t2 + 1500 and not best3, f"{t2} then {t3} ms")
+    run.check("a lap takes the server's time, not the test's: between "
+              "8 and 40 seconds", all(8000 < t < 40000 for t, _ in laps),
+              str([t for t, _ in laps]))
+    run.check("no hazard and no second start in any lap",
+              not since(player, 0, "hazard")
+              and len(since(player, 0, "timer started")) == 3)
+    run.check("the session stayed up", not player.errors)
+    save_moves(player)
+
+
+def format_ms(ms):
+    """`m:ss.mmm`, as the HUD writes it."""
+    return f"{ms // 60000}:{ms // 1000 % 60:02d}.{ms % 1000:03d}"
 
 
 @scenario("range-script", build="shipped")
