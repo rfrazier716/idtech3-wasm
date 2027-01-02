@@ -87,8 +87,10 @@ export function startEngine(canvas, options = {}) {
 
   // Rage-shake (#220): rings and bundle assembly live in the
   // worker; this side owns the Enter trigger, the note prompt
-  // and the download, and caches the last bundle for automation.
+  // and the download, and caches bundles for automation.
   let lastBundle = null;
+  const autoBundles = [];
+  const MAX_AUTO_BUNDLES = 64;
   let prompting = false;
   function downloadBundle(filename, bytes) {
     const url = URL.createObjectURL(
@@ -113,6 +115,8 @@ export function startEngine(canvas, options = {}) {
     stats: () => call({ type: "rageShake", action: "stats" })
       .then((reply) => reply.stats),
     lastBundle: () => lastBundle,
+    takeAutoBundles: () => autoBundles.splice(0),
+    autoBundleCount: () => autoBundles.length,
   };
   if (options.rageShake !== false && globalThis.addEventListener) {
     attachEnterTrigger(globalThis, () => {
@@ -148,6 +152,16 @@ export function startEngine(canvas, options = {}) {
   worker.onmessage = (event) => {
     const message = event.data;
     chain = chain.then(async () => {
+      if (message.type === "rageShakeAutoBundle") {
+        const bundle = { filename: message.filename,
+          reason: message.reason, manifest: message.manifest,
+          bytes: message.bytes };
+        lastBundle = bundle;
+        if (autoBundles.length >= MAX_AUTO_BUNDLES) autoBundles.shift();
+        autoBundles.push(bundle);
+        options.onAutoBundle?.(bundle);
+        return;
+      }
       if (message.type === "rageShakeBundle") {
         lastBundle = { filename: message.filename,
           bytes: message.bytes };

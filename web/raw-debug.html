@@ -44,6 +44,13 @@ const params = new URLSearchParams(location.search);
 // between steps lands in exactly the next frame.
 const manual = params.get("step") === "manual";
 const stepMs = Number(params.get("step_ms") ?? 16) || 16;
+const jankUpload = params.get("jank_upload");
+const jankRun = params.get("jank_run") ?? "1";
+const jankMap = params.get("jank_map") ?? "";
+const jankSeed = params.get("jank_seed") ?? "";
+const autoJankEnabled = params.get("auto_jank") === "1";
+const autoJankMaxPerMinute = Number(params.get("max_per_minute") ?? 3) || 3;
+const autoJankCooldownMs = Number(params.get("cooldown_ms") ?? 10000) || 10000;
 let clockMs = 0;
 let frames = 0;
 let presents = 0;
@@ -95,9 +102,24 @@ try {
     // Manual stepping stamps input with its synthetic clock.
     hostOptions: manual
       ? { now: () => clockMs, eventTime: () => clockMs } : {},
+    onAutoBundle(bundle) {
+      if (!jankUpload) return;
+      const target = new URL(jankUpload, location.href);
+      target.searchParams.set("run", jankRun);
+      if (jankMap) target.searchParams.set("map", jankMap);
+      if (jankSeed) target.searchParams.set("seed", jankSeed);
+      target.searchParams.set("exec", params.get("exec") ?? "");
+      fetch(target.href, {
+        method: "POST",
+        headers: { "Content-Type": "application/zip" },
+        body: bundle.bytes,
+      }).catch(() => {});
+    },
     init: {
       manual, stepMs,
       gate: params.get("harness") === "1",
+      telemetry: params.get("telemetry") === "1",
+      timerPacing: params.get("timer_pacing") === "0" ? false : undefined,
       // Config/command at raw entry: ?exec=set+timedemo+1;demo+demo088-test1
       exec: params.get("exec"),
     },
@@ -105,6 +127,14 @@ try {
       if (message.type === "ready") {
         canvas.focus();
         status.textContent = "raw host running, fetching packs";
+        if (autoJankEnabled) {
+          engine.rageShake.setAutoJank({
+            enabled: true,
+            cooldownMs: autoJankCooldownMs,
+            maxPerMinute: autoJankMaxPerMinute,
+            download: false,
+          });
+        }
       }
       if (message.type === "error") {
         status.textContent = message.message;
@@ -188,5 +218,5 @@ window.__rawHost = { logs,
     await engine.call({ type: "step", n });
     return pageProbe();
   } };
-status.textContent = "raw host running, fetching packs";
+if (engine) status.textContent = "raw host running, fetching packs";
 </script>

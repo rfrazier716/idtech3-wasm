@@ -10,6 +10,17 @@ import { startEngineWorker } from "./engine-worker-core.js";
 let manual = false;
 let stepMs = 16;
 let harnessGate = false;
+// Optional bounded per-frame engine telemetry ring for jank-hunt
+// runs (?telemetry=1). Off by default so normal harness runs pay
+// zero per-frame probe cost.
+const TELEMETRY_RING = 300;
+let telemetryEnabled = false;
+const telemetryRing = new Array(TELEMETRY_RING).fill(null);
+let telemetryHead = 0;
+let telemetryCount = 0;
+let prevIoReads = 0;
+let prevIoBytes = 0;
+let prevIoDownloads = 0;
 // Gate state: fetch ids issued by the first step, and whether
 // the gate has released (it arms once, for the boot pack set
 // only; later fetches never hold stepping).
@@ -89,11 +100,60 @@ startEngineWorker({
   onInit(init, engine) {
     manual = init.manual === true;
     stepMs = init.stepMs ?? 16;
+    telemetryEnabled = init.telemetry === true;
     // Manual stepping implies the gate: the driver's first
     // step must find the packs mounted and the UI loaded.
     harnessGate = init.gate === true || manual;
     gateReleased = !harnessGate;
     if (init.exec) engine.host.queueCommand(init.exec);
+  },
+  onFrameDone({ engine, frames, presents, jankFrame, requestsCount, logCount }) {
+    if (!telemetryEnabled) return;
+    const raw = engine.host.probe();
+    const p = raw && typeof raw === "object" ? raw : null;
+    const readsDelta = io.reads - prevIoReads;
+    const bytesDelta = io.bytes - prevIoBytes;
+    const downloadsDelta = io.packDownloads - prevIoDownloads;
+    prevIoReads = io.reads;
+    prevIoBytes = io.bytes;
+    prevIoDownloads = io.packDownloads;
+    const sample = {
+      frame: frames,
+      presents,
+      intervalMs: jankFrame?.intervalMs ?? null,
+      workMs: jankFrame?.workMs ?? null,
+      requests: requestsCount,
+      logs: logCount,
+      ioReads: readsDelta,
+      ioBytes: bytesDelta,
+      ioDownloads: downloadsDelta,
+      state: p?.state ?? null,
+      map: p?.map ?? null,
+      menu: p?.menu ?? null,
+      server: p?.server ?? null,
+      heapBytes: p?.heap_bytes ?? null,
+      packOpenBytes: p?.pack_open_bytes ?? null,
+      packDirBytes: p?.pack_dir_bytes ?? null,
+      snapNum: p?.snap?.num ?? null,
+      snapTime: p?.snap?.time ?? null,
+      entities: p?.snap?.entities ?? null,
+      health: p?.player?.health ?? null,
+      weapon: p?.player?.weapon ?? null,
+      origin: p?.player?.origin ?? null,
+    };
+    telemetryRing[telemetryHead] = sample;
+    telemetryHead = (telemetryHead + 1) % TELEMETRY_RING;
+    if (telemetryCount < TELEMETRY_RING) telemetryCount++;
+  },
+  captureEntries() {
+    if (!telemetryEnabled || telemetryCount === 0) return [];
+    const lines = new Array(telemetryCount);
+    for (let i = 0; i < telemetryCount; i++) {
+      const idx = (telemetryHead - telemetryCount + i + TELEMETRY_RING) %
+        TELEMETRY_RING;
+      lines[i] = JSON.stringify(telemetryRing[idx]);
+    }
+    return [{ name: "engine.jsonl", data: lines.join("\n") + "\n" }];
   },
   // Manual frame k runs at k * step_ms (a frame the gate holds
   // does not count), so nothing in a run depends on wall time.

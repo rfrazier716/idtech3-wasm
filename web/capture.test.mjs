@@ -187,3 +187,41 @@ test("auto-jank dumps on episodes, cooldown rate-limits", async () => {
   assert.equal(capture.stats().bundles, 2);
   assert.equal(downloads.length, 0, "auto path pulls bytes, no download");
 });
+
+test("auto-jank enforces maxPerMinute sliding window, invokes onAutoBundle and extraEntries", async () => {
+  let t = 0;
+  const autoSeen = [];
+  const jank = createJankMonitor({ now: () => t, warmupFrames: 2 });
+  const { capture, downloads } = fakeCapture({
+    jank,
+    now: () => t,
+    onAutoBundle: (bundle) => autoSeen.push(bundle),
+    extraEntries: () => [{ name: "engine.jsonl", data: "{\"frame\":1}\n" }],
+  });
+  const frame = (interval, workMs) => {
+    jank.beginFrame(t, 0);
+    t += workMs;
+    jank.markPhase("step");
+    jank.endFrame();
+    t += interval - workMs;
+  };
+  capture.setAutoJank({ enabled: true, cooldownMs: 1000, maxPerMinute: 3 });
+  for (let i = 0; i < 90; i++) frame(16.7, 2);
+  // 4 episodes spaced 5 s apart: only first 3 fit in the 60 s window.
+  for (let i = 0; i < 4; i++) {
+    frame(80, 70); frame(16.7, 2);
+    await new Promise((resolve) => setImmediate(resolve));
+    t += 5000;
+  }
+  assert.equal(capture.stats().bundles, 3);
+  assert.equal(autoSeen.length, 3);
+  assert.equal(downloads.length, 0);
+  const entries = parseZip(autoSeen[0].bytes);
+  assert.equal(text(entries, "engine.jsonl"), "{\"frame\":1}\n");
+  // Advance past the first dump's 60 s window: 4th dump is allowed.
+  t += 45000;
+  frame(80, 70); frame(16.7, 2);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(capture.stats().bundles, 4);
+  assert.equal(autoSeen.length, 4);
+});

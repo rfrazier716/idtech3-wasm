@@ -65,6 +65,8 @@ export function mergeFrame(into, input) {
 ///                                 fact out of the console
 ///   onReadRange(handle, offset, len, got)
 ///                                 each synchronous pack read
+///   onFrameDone(info)             called after endFrame (debug telemetry)
+///   captureEntries()              extra entries for capture bundles
 ///   takeExtra()                   a value to carry on the
 ///                                 next frame message
 export function startEngineWorker(extension = null) {
@@ -92,6 +94,7 @@ export function startEngineWorker(extension = null) {
   let jank = null;
   let capture = null;
   let pendingShot = null;
+  let useTimerPacing = extension?.timerPacing === true;
 
   const fail = (error) => {
     scope.postMessage({ type: "error", message: String(error?.stack ?? error?.message ?? error) });
@@ -111,6 +114,7 @@ export function startEngineWorker(extension = null) {
   async function boot(init) {
     mainTimeOrigin = init.mainTimeOrigin ?? performance.timeOrigin;
     size = init.size ?? null;
+    if (init.timerPacing === false) useTimerPacing = false;
     const canvas = init.canvas;
     jank = createJankMonitor({
       onEvent: (event) => {
@@ -147,6 +151,14 @@ export function startEngineWorker(extension = null) {
           map: "not available in the shell",
         };
       },
+      extraEntries: () => extension?.captureEntries?.() ?? [],
+      onAutoBundle: (bundle) => {
+        const copy = bundle.bytes.slice();
+        scope.postMessage(
+          { type: "rageShakeAutoBundle", filename: bundle.filename,
+            reason: bundle.reason, manifest: bundle.manifest, bytes: copy },
+          [copy.buffer]);
+      },
       // Human/auto-download bundles cross to the page, which
       // owns the download; api bundles return in the reply.
       download: (filename, bytes) => {
@@ -172,6 +184,12 @@ export function startEngineWorker(extension = null) {
       forward: {
         types: DOM_REQUEST_TYPES,
         send: (request) => outbox.push(request),
+      },
+      onPresent: () => {
+        if (!pendingShot) return;
+        const resolve = pendingShot;
+        pendingShot = null;
+        captureFramePng().then(resolve, () => resolve(null));
       },
     });
     const storage = browserHost.storage;
@@ -239,8 +257,10 @@ export function startEngineWorker(extension = null) {
     frames++;
     const requests = engine.host.takeRequests();
     let fatal = null;
+    let logCount = 0;
     for (const request of requests) {
       if (request.type === "Log") {
+        logCount++;
         lastLog = request.text;
         // The page hides its loading line from here on; a frame
         // can carry more logs after this one, so it is a flag.
@@ -259,6 +279,14 @@ export function startEngineWorker(extension = null) {
     }
     jank?.endFrame();
     presents = engine.browserHost.presentCount();
+    extension?.onFrameDone?.({
+      engine,
+      frames,
+      presents,
+      jankFrame: jank?.lastFrame?.() ?? null,
+      requestsCount: requests.length,
+      logCount,
+    });
     extension?.settled?.(engine);
     const transfer = [];
     for (const request of outbox) {
@@ -279,6 +307,41 @@ export function startEngineWorker(extension = null) {
     return true;
   }
 
+  function captureFramePng() {
+    const gl = engine?.browserHost?.gl?.();
+    const canvas = engine?.canvas;
+    if (gl && canvas && canvas.width > 0 && canvas.height > 0 &&
+        typeof gl.readPixels === "function") {
+      try {
+        const w = canvas.width;
+        const h = canvas.height;
+        const pixels = new Uint8Array(w * h * 4);
+        const prevFb = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, prevFb);
+        // WebGL rows are bottom-to-top; flip vertically for PNG.
+        const copy = new OffscreenCanvas(w, h);
+        const ctx = copy.getContext("2d");
+        const img = ctx.createImageData(w, h);
+        const rowBytes = w * 4;
+        for (let y = 0; y < h; y++) {
+          const src = (h - 1 - y) * rowBytes;
+          img.data.set(pixels.subarray(src, src + rowBytes), y * rowBytes);
+        }
+        ctx.putImageData(img, 0, 0);
+        return Promise.race([
+          copy.convertToBlob({ type: "image/png" }),
+          new Promise((resolve) => setTimeout(() => resolve(null), 5000)),
+        ]).then((blob) => blob ? new Uint8Array(blob.arrayBuffer()) : null)
+          .then(null, () => null);
+      } catch {
+        // Fall through to bitmap capture.
+      }
+    }
+    return canvasShot();
+  }
+
   async function canvasShot() {
     const canvas = engine?.canvas;
     if (!canvas?.transferToImageBitmap) return null;
@@ -297,7 +360,7 @@ export function startEngineWorker(extension = null) {
   }
 
   function loop() {
-    const raf = extension?.timerPacing !== true && scope.requestAnimationFrame
+    const raf = !useTimerPacing && scope.requestAnimationFrame
       ? (fn) => scope.requestAnimationFrame(fn)
       : (fn) => setTimeout(() => fn(performance.now()), 16);
     const tick = async (at) => {

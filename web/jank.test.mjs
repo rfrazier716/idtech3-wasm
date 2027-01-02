@@ -50,7 +50,7 @@ function rig(options = {}) {
 
 test("steady 60 fps produces no events", () => {
   const { monitor, events, steady } = rig();
-  steady(300);
+  steady(JANK_FRAME_RING + 1);
   assert.equal(events.length, 0);
   assert.equal(monitor.events().length, 0);
   assert.equal(monitor.frameTimes().length, JANK_FRAME_RING);
@@ -206,6 +206,9 @@ test("format names phases and the absence of reads", () => {
     intervalMs: 44.25,
     budgetMs: 29.2,
     baselineMs: 16.7,
+    workMs: 32.3,
+    idleMs: 11.95,
+    classification: "engine_work",
     previousIntervalsMs: [16.7, 16.6],
     phasesMs: { drain: 0.2, step: 30.1, execute: 2.0 },
     inputQueueDepth: 0,
@@ -216,4 +219,31 @@ test("format names phases and the absence of reads", () => {
   assert.match(line, /previous=\[16\.7,16\.6\]/);
   assert.match(line, /dominant=step/);
   assert.match(line, /reads=none/);
+  assert.match(line, /class=engine_work work=32\.3ms idle=11\.9ms/);
+});
+
+test("jank ring holds 5 seconds at 60 fps and classifies cause", () => {
+  assert.equal(JANK_FRAME_RING, 300);
+  const { monitor, events, frame, steady } = rig({ cooldownFrames: 3 });
+  steady(90);
+  // External scheduler stall: long interval, almost no work.
+  frame(60);
+  steady(10);
+  assert.equal(events.at(-1).classification, "scheduler_jitter");
+  assert.ok(events.at(-1).idleMs > 40);
+  // Engine work stall: phase work explains most of the interval.
+  frame(60, (advance) => advance(45));
+  steady(10);
+  assert.equal(events.at(-1).classification, "engine_work");
+  assert.ok(events.at(-1).workMs >= 45);
+  // Storage I/O stall: synchronous pack read dominates.
+  frame(60, (advance) => {
+    advance(12);
+    monitor.recordStorageRead({
+      pack: "handle-1", offset: 0, bytes: 4096, durationMs: 12,
+    });
+  });
+  steady(5);
+  assert.equal(events.at(-1).classification, "storage_io");
+  assert.ok(monitor.lastFrame().workMs >= 0);
 });
