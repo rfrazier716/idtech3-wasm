@@ -6,3 +6,6 @@
 
 - [Setup and a first room](ch01-setup-and-first-room.md)
 - [The map as a contract](ch02-the-map-as-a-contract.md)
+- [Client and server: who owns what](ch03-client-and-server.md)
+- [Drawing the world](ch04-drawing-the-world.md)
+- [Input and movement](ch05-input-and-movement.md)

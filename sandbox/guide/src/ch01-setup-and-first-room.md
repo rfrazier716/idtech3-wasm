@@ -103,10 +103,9 @@ spawn point.
 square is the backstop's bullseye panel. The navy floor and the orange
 wall are the zone colours from the shader script.*
 
-Press Escape and you are back at the menu, and Enter starts again. You
-cannot move yet and the picture does not change, because nothing in
-the game reads your keys for anything except starting and stopping.
-Movement is the subject of a later chapter.
+Press Escape and you are back at the menu, and Enter starts again. In
+a session WASD, Space and the mouse move the player; how that works is
+chapters 3 to 5.
 
 ## How the page knows about the game
 
