@@ -786,9 +786,14 @@ def drive_course(run, player, tag="", dawdle=0, from_wall=False,
     stand = wait_for(player, mark, "stand", 120)
     kb.up("w")
     crouched = since(player, mark, "crouch")
+    # The exact place of the crouch is the `course` scenario's check.
+    # A timed lap only needs the crouch and the walk under the arch,
+    # because where the player is when the key goes down moves a few
+    # units with the machine's load.
     run.check(tag + "a standing player is stopped at the arch's face, a crouched "
               "one walks under it",
-              bool(crouched) and 500 <= numbers(crouched[0], "at")[0] <= 506,
+              bool(crouched) and (bool(tag) or
+                                  500 <= numbers(crouched[0], "at")[0] <= 506),
               crouched[0] if crouched else "no 'crouch' line")
     run.check(tag + "and stands again only once past the arch",
               stand is not None and numbers(stand, "at")[0] >= 648,
@@ -854,9 +859,8 @@ def drive_course(run, player, tag="", dawdle=0, from_wall=False,
     kb.up("a")
     kb.down("w")
     at_far = wait_for(player, mark, "mover 70 at far end", 90)
-    # The picture takes real time, and the pad is a few steps on: the
-    # timed laps skip it so that the key is let go as the pad fires.
-    shot_door_open = None if tag else player.screenshot("door-open" + tag_name)
+    # No picture here: it takes real time, the pad is a few steps on,
+    # and the key must be let go as the pad fires.
     run.check(tag + "the door finishes opening", at_far is not None,
               at_far or "no 'at far end' line")
 
