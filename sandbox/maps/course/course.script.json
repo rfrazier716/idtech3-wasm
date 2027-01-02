@@ -10,6 +10,7 @@
         { "guard": { "reg": "run", "ne": 1 }, "else": "abort" },
         { "reg": "run", "set": 1 },
         { "reg": "checkpoint", "set": 0 },
+        { "call": "timer_start" },
         { "call": "announce", "args": { "text": "course started" } } ] },
     { "name": "checkpoint_one", "on_busy": "ignore", "steps": [
         { "guard": { "reg": "checkpoint", "lt": 1 }, "else": "abort" },
@@ -22,6 +23,7 @@
     { "name": "finish_run", "on_busy": "ignore", "steps": [
         { "guard": { "reg": "run", "eq": 1 }, "else": "abort" },
         { "reg": "run", "set": 2 },
+        { "call": "timer_stop" },
         { "call": "announce", "args": { "text": "course finished" } } ] },
     { "name": "hazard", "on_busy": "ignore", "steps": [
         { "call": "announce", "args": { "text": "hazard, back to the last checkpoint" } },

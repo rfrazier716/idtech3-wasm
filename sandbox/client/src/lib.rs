@@ -37,9 +37,10 @@ use contracts::{
 use sandbox_shared as shared;
 use shared::mover_wire;
 use shared::{entity_word as ew, player_word as pw};
-use ui::{Anchor, Canvas, GridFont, Rect, Shadow, TextStyle};
+use ui::{Align, Anchor, Canvas, GridFont, Rect, Shadow, TextStyle};
 
 mod cues;
+mod timer;
 use cues::{Cue, Feet, Teleports};
 
 /// Stock key numbers (`keycodes.h`), as `KeyEvent::key` carries.
@@ -221,7 +222,14 @@ impl SandboxClient {
     /// the player. It is drawn after the scene, in the same frame,
     /// on a 640x480 virtual canvas that the `ui` crate maps onto
     /// whatever size the display is.
-    fn draw_hud(&self, ctx: &mut ClientCtx<'_>, origin: Vec3, velocity: Vec3, grounded: bool) {
+    fn draw_hud(
+        &self,
+        ctx: &mut ClientCtx<'_>,
+        origin: Vec3,
+        velocity: Vec3,
+        grounded: bool,
+        timer_lines: &[String],
+    ) {
         let mut canvas = Canvas::new(ctx.draw2d(), [640.0, 480.0], Anchor::Center, self.white);
         canvas.draw_pic(Rect::new(304.0, 224.0, 32.0, 32.0), self.crosshair);
 
@@ -256,6 +264,18 @@ impl SandboxClient {
                 &style,
             );
         }
+        // ANCHOR: draw_timer
+        // The course timer hugs the top right corner, clear of the
+        // console's notify lines at the top left.
+        canvas.set_anchor(Anchor::Right);
+        let right = TextStyle {
+            align: Align::Right,
+            ..style
+        };
+        for (i, line) in timer_lines.iter().enumerate() {
+            canvas.draw_text(&font, [632.0, 8.0 + i as f32 * 18.0], line.as_bytes(), &right);
+        }
+        // ANCHOR_END: draw_timer
     }
     // ANCHOR_END: draw_hud
 
@@ -401,6 +421,15 @@ impl ClientGame for SandboxClient {
         let grounded = word_i32(snapshot.player, pw::GROUND_ENTITY_NUM) != shared::ENTITYNUM_NONE;
         let view_height = word_i32(snapshot.player, pw::VIEW_HEIGHT);
         let eflags = word_i32(snapshot.player, pw::EFLAGS);
+        // ANCHOR: read_timer
+        let timer_lines = timer::lines(
+            word_i32(snapshot.player, shared::timer::STATE),
+            word_i32(snapshot.player, shared::timer::START),
+            word_i32(snapshot.player, shared::timer::ELAPSED),
+            word_i32(snapshot.player, shared::timer::BEST),
+            snapshot.server_time_ms,
+        );
+        // ANCHOR_END: read_timer
         // ANCHOR: collect_movers
         // Every mover in the snapshot, as the inline model it shows
         // and where its trajectory puts it at the time being drawn.
@@ -472,7 +501,7 @@ impl ClientGame for SandboxClient {
         }
         // ANCHOR_END: draw_movers
         client.scene().render(&view)?;
-        self.draw_hud(client, origin, velocity, grounded);
+        self.draw_hud(client, origin, velocity, grounded, &timer_lines);
         // ANCHOR: cue_detect
         let cues = self.session.as_mut().map(|session| {
             [

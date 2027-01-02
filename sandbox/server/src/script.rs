@@ -53,6 +53,10 @@ pub enum Outcome {
     },
     /// A line for the console.
     Say(String),
+    /// Begin the activator's timed run.
+    TimerStart { seat: usize },
+    /// End the activator's timed run.
+    TimerStop { seat: usize },
 }
 
 /// The context every handler receives: the point entities the script
@@ -163,6 +167,39 @@ pub fn vocabulary() -> Result<(ActionRegistry<Logic>, EventId), RegistryError> {
             StepOutcome::Done
         },
     )?;
+    // ANCHOR: timer_actions
+    registry.register(
+        ActionSpec {
+            name: "timer_start",
+            params: &[],
+            blocking: false,
+            doc: "Start the clock for whoever set this off.",
+        },
+        |logic: &mut Logic, call: &mut Invocation<'_>| match call.activator {
+            Some(seat) => {
+                logic.out.push(Outcome::TimerStart { seat: seat.index() });
+                StepOutcome::Done
+            }
+            None => StepOutcome::Abort,
+        },
+    )?;
+
+    registry.register(
+        ActionSpec {
+            name: "timer_stop",
+            params: &[],
+            blocking: false,
+            doc: "Stop the clock for whoever set this off.",
+        },
+        |logic: &mut Logic, call: &mut Invocation<'_>| match call.activator {
+            Some(seat) => {
+                logic.out.push(Outcome::TimerStop { seat: seat.index() });
+                StepOutcome::Done
+            }
+            None => StepOutcome::Abort,
+        },
+    )?;
+    // ANCHOR_END: timer_actions
     Ok((registry, touch))
 }
 // ANCHOR_END: vocabulary

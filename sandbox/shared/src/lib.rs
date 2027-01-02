@@ -111,7 +111,37 @@ pub mod player_word {
     pub const CLIENT_NUM: usize = 35;
     pub const VIEW_ANGLES: usize = 38;
     pub const VIEW_HEIGHT: usize = 41;
+    /// The first of the sixteen `stats` words. Stock uses them for
+    /// health and ammunition; this game has neither, so the server
+    /// publishes the course timer in them (see [`super::timer`]).
+    pub const STATS: usize = 46;
 }
+
+// ANCHOR: timer_words
+/// The course timer as the server publishes it: four `stats` words.
+/// The server owns the clock and its arithmetic; the client reads
+/// these words and draws them, and never measures time itself.
+pub mod timer {
+    use super::player_word::STATS;
+
+    /// No run has begun yet in this session.
+    pub const IDLE: i32 = 0;
+    /// A run is in progress; `START` is when it began.
+    pub const RUNNING: i32 = 1;
+    /// The last run ended; `ELAPSED` is its time.
+    pub const FINISHED: i32 = 2;
+
+    /// One of `IDLE`, `RUNNING`, `FINISHED`.
+    pub const STATE: usize = STATS;
+    /// Server time, in milliseconds, at which the run began.
+    pub const START: usize = STATS + 1;
+    /// The last finished run's time, in milliseconds.
+    pub const ELAPSED: usize = STATS + 2;
+    /// The fastest finished run this session, in milliseconds, or 0
+    /// when no run has finished.
+    pub const BEST: usize = STATS + 3;
+}
+// ANCHOR_END: timer_words
 
 /// The `eFlags` bit a teleport flips (`EF_TELEPORT_BIT`). The bit
 /// itself means nothing; a client that sees it differ between two

@@ -16,6 +16,7 @@ extern crate alloc;
 mod movers;
 mod script;
 mod table;
+mod timer;
 mod triggers;
 
 use alloc::boxed::Box;
@@ -61,6 +62,8 @@ struct Player {
     /// script while no command is being answered aims the view
     /// relative to it.
     last_cmd: UserCmd,
+    /// The course timer; the server's clock, published in `stats`.
+    timer: timer::Timer,
 }
 
 /// What the server remembers of one stretch in the air.
@@ -247,6 +250,11 @@ impl SandboxServer {
             0
         };
         player_i32(&mut ps, pw::EFLAGS, eflags);
+        // ANCHOR: publish_timer
+        for (i, word) in player.timer.words().into_iter().enumerate() {
+            player_i32(&mut ps, pw::STATS + i, word);
+        }
+        // ANCHOR_END: publish_timer
         let seat = Seat::new(index as i32, MAX_SEATS as u32).expect("seat in range");
         ctx.world().set_player(seat, &ps)?;
         ctx.world().link(entity_num(index as i32))
@@ -265,6 +273,35 @@ impl SandboxServer {
         for outcome in outcomes {
             match outcome {
                 script::Outcome::Say(line) => ctx.log().print(format!("{line}\n").as_bytes()),
+                // ANCHOR: apply_timer
+                script::Outcome::TimerStart { seat } => {
+                    let now = self.level_time;
+                    if let Some(player) = self.players.get_mut(seat).filter(|p| p.begun)
+                        && player.timer.start(now)
+                    {
+                        ctx.log()
+                            .print(format!("sandbox: client {seat} timer started\n").as_bytes());
+                    }
+                }
+                script::Outcome::TimerStop { seat } => {
+                    let now = self.level_time;
+                    let finish = self
+                        .players
+                        .get_mut(seat)
+                        .filter(|p| p.begun)
+                        .and_then(|p| p.timer.stop(now));
+                    if let Some(done) = finish {
+                        ctx.log().print(
+                            format!(
+                                "sandbox: client {seat} timer stopped, {} ms{}\n",
+                                done.elapsed,
+                                if done.best { ", best" } else { "" }
+                            )
+                            .as_bytes(),
+                        );
+                    }
+                }
+                // ANCHOR_END: apply_timer
                 script::Outcome::UseMover(entity) => {
                     let now = self.level_time;
                     if let Some(part) = self.parts.iter_mut().find(|p| p.entity == entity) {
