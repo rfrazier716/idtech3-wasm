@@ -5,9 +5,12 @@
 //!
 //! Every frame the client clears the scene, submits what it wants
 //! drawn, and renders from a camera. The renderer holds no list of
-//! objects between frames. There is no movement, prediction or
-//! HUD yet; later slices add them. Written against `contracts`
-//! plus this game's shared side (guardrails `game sides`).
+//! objects between frames. The client sends the player's keys and
+//! mouse to the server as usercmds and draws what the server
+//! answers with; there is no prediction or HUD yet, so the view
+//! is always one round trip behind the hands. Written against
+//! `contracts` plus this game's shared side (guardrails `game
+//! sides`).
 //!
 //! All assets come from this game's own pack: the map, and the
 //! generated font atlas (`gfx/2d/bigchars`, the name the engine
@@ -36,6 +39,15 @@ const K_ESCAPE: i32 = 27;
 const K_MOUSE1: i32 = 178;
 /// `KEYCATCH_UI`: the shell holds keys.
 const KEYCATCH_UI: i32 = 2;
+
+// ANCHOR: bindings
+/// The keys the game binds at startup. The host has no default
+/// bindings for a game that ships no `default.cfg`, and the
+/// bindings are ordinary console commands, so the client queues
+/// them through the same command surface it uses for `map`.
+const BINDINGS: &str = "bind w +forward; bind s +back; bind a +moveleft; \
+                        bind d +moveright; bind SPACE +moveup";
+// ANCHOR_END: bindings
 
 /// Which phase the one client game is in. Shell state lives on
 /// [`SandboxClient`] across sessions; session state does not.
@@ -193,6 +205,7 @@ impl ClientGame for SandboxClient {
     fn init(&mut self, ctx: &mut ShellCtx<'_>) -> Result<(), GameFault> {
         self.session = None;
         self.register_shell(ctx.client())?;
+        ctx.client().commands().queue(BINDINGS.as_bytes());
         self.enter_shell(ctx.client());
         ctx.client().log().print(b"sandbox client: menu\n");
         Ok(())
@@ -284,7 +297,10 @@ impl ClientGame for SandboxClient {
         };
         // The scene is resubmitted every frame: clear, add what
         // we want drawn (the world itself is loaded once at
-        // session begin; no entities yet), render.
+        // session begin; no entities yet), render. The camera is
+        // wherever the last snapshot says the player is, so what
+        // we draw is what the server decided, not what the keys
+        // just asked for.
         client.scene().clear();
         client.scene().render(&view)?;
         Ok(())

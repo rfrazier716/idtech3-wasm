@@ -217,6 +217,7 @@ name = "idt3-sandbox-shared"
 version = "0.0.0"
 dependencies = [
  "idt3-contracts",
+ "movement",
 ]
 
 [[package]]

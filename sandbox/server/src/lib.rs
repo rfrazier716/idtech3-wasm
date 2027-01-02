@@ -1,9 +1,11 @@
 //! Sandbox, server side. The game module the engine runs as the
 //! authority: it reads the map's entity lump, finds the spawn
-//! point, and places one stationary player there. There is no
-//! movement yet; later slices add it. Written against `contracts`
-//! plus this game's shared side, so it cannot name the client
-//! half (guardrails `game sides`).
+//! point, places the player there, and moves them from the
+//! usercmds the client sends. The moving is the shared side's
+//! `walk::step`, run here over the host's trace; the server owns
+//! the result and publishes it. Written against `contracts` plus
+//! this game's shared side, so it cannot name the client half
+//! (guardrails `game sides`).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -16,23 +18,46 @@ use alloc::vec::Vec;
 
 use contracts::{
     Admission, ConnectInfo, Entity, EntityShared, EntityWords, FrameStep, GameFault, InitInfo,
-    PlayerWords, Seat, ServerCtx, ServerGame, Vec3, Word,
+    PlayerWords, Seat, ServerCtx, ServerGame, TraceResult, UserCmd, Vec3, Word,
 };
 use sandbox_shared as shared;
+use shared::walk::{self, Mover};
 use shared::{entity_word as ew, player_word as pw};
 
 /// Entity slots reserved for seats: entity number = seat index.
 const MAX_SEATS: usize = 64;
 
-/// One seat's state: connected, begun, and where it stands.
+// ANCHOR: player
+/// One seat's state: connected, begun, and the movement state the
+/// shared routine runs over.
 #[derive(Clone, Copy, Debug, Default)]
 struct Player {
     connected: bool,
     begun: bool,
-    origin: Vec3,
-    yaw: f32,
-    command_time: i32,
+    mover: Mover,
+    /// The yaw the player should face at spawn. The first command
+    /// turns it into `delta_angles`; until then nothing moves.
+    spawn_yaw: f32,
+    awaiting_first_command: bool,
 }
+// ANCHOR_END: player
+
+// ANCHOR: advance
+/// Move one player by one command. This is the whole of the
+/// server's movement: the shared routine, over whatever answers
+/// the trace. In the game that is the host's world; in the tests
+/// it is a floor.
+fn advance<T>(player: &mut Player, cmd: &UserCmd, trace: &mut T) -> Result<(), GameFault>
+where
+    T: FnMut(walk::Sweep) -> Result<TraceResult, GameFault>,
+{
+    if player.awaiting_first_command {
+        player.mover.begin(cmd, player.spawn_yaw);
+        player.awaiting_first_command = false;
+    }
+    walk::step(&mut player.mover, cmd, trace)
+}
+// ANCHOR_END: advance
 
 /// The server game. Constructed once per server spawn through
 /// [`new`], the non-capturing constructor composition registers.
@@ -104,26 +129,34 @@ impl SandboxServer {
         if !player.begun {
             return Ok(());
         }
-        let angles = [0.0, player.yaw, 0.0];
+        let (origin, velocity) = (player.mover.body.origin, player.mover.body.velocity);
+        let ground = if player.mover.ground.on_ground {
+            player.mover.ground.entity_num
+        } else {
+            shared::ENTITYNUM_NONE
+        };
+        // Other clients see the body turn with the yaw only.
+        let angles = [0.0, player.mover.view[1], 0.0];
         let mut state = EntityWords::zeroed();
         set_i32(&mut state, ew::NUMBER, index as i32);
         set_i32(&mut state, ew::E_TYPE, shared::ET_PLAYER);
         set_i32(&mut state, ew::CLIENT_NUM, index as i32);
-        set_vec3(&mut state, ew::ORIGIN, player.origin);
-        set_i32(&mut state, ew::POS_TR_TYPE, shared::TR_STATIONARY);
+        set_vec3(&mut state, ew::ORIGIN, origin);
+        set_i32(&mut state, ew::POS_TR_TYPE, shared::TR_INTERPOLATE);
         set_i32(&mut state, ew::POS_TR_TIME, self.level_time);
-        set_vec3(&mut state, ew::POS_TR_BASE, player.origin);
+        set_vec3(&mut state, ew::POS_TR_BASE, origin);
+        set_vec3(&mut state, ew::POS_TR_DELTA, velocity);
         set_vec3(&mut state, ew::ANGLES, angles);
-        set_i32(&mut state, ew::APOS_TR_TYPE, shared::TR_STATIONARY);
+        set_i32(&mut state, ew::APOS_TR_TYPE, shared::TR_INTERPOLATE);
         set_vec3(&mut state, ew::APOS_TR_BASE, angles);
-        set_i32(&mut state, ew::GROUND_ENTITY_NUM, shared::ENTITYNUM_WORLD);
+        set_i32(&mut state, ew::GROUND_ENTITY_NUM, ground);
         let entity = Entity {
             state,
             shared: EntityShared {
                 mins: shared::PLAYER_MINS,
                 maxs: shared::PLAYER_MAXS,
                 contents: shared::CONTENTS_BODY,
-                current_origin: player.origin,
+                current_origin: origin,
                 current_angles: angles,
                 owner: shared::ENTITYNUM_NONE,
                 ..EntityShared::default()
@@ -132,11 +165,17 @@ impl SandboxServer {
         ctx.world().set_entity(entity_num(index as i32), &entity)?;
 
         let mut ps = PlayerWords::zeroed();
-        player_i32(&mut ps, pw::COMMAND_TIME, player.command_time);
-        player_vec3(&mut ps, pw::ORIGIN, player.origin);
-        player_i32(&mut ps, pw::GROUND_ENTITY_NUM, shared::ENTITYNUM_WORLD);
+        player_i32(&mut ps, pw::COMMAND_TIME, player.mover.command_time);
+        player_vec3(&mut ps, pw::ORIGIN, origin);
+        player_vec3(&mut ps, pw::VELOCITY, velocity);
+        player_i32(&mut ps, pw::GRAVITY, walk::GRAVITY as i32);
+        player_i32(&mut ps, pw::SPEED, walk::SPEED as i32);
+        for (i, delta) in player.mover.delta_angles.iter().enumerate() {
+            player_i32(&mut ps, pw::DELTA_ANGLES + i, *delta);
+        }
+        player_i32(&mut ps, pw::GROUND_ENTITY_NUM, ground);
         player_i32(&mut ps, pw::CLIENT_NUM, index as i32);
-        player_vec3(&mut ps, pw::VIEW_ANGLES, angles);
+        player_vec3(&mut ps, pw::VIEW_ANGLES, player.mover.view);
         player_i32(&mut ps, pw::VIEW_HEIGHT, shared::VIEW_HEIGHT);
         let seat = Seat::new(index as i32, MAX_SEATS as u32).expect("seat in range");
         ctx.world().set_player(seat, &ps)?;
@@ -300,12 +339,14 @@ impl ServerGame for SandboxServer {
             return Ok(());
         }
         let (origin, yaw) = (self.spawn_origin, self.spawn_yaw);
+        let mut mover = Mover::at(origin);
+        mover.view = [0.0, yaw, 0.0];
         *self.player(seat) = Player {
             connected: true,
             begun: true,
-            origin,
-            yaw,
-            command_time: 0,
+            mover,
+            spawn_yaw: yaw,
+            awaiting_first_command: true,
         };
         self.publish_player(ctx, seat.index())?;
         ctx.log().print(
@@ -330,9 +371,16 @@ impl ServerGame for SandboxServer {
         if index as i32 >= self.max_clients || !self.player(seat).begun {
             return Ok(());
         }
-        // No movement yet: the command only advances the clock
-        // the client's snapshot carries.
-        self.players[index].command_time = ctx.net().usercmd(seat).server_time;
+        let cmd = ctx.net().usercmd(seat);
+        // ANCHOR: think
+        // The pass entity is the player's own body, so its sweeps
+        // do not stop on itself.
+        let pass = index as i32;
+        let world = ctx.world();
+        advance(&mut self.players[index], &cmd, &mut |sweep| {
+            world.trace(&sweep.request(pass, walk::MASK_PLAYERSOLID, false))
+        })?;
+        // ANCHOR_END: think
         self.publish_player(ctx, index)
     }
 
@@ -374,6 +422,113 @@ mod tests {
     #[test]
     fn find_spawn_is_none_without_a_spawn() {
         assert_eq!(find_spawn(b"{\n\"classname\" \"worldspawn\"\n}\n"), None);
+    }
+
+    /// A world that is one floor, top face at z = 0.
+    fn floor(sweep: walk::Sweep) -> Result<TraceResult, GameFault> {
+        let bottom_start = sweep.start[2] + sweep.mins[2];
+        let bottom_end = sweep.end[2] + sweep.mins[2];
+        let mut hit = TraceResult {
+            all_solid: false,
+            start_solid: false,
+            fraction: 1.0,
+            end_pos: sweep.end,
+            plane: contracts::Plane::default(),
+            surface_flags: 0,
+            contents: 0,
+            entity_num: shared::ENTITYNUM_NONE,
+        };
+        if bottom_end >= 0.0 {
+            return Ok(hit);
+        }
+        hit.plane.normal = [0.0, 0.0, 1.0];
+        hit.plane.kind = 2;
+        hit.contents = 1;
+        hit.entity_num = shared::ENTITYNUM_WORLD;
+        if bottom_start < 0.0 {
+            hit.all_solid = true;
+            hit.start_solid = true;
+            hit.fraction = 0.0;
+            hit.end_pos = sweep.start;
+        } else {
+            hit.fraction = bottom_start / (bottom_start - bottom_end);
+            for (i, end) in hit.end_pos.iter_mut().enumerate() {
+                *end = sweep.start[i] + (sweep.end[i] - sweep.start[i]) * hit.fraction;
+            }
+        }
+        Ok(hit)
+    }
+
+    fn spawned(yaw: f32) -> Player {
+        let mut mover = Mover::at([0.0, 0.0, 24.0]);
+        mover.view = [0.0, yaw, 0.0];
+        Player {
+            connected: true,
+            begun: true,
+            mover,
+            spawn_yaw: yaw,
+            awaiting_first_command: true,
+        }
+    }
+
+    fn command(time: i32, forward: i8, up: i8) -> UserCmd {
+        UserCmd {
+            server_time: time,
+            angles: [0; 3],
+            buttons: 0,
+            weapon: 0,
+            forward,
+            right: 0,
+            up,
+        }
+    }
+
+    #[test]
+    fn the_server_moves_a_player_with_the_shared_routine() {
+        // The server's step and a direct call of the shared walk
+        // over the same commands land on the same bits: there is no
+        // second copy of the movement rules in the server.
+        let mut server = spawned(0.0);
+        let mut direct = Mover::at([0.0, 0.0, 24.0]);
+        direct.begin(&command(1000, 0, 0), 0.0);
+        let mut first = true;
+        for time in (1000..1600).step_by(50) {
+            let cmd = command(time, 127, 0);
+            advance(&mut server, &cmd, &mut floor).unwrap();
+            if !first {
+                walk::step(&mut direct, &cmd, &mut floor).unwrap();
+            }
+            first = false;
+        }
+        assert!(server.mover.body.origin[0] > 40.0);
+        assert_eq!(server.mover.body.origin, direct.body.origin);
+        assert_eq!(server.mover.body.velocity, direct.body.velocity);
+    }
+
+    #[test]
+    fn the_first_command_sets_the_spawn_angles_once() {
+        let mut player = spawned(90.0);
+        let mut first = command(1000, 0, 0);
+        first.angles = [0, 4000, 0];
+        advance(&mut player, &first, &mut floor).unwrap();
+        assert!(!player.awaiting_first_command);
+        assert!((player.mover.view[1] - 90.0).abs() < 0.1);
+        // Turning the mouse afterwards turns the view; the spawn
+        // adjustment is not applied again.
+        let mut turned = command(1050, 0, 0);
+        turned.angles = [0, 4000 + 2048, 0];
+        advance(&mut player, &turned, &mut floor).unwrap();
+        assert!((player.mover.view[1] - 101.25).abs() < 0.1);
+    }
+
+    #[test]
+    fn a_fault_in_the_trace_reaches_the_host() {
+        let mut player = spawned(0.0);
+        advance(&mut player, &command(1000, 0, 0), &mut floor).unwrap();
+        let result = advance(&mut player, &command(1100, 127, 0), &mut |_| {
+            Err(GameFault::Drop(String::from("trace")))
+        });
+        assert!(result.is_err());
     }
 
     #[test]

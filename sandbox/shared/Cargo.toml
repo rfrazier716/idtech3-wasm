@@ -1,7 +1,7 @@
 [package]
 name = "idt3-sandbox-shared"
 version = "0.0.0"
-description = "Sandbox game, shared side: the map name, wire-word schema and angle math both sides use, contracts only"
+description = "Sandbox game, shared side: the map name, wire-word schema, angle math and the walking routine both sides use"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -13,3 +13,4 @@ name = "sandbox_shared"
 
 [dependencies]
 contracts = { package = "idt3-contracts", path = "../../rust/contracts" }
+movement = { path = "../../rust/movement" }

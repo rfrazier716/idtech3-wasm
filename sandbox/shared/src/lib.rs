@@ -12,6 +12,8 @@
 
 use contracts::Vec3;
 
+pub mod walk;
+
 // ANCHOR: map_contract
 /// The map both sides agree on. The client queues `map range`
 /// from its menu; the server spawns whatever map the host loaded
@@ -49,6 +51,7 @@ pub mod entity_word {
     pub const POS_TR_TYPE: usize = 3;
     pub const POS_TR_TIME: usize = 4;
     pub const POS_TR_BASE: usize = 6;
+    pub const POS_TR_DELTA: usize = 9;
     pub const APOS_TR_TYPE: usize = 12;
     pub const APOS_TR_BASE: usize = 15;
     pub const ORIGIN: usize = 23;
@@ -61,8 +64,10 @@ pub mod entity_word {
 pub mod player_word {
     pub const COMMAND_TIME: usize = 0;
     pub const ORIGIN: usize = 5;
+    pub const VELOCITY: usize = 8;
     pub const GRAVITY: usize = 12;
     pub const SPEED: usize = 13;
+    pub const DELTA_ANGLES: usize = 14;
     pub const GROUND_ENTITY_NUM: usize = 17;
     pub const CLIENT_NUM: usize = 35;
     pub const VIEW_ANGLES: usize = 38;

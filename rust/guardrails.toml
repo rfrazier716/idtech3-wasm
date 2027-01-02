@@ -302,14 +302,15 @@ deps = ["engine", "pushcube-client", "pushcube-server"]
 # Sandbox game (guide phase 1, S1 #260): a native game in sandbox/,
 # outside rust/, registered here by path. Separate server and client
 # crates so the server side cannot name the client side (game-sides
-# rule); each depends on contracts and the shared side only. No SDK
-# crates yet.
+# rule); each depends on contracts and the shared side only. The shared
+# side also names the movement SDK (guide S2 #261): walking is the one
+# routine both halves run.
 [crate.sandbox-shared]
 path = "sandbox/shared"
 tier = "game"
 game = "sandbox"
 side = "shared"
-deps = ["contracts"]
+deps = ["contracts", "movement"]
 
 [crate.sandbox-server]
 path = "sandbox/server"
