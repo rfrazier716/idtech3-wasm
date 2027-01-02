@@ -189,9 +189,10 @@ impl SandboxClient {
         let mut canvas = Canvas::new(ctx.draw2d(), [640.0, 480.0], Anchor::Center, self.white);
         canvas.draw_pic(Rect::new(304.0, 224.0, 32.0, 32.0), self.crosshair);
 
-        // The readout hugs the left edge of a wide display, where
-        // the crosshair's centered canvas would leave it floating
-        // in from the edge.
+        // The readout hugs the bottom left corner. The top left is
+        // where the engine prints console notify lines, and a
+        // wide display would leave a centered readout floating in
+        // from the edge, so it re-anchors to the left.
         canvas.set_anchor(Anchor::Left);
         let font = GridFont::stock(self.font, [8.0, 8.0]);
         let style = TextStyle {
@@ -212,7 +213,7 @@ impl SandboxClient {
             String::from(if grounded { "GROUND" } else { "AIR" }),
         ];
         for (i, line) in lines.iter().enumerate() {
-            canvas.draw_text(&font, [8.0, 8.0 + i as f32 * 18.0], line.as_bytes(), &style);
+            canvas.draw_text(&font, [8.0, 418.0 + i as f32 * 18.0], line.as_bytes(), &style);
         }
     }
     // ANCHOR_END: draw_hud

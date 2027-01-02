@@ -180,3 +180,60 @@ def look_jump(run):
     run.check("the player lands where the jump began",
               pictures.changed(turned, landed) < 0.02,
               f"changed {pictures.changed(turned, landed):.3f}")
+
+
+# The crosshair's green (crosshair_tga in build_pak.py: 64, 255, 96).
+def is_green(p):
+    return p[0] < 130 and p[1] > 200 and p[2] < 160
+
+
+def is_text_white(p):
+    return min(p) > 200
+
+
+def region(image, x0, y0, x1, y1):
+    """A sub-picture from fractions of the width and height."""
+    w, h = image.size
+    return image.crop((int(w * x0), int(h * y0), int(w * x1), int(h * y1)))
+
+
+@scenario("hud", build="shipped")
+def hud(run):
+    """Guide S3 (#262): the session draws a crosshair at the middle
+    of the screen and a readout at the bottom left, through the ui
+    crate, on top of the scene. The menu has neither."""
+    urls, menu_png = boot_to_menu(run)
+    menu = menu_png
+    player = run.player
+    standing = start_session(run, "hud-standing")
+    centre = region(standing, 0.45, 0.42, 0.55, 0.58)
+    corner = region(standing, 0.0, 0.84, 0.30, 1.0)
+    # The arms are two pixels thick on a 32 pixel picture, so a
+    # fraction of the box is small; the menu's zero is the contrast.
+    greens = pictures.fraction(centre, is_green)
+    run.check("a crosshair is drawn at the middle of the screen",
+              greens >= 0.008, f"green {greens:.3f}")
+    run.check("the menu has no crosshair",
+              pictures.fraction(region(menu, 0.45, 0.42, 0.55, 0.58),
+                                is_green) < 0.002)
+    run.check("the readout draws text at the bottom left",
+              pictures.fraction(corner, is_text_white) >= 0.02,
+              f"white {pictures.fraction(corner, is_text_white):.3f}")
+    # The readout is the server's numbers: SPEED changes once the
+    # player walks, and the crosshair does not move.
+    player.page.keyboard.down("w")
+    player.wait(50)
+    moving = player.screenshot("hud-moving")
+    player.page.keyboard.up("w")
+    glyphs = lambda img: region(img, 0.0, 0.84, 0.30, 1.0).convert("L") \
+        .point(lambda v: 255 if v > 200 else 0)
+    from PIL import ImageChops
+    differing = pictures.fraction(
+        ImageChops.difference(glyphs(standing), glyphs(moving)),
+        lambda p: p > 0)
+    run.check("the readout changes when the player moves",
+              differing >= 0.003, f"differing {differing:.4f}")
+    run.check("the crosshair is still at the middle while moving",
+              pictures.fraction(region(moving, 0.45, 0.42, 0.55, 0.58),
+                                is_green) >= 0.008)
+    run.check("the session stayed up", not player.errors)
