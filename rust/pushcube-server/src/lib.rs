@@ -37,8 +37,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use contracts::{
-    Admission, ConnectInfo, Entity, EntityShared, EntityWords, FrameStep, GameFault, InitInfo,
-    PlayerWords, Seat, ServerCtx, ServerGame, TraceRequest, Vec3, Word,
+    Admission, ConnectInfo, Entity, EntityShared, EntityWords, FrameStep, GameFault, HitEntity,
+    InitInfo, PlayerWords, Seat, ServerCtx, ServerGame, TraceRequest, Vec3, Word,
 };
 use pushcube_shared as shared;
 use shared::{entity_word as ew, player_word as pw};
@@ -392,7 +392,7 @@ impl PushCubeServer {
             // The push hook: game policy, not physics. Shove the
             // cube by the remaining horizontal motion and follow
             // by however far it actually moved.
-            if self.cube.spawned && trace.entity_num == self.cube_num() {
+            if self.cube.spawned && trace.entity == HitEntity::Entity(self.cube_num()) {
                 let push = [remaining[0], remaining[1], 0.0];
                 if shared::length(push) > 0.001 {
                     // The cube move publishes through ctx; the
@@ -418,7 +418,7 @@ impl PushCubeServer {
                 player.velocity = shared::ma(player.velocity, -into, trace.plane.normal);
             }
             if trace.plane.normal[2] > 0.7 {
-                player.ground_entity = trace.entity_num;
+                player.ground_entity = trace.entity.word();
             }
         }
 
@@ -435,7 +435,7 @@ impl PushCubeServer {
                 capsule: false,
             })?;
             player.ground_entity = if trace.fraction < 1.0 && trace.plane.normal[2] > 0.7 {
-                trace.entity_num
+                trace.entity.word()
             } else {
                 shared::ENTITYNUM_NONE
             };
