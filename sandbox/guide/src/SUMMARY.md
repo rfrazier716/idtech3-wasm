@@ -11,3 +11,5 @@
 - [Input and movement](ch05-input-and-movement.md)
 - [The HUD](ch06-the-hud.md)
 - [Sound](ch07-sound.md)
+- [Advanced movement](ch08-advanced-movement.md)
+- [Jump pads and teleporters](ch09-jump-pads-and-teleporters.md)

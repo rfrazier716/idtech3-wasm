@@ -108,8 +108,11 @@ slice goes through the same sequence:
 
 1. Update the view angles from the command.
 2. Find the ground, by tracing a short way down.
-3. Jump, if the up axis is pressed and the player stands on something:
-   set the vertical velocity, and mark the body as in the air.
+3. Choose the stance ([Advanced movement](ch08-advanced-movement.md): crouching), then jump if the up axis
+   is pressed and the player stands on something: set the vertical
+   velocity, and mark the body as in the air. The included code also
+   jumps once more in the air and dodges; both are that chapter's, and
+   both sit in this same place for the same reason.
 4. Turn the forward and right axes into a wish direction along the
    view's yaw, and scale them so a diagonal is not faster.
 5. Apply friction (on the ground only), then accelerate towards the
@@ -126,7 +129,7 @@ can make up, so a client that claims a minute passed gets one second.
 Two design decisions are worth saying out loud. First, jumping is in
 our routine, not the SDK: changing the velocity before the primitives
 run is three lines of game policy, and a game with no jump or a
-double-jump changes only those lines. Second, the SDK takes a trace
+double-jump changes only those lines. The [Advanced movement](ch08-advanced-movement.md) chapter does exactly that. Second, the SDK takes a trace
 closure and returns what the trace returns if it fails. The server
 passes the host's world query; the tests pass a function that describes
 a floor. The routine has no idea which it got.
@@ -206,6 +209,8 @@ ends.
 
 Before that there is a range to walk through and a lot of it does
 nothing yet: the doors, the touch pad, the button and the hazard are
-still placed and not listened to.
+still placed and not listened to. The jump pad and teleporter of
+[Jump pads and teleporters](ch09-jump-pads-and-teleporters.md)
+are the first classnames that get a meaning.
 
 [See the full files at this commit](https://github.com/rfrazier716/idtech3-wasm/tree/902b52785f8ef2c6da9e42741b16ee4dc51f30f5/sandbox).

@@ -47,8 +47,9 @@ placeholders: they are there to prove the path from the game to the
 speakers, and a sound designer would replace them without touching any
 code, because the client knows only the names. The pack builder already
 made the game's other cues (a shot, a hit, a door); those are not played
-by anything yet. The teleport cue is the same: the pack has it and
-nothing plays it until the course has a teleporter.
+by anything yet. The teleport cue is played, by [Jump pads and teleporters](ch09-jump-pads-and-teleporters.md), and for a
+different reason than these two: the server marks a teleport in the
+player state instead of leaving the client to infer it.
 
 The pack is built twice to the same bytes, as it was before, so the new
 files do not make the build differ from run to run.
@@ -182,7 +183,11 @@ half a second later a low thump.
   sound at a place.
 - **Footsteps, and a quieter landing for a shorter fall.** The stock
   game has separate sounds by fall distance. We have one landing.
-- **The teleporter's cue.** It is in the pack; nothing plays it.
+- **Cues for the air jump and the dodge.** Both leave the floor or
+  change speed in ways the two-number detector was not written for: the
+  dodge plays the jump cue, because it lifts the player off the floor
+  fast enough, and a jump in the air plays nothing, because there is no
+  floor to leave.
 - **Prediction.** When the client moves the player before the server
   answers, a cue that waits for the snapshot will be late. The detector
   is a function of two numbers, so it can be fed whatever state the
